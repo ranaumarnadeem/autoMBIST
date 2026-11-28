@@ -98,7 +98,7 @@
         # fail at the first real command.
         autombist = python.pkgs.buildPythonApplication {
           pname = "autombist";
-          version = "0.6.0";
+          version = "0.7.0";
           src = ./.;
           format = "pyproject";
 
