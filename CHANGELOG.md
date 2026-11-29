@@ -12,6 +12,13 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+**Upgrading from 0.6.0:** a `topology: shared-bus` wrapper now has one
+functional port per memory (`func_csb_<name>`, `func_addr_<name>`, ...) in
+place of the single `func_*` port, so its instantiation must change (see
+Fixed). Dedicated wrappers keep their ports.
+
 ### Added
 - `autombist safety-report` turns a campaign report into coverage per fault
   class, with what the figures depend on (algorithm, memory, fault list, tool

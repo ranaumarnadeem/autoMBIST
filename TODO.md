@@ -7,9 +7,7 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-`main` has unreleased work since v0.6.0 (PRs #42, #67 and #69), including a
-breaking change: shared-bus wrappers now have one functional port per memory.
-The next release, 0.7.0, waits on the owner's go-ahead.
+Nothing: everything on `main` is in 0.7.0.
 
 ## Diagnosis & yield analysis (milestone 4, released in 0.4.0) — still open
 
