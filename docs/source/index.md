@@ -25,7 +25,8 @@ autoMBIST is:
   OpenRAM macro with a 2D BIRA solver and an autonomous on-chip self-repair FSM
   — row-only or full row+column — that runs analyze → decide → verify with no
   tester involved. A shared-bus variant time-multiplexes one such controller
-  (self-repair included) across multiple physical memories.
+  (every redundancy option included, each per memory) across multiple physical
+  memories.
 
 - **Proven to physical closure** — a realistic three-memory sky130 subsystem,
   self-repair included, hardens clean in LibreLane 3.0.5: zero detailed-routing

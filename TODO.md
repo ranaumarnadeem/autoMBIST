@@ -15,8 +15,8 @@ Documented in `docs/source/yield-analysis.md`.
 
 - The ITC'2020 gap: the per-bank reading is 0.35-1.5 points off Table II at
   every count. Any further reading is post-hoc and must be labelled so.
-- Deferred: shared (global/common) spares across banks, `words_per_row` > 1
-  and address scrambling, mixed fault types in one RTL sweep, parallel RTL
+- Deferred: shared (global/common) spares across banks,
+  address scrambling, mixed fault types in one RTL sweep, parallel RTL
   trials (`yield-sim`'s bitmap trials already run in parallel; the RTL
   engines share one module directory), run-length names for unknown shapes,
   a `PART_FIX`/SEMI G91 export, Tcl shell commands for the yield commands.

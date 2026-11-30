@@ -286,8 +286,8 @@ regenerated from the updated registry each time.
 Append one fault instance to the current fault list. `AADDR ABIT P0 P1`
 default to `0 0 0 0` when omitted (valid for single-parameter faults like
 `SA0`/`SA1`). `APORT` (default 0) selects which physical port the aggressor
-access is on — meaningful only for the coupling-class primitives
-(`CFIN`/`CFID`/`CFST`/`CFDS`) in a 2-port memory. `VPORT` is parsed but not
+access is on — meaningful only for `CFIN`/`CFID`/`CFDS` in a 2-port memory
+(`CFST`, a static clamp, does not honour it). `VPORT` is parsed but not
 yet honoured by the generated engine — the victim-side guards match on
 address and bit alone, so setting it currently changes nothing for any fault
 type; it is reserved for a future per-port victim gate. See
@@ -559,7 +559,7 @@ Or from a file, via `add_fault_type --file mytype.json` (shell) or
 `autombist test --fault-types mytypes.json` (batch — note the batch flag
 takes a JSON **list** of specs, not a single object).
 
-### The 4 fixed built-in types
+### The 6 fixed built-in types
 
 These are never expressible via `add_fault_type` — they're baked into every
 generated `fault_ram.sv` as fixed scaffolding, because each breaks one of the
@@ -571,6 +571,8 @@ DSL's structural assumptions:
 | `AF_NOACC` (Address-decoder, no access) | The target address doesn't decode to any real cell: writes are dropped, reads return a constant `P0` on every bit | Runs in an address-decoder *pre-pass*, before the per-bit loop, mutating the effective address for every subsequent bit — a structurally different insertion site than a per-bit case arm |
 | `AF_ALIAS` (Address-decoder, alias) | Accesses to `VADDR` land on a different word, `AADDR`, instead | Same pre-pass structural issue as `AF_NOACC` |
 | `CFDS` (Coupling Fault, Disturb by State/read) | An operation on the aggressor cell disturbs (inverts) the victim; `P0` selects *which* aggressor operation triggers it: `0`=read-0, `1`=read-1, `2`=non-transition write-0, `3`=non-transition write-1, `4`=any read | Its single `P0` parameter actually selects among five distinct sensitizing conditions spanning *both* the write-aggressor and read-aggressor code paths — it's really a union of several fault types under one name, not a single-site effect |
+| `DRF` (Data Retention Fault) | The victim cell loses its value after it sits idle long enough, with no access at all | It is sensitized by elapsed idle time, not by an operation, so it needs its own always-on block outside the per-access functions the DSL's categories hook into |
+| `HSD` (Half-Select Disturb) | A write to any other word in the victim's physical row (`addr / words_per_row`) disturbs it | Its aggressor is any row co-member, not one fixed `(AADDR, ABIT)`, so it needs a per-word check in the write path rather than a per-bit aggressor-match arm |
 
 For deep RTL-level detail on all 43 primitives — the full semantics table
 with `<sensitizing-op/faulty-value/faulty-read>` notation, measured
@@ -596,7 +598,7 @@ DIR OP [OP ...]
   LSB parity, or its complement — value depends on `addr`, not a fixed
   literal; see `checkerboard.alg`, the built-in that uses them).
 
-Blank lines and `#` comments are ignored. March C- (one of the four
+Blank lines and `#` comments are ignored. March C- (one of the nine
 built-ins) looks like:
 
 ```
@@ -641,7 +643,7 @@ means the address counter never has to rewind between elements.
 
 **Getting this right is not cosmetic.** Before the rule was unified,
 `march_engine.sv` ran every `either` element ascending regardless of context.
-On `faults.example.txt` at `addr_width=8`/`data_width=8`, that made
+On the then-29-record `faults.example.txt` at `addr_width=8`/`data_width=8`, that made
 `run_algo_campaign` under-report March X's coverage as 13/29 instead of the
 14/29 the algorithm actually detects: `CFDS 130 1 131 1 4 0` (aggressor above
 the victim) is caught only by a descending final read, and March X's trailing

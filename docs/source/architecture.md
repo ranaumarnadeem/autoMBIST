@@ -34,7 +34,9 @@ port list, address/data widths, and active-low convention, it:
 1. Loads and validates the config (`load_config`), normalizing whatever
    `ports:` shape you wrote (legacy flat single-port dict, or a named
    multi-port map) into a canonical `normalized_ports` structure.
-2. Renders `wrapper_template.j2` into `<memory_name>_mbist.v` — a module that
+2. Renders `wrapper_template.j2` into `<memory_name>_mbist.v`
+   (`<wrapper_module_name>_mbist.v`, in a directory of that name, under
+   `topology: shared-bus`) — a module that
    muxes between functional access and MBIST access (`test_mode`) and
    instantiates the selected march algorithm's top module
    (`march_c_top`, `march_1r1w_top`, `march_2rw_top`, ...) wired to the real
@@ -46,6 +48,9 @@ port list, address/data widths, and active-low convention, it:
    `Makefile` (`fault_makefile_template.j2`).
 4. Copies the algorithm's RTL family (`rtl/march_c/`, `rtl/march_1r1w/`, etc.)
    and shared models into the output directory via `copy_mbist_rtl`.
+5. Writes a `config.yml` snapshot of the resolved run, a port-only
+   `<memory_name>_bbox.v` stub for synthesis (not under `--test`), and a
+   standalone self-checking testbench under `tb/`.
 
 `autombist simulate` then drives cocotb against that output directory with
 `SIM=icarus` (see `runner.py`), and `reporting.py` parses the simulator's
@@ -284,8 +289,9 @@ port-0 and port-1 signal bundles connected to that one instance — never two
 `fault_ram` instances.
 
 The same invariant holds on the classic-path side of a 2-port memory (the
-`march-1r1w`/`march-2rw` wrapper/saboteur templates instantiate one memory
-module per named port in the *config*, but that's describing the pins of a
+`march-1r1w`/`march-2rw` wrapper and saboteur instantiate the memory once,
+connecting every named port in `ports:` to that one instance (one instance per
+memory under shared-bus) — the ports are the pins of a
 single real dual-port macro, not duplicating fault-record state — the
 saboteur's fault masks are indexed by address in one shared mask array
 regardless of which port accesses them). If you're extending either

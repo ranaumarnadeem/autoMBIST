@@ -207,8 +207,8 @@ On-chip self-repair (autonomous BIRA analyzer + BISR sequencer +
 `repair_remap_row`, config key `redundancy.onchip_selfrepair: true`) now covers
 all seven of the RTL generator's march algorithms: march-C, march-raw,
 march-X, MATS+ and checkerboard (single-port), march-1r1w (a read-only +
-write-only dual-port memory steered by one `repair_remap_row` shared off the
-FSM's address register), and march-2rw. march-2rw needs no arbitration RTL:
+write-only dual-port memory, one `repair_remap_row` per port, all driven by the
+one analyzer), and march-2rw. march-2rw needs no arbitration RTL:
 its only phase with both ports comparing in the same cycle reads the same
 address on both, so one OR-ed compare still gives the analyzer one failing
 address per cycle (an invariant `tests/hardware/test_march_2rw.py` asserts).
@@ -234,8 +234,10 @@ adapters take a `NUM_SPARE_COLS` parameter, default 0, that surfaces the
 macro's `spare_wen0` as a real port for a tester-driven column-repair wrapper
 to drive from `repair_remap_col`; column repair itself is proven functionally
 against a real spare-column macro in
-`tests/integration/test_repair_col_real_macro_e2e.py`, though no
-column-repairing design has been hardened yet):
+`tests/integration/test_repair_col_real_macro_e2e.py`; `selfrepair_mp` has since
+also been hardened with on-chip column repair (`flow/newalgo/harden_mp_col.yml`,
+4 words per row, `synth_strategy: "DELAY 1"` and `design_repair`): LVS, routing
+DRC and antenna clean, timing met):
 
 - march-C, wrapping 3 real macros in a multi-memory subsystem
   (`flow/multimem/mbist/`).
@@ -254,16 +256,17 @@ limitation ([OpenROAD#7118](https://github.com/The-OpenROAD-Project/OpenROAD/iss
 not to this project's RTL or LibreLane config — three independent, targeted
 attempts (floorplan, tap-cell distance, macro halo) confirmed it doesn't
 respond to anything under this project's control. See `flow/newalgo/README.md`
-for the full breakdown. march-2rw is out of scope entirely (see above), so
-there is nothing to harden there.
+for the full breakdown. march-2rw self-repair is supported in RTL (see above)
+but has no hardened design yet.
 
 **OpenRAM-redundancy status** (`scripts/synthesize_sram.py`): OpenRAM's flow
 accepts `num_spare_rows` / `num_spare_cols` unconditionally for every tech
-(`synthesize_sram.py:74-79` — a generic `sram_config.py` feature, not
+(`synthesize_sram.py`, the `num_spare_rows`/`num_spare_cols` lines — a generic `sram_config.py` feature, not
 sky130-specific; the code's own comment notes emitting it only under the
 sky130 branch would silently no-op the flags on other techs), which add
 **physical** spare rows/columns to the array. OpenRAM itself generates no
-repair *logic* — the BIRA analyzer, BISR sequencer, and `repair_remap_row` are
+repair *logic* — the on-chip row and 2D analyzers, the BISR sequencer, and
+`repair_remap_row`/`repair_remap_col` are
 all this project's own RTL, sitting outside the macro's view set as described
 above.
 

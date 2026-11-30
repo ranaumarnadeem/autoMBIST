@@ -79,10 +79,13 @@ defect in the sky130 replica bitcell array. Reproducing OpenRAM's own
 authoritative regeneration flow independently confirms the same failure
 inside OpenRAM's own module, before any openMBIST-authored logic runs.
 
-Until `OpenRAM/` is updated past those two commits, neither this repo's
-raw-GDS check nor OpenRAM's own regeneration gives a clean signoff answer, so
-a macro you generate locally from the vendored checkout is unverified rather
-than confirmed either good or bad. (No `.gds` or `.lvs.sp` is committed here
+The vendored checkout has since been updated to OpenRAM v1.2.50 with
+`scripts/openram-local.patch`, which carries those fixes. Under OpenRAM's own
+DRC/LVS (`autombist ram-synth` with `run_drc_lvs: true`, which fails unless
+OpenRAM's log shows zero DRC errors and an LVS match), `sky130_sram_32b256w`
+and `sky130_sram_32b512w` pass; `sky130_sram_8b1024w` fails, from OpenRAM's
+layout of that 16-words-per-row shape (likely VLSIDA/OpenRAM#340). The
+raw-GDS script is indicative only. (No `.gds` or `.lvs.sp` is committed here
 — `.gitignore` excludes `OpenRAM/` and `*.gds`, and the macros are produced
 on demand by `autombist ram-synth`. What the repo tracks for these memories
 is RTL, configs and small behavioural models.) This doesn't implicate
@@ -99,7 +102,8 @@ some trial and error to get consistent within a WSL environment — mostly
 around PATH resolution and matching library versions.
 
 `autombist doctor` now surfaces exactly this up front — it checks for
-make/iverilog/cocotb/verilator/yosys/nix/bash/magic/netgen/tkinter and the
+make/iverilog/cocotb/verilator/yosys/nix/bash/magic/netgen/tkinter, warptap (and
+whether it is new enough for `--emit-stil`) and the
 `FAULTFLOW_HOME` env var in one shot and prints which commands each one
 unblocks, instead of finding out via a failed command halfway through a run.
 `harden --run` checks for `nix` and `macro-signoff` checks for `bash` before

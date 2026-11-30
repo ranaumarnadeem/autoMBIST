@@ -82,7 +82,7 @@ autombist: simulation PASS
   memory: sram_1rw
   algo: march-c
   fault type: stuck-at
-  runtime: 5.6s
+  runtime: 5.600s
   log: out/sram_1rw/simulate.log
   report: out/sram_1rw/reports/latest.json
   coverage: not reported by the simulator

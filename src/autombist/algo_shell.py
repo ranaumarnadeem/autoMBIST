@@ -468,8 +468,8 @@ class AlgoShell(cmd.Cmd):
         Append one fault instance to the current fault list. AADDR/ABIT/P0/P1
         default to 0 0 0 0 when omitted (valid for single-parameter faults
         like SA0/SA1). APORT (default 0) selects which physical port the
-        aggressor access is on -- meaningful only for the coupling-class
-        primitives (CFIN/CFID/CFST/CFDS) in a 2-port memory (see set_memory
+        aggressor access is on -- meaningful only for CFIN/CFID/CFDS in a
+        2-port memory (CFST, a static clamp, does not honour it; see set_memory
         --ports). VPORT is parsed but not yet honoured by the generated
         engine -- the victim-side guards match on address and bit alone, so
         setting it currently changes nothing for any fault type; it is

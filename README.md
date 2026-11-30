@@ -96,10 +96,10 @@ booting and running firmware through self-repaired memory
 That "LVS-clean" result is the top-level LibreLane place-and-route closure,
 which treats each OpenRAM macro as opaque hard IP — a separate question from
 whether the macros' own GDS is DRC/LVS-clean against their own generated
-schematics. That per-macro signoff is currently unresolved (a stale vendored
-OpenRAM checkout, not a defect in this project's RTL); see
-[`flow/multimem/mbist/README.md`](flow/multimem/mbist/README.md#honest-signoff-caveats)
-for the root cause.
+schematics. By OpenRAM 1.2.50's own DRC/LVS, `sky130_sram_32b256w` and
+`sky130_sram_32b512w` pass, and `sky130_sram_8b1024w` fails, in OpenRAM's
+layout of that shape rather than this project's RTL; see
+[`flow/multimem/mbist/README.md`](flow/multimem/mbist/README.md#honest-signoff-caveats).
 
 Full writeup, the BIRA/BISR internals, and the reproducible hardening flow:
 [Architecture](https://ranaumarnadeem.github.io/autoMBIST/architecture.html) and the

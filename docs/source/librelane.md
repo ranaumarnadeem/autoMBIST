@@ -99,18 +99,14 @@ directly — the macro-internal check owed when a macro is generated with `-n`
 autombist macro-signoff sky130_sram_32b256w
 ```
 
-For this repo's own demo macros, this currently does **not** produce a clean
-signoff answer. The vendored `OpenRAM/` checkout predates two upstream fixes
-for a wordline-pin-numbering defect in the sky130 replica bitcell array, so
-neither this raw-GDS check nor OpenRAM's own authoritative regeneration flow
-gives a trustworthy result — a macro generated locally from that checkout is
-unverified rather than confirmed either good or bad. Nothing binary is
-committed: the repo tracks RTL, configs and behavioural models, and
-`autombist ram-synth` produces the physical views on demand. This doesn't
-implicate autoMBIST's own generated RTL; see
-`flow/multimem/signoff/run_macro_signoff.sh`'s header, or
-`flow/multimem/mbist/README.md`'s "Honest signoff caveats", for the full
-root cause.
+For an OpenRAM macro this check is indicative only: loading OpenRAM's GDS into
+the standard-flow magicrc flags DRC/LVS findings that OpenRAM's own check does
+not. The authority is OpenRAM's own DRC/LVS through `autombist ram-synth` with
+`run_drc_lvs: true`, which fails unless OpenRAM's log shows zero DRC errors
+and an LVS match (see below). Nothing binary is committed: the repo tracks
+RTL, configs and behavioural models, and `ram-synth` produces the physical
+views on demand. See `flow/multimem/signoff/run_macro_signoff.sh`'s header, or
+`flow/multimem/mbist/README.md`'s "Honest signoff caveats".
 
 ## What isn't proven yet
 

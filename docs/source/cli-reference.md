@@ -7,7 +7,7 @@ orphan: true
 This page documents the **classic path**: the array-level MBIST flow built around
 `generate` / `simulate` / `run`, plus the supporting `grade-controller`, the repair
 yield commands `yield-sim`, `yield-sweep` and `yield-multiplier`, `safety-report`, `ram-synth`,
-`init`, `smoke`, `harden`, `fix-lef-units`, `macro-signoff`, `doctor`, and `shell`
+`init`, `smoke`, `harden`, `fix-lef-units`, `macro-signoff`, `wrap-test-access`, `doctor`, and `shell`
 commands. For the functional fault-primitive engine and the interactive research
 shell (`autombist test`, `autombist algo`), see
 [algo-shell-guide.md](algo-shell-guide.md).
@@ -42,7 +42,7 @@ autombist -q simulate --out out
 > invoke Icarus Verilog / Cocotb / Yosys / FaultFlow and only work on Linux or WSL
 > (using a venv created inside WSL/Linux), or on Apple Silicon macOS through the
 > Nix dev shell; FaultFlow is tested on Linux only. Run `autombist doctor` for a quick check
-> of which of these tools (plus nix/bash/magic/netgen) autombist can currently
+> of which of these tools (plus nix/bash/magic/netgen and the warptap package) autombist can currently
 > find on `PATH`.
 
 ---
@@ -667,6 +667,11 @@ readback), `fuse_row_repair_en`/`fuse_faulty_row_addr` (repair persistence
 load-in), and any `repair_ports:` tester-driven passthrough pins. These are
 real boundary ports on the generated wrapper, just multi-bit, and get the
 same control/status treatment as any 1-bit port, at their real width.
+
+Under `topology: shared-bus` the fuse, diagnosis and repair-pin ports are per
+memory, `<port>_<memory>` (for example `diag_overflow_mem_bank0`), and are
+wrapped in memory order. Give a shared-bus design `--config` or `--manifest`:
+the three flags alone name the dedicated wrapper's unsuffixed ports.
 
 The inserted module adds exactly 5 new top-level ports — the standard IEEE
 1149.1 TAP interface — and keeps every original port declared alongside them,
@@ -1309,9 +1314,11 @@ purely diagnostic health check to run before `simulate`/`run`/`harden`/
 
 `doctor` takes no options besides `--help`. It checks `make`, `iverilog`,
 cocotb (an import probe, not `PATH`), `verilator`, `yosys`, `nix`, `bash`,
-`magic`, `netgen` (via `shutil.which`), tkinter/Tcl (an import probe) and the
+`magic`, `netgen` (via `shutil.which`), tkinter/Tcl and warptap (import probes;
+warptap is shown with its version, and as WARN when it is older than the
+0.0.4 `--emit-stil` needs) and the
 `FAULTFLOW_HOME` env var, then prints a capability table with each tool's
-OK/MISSING status, which command(s) it unblocks, and where it was found (or
+OK/MISSING/WARN status, which command(s) it unblocks, and where it was found (or
 "not found on PATH").
 Renders as a `rich` table on an interactive terminal (unless `NO_COLOR` is
 set), falling back to plain fixed-width text otherwise. Purely diagnostic —
@@ -1418,6 +1425,10 @@ Both `simulate` and `run` write the same structured report via
 | `transition_metrics` | object | Only present when `fault_type` is `transition-up`/`transition-down`: `model`, `algo`, `direction`, `blocked_write_cycles`, `read_verifications`, `detected_bit_events`, `resolved_before_read_bits`, `pending_overwrites`, `unverified_pending_writes`, `max_pending_depth`, `top_blocked_addresses`, `top_detected_addresses` |
 | `fault_details` | list[object] | Per-fault-site records parsed from `FAULT_SITE {json}` lines in simulator output (sparse; empty list if the simulator emitted none) |
 | `fail_bitmap` | list[object] | **Opt-in, present only after a functional fail scan** (`run_simulation(fail_scan=True)`): the observation-derived set of failing cells, each `{"addr": int, "bit": int}`, parsed from `FAIL_CELL {json}` lines. Reports every cell that read wrong through the functional port, independent of any injected fault list — the input a redundancy-analysis (BIRA) step consumes. Absent (not `[]`) on ordinary runs, so those reports stay byte-identical. |
+| `fail_scan_unknown_addrs` | list[int] | **Opt-in, present with `fail_bitmap`**: the addresses whose read-back during the fail scan was X/Z, so their cells were not observed. |
+| `march_fail_bitmap` | list[object] | **Opt-in, present only when the march's own fail log completed** (`run_simulation(march_log=True)`): the cells the BIST algorithm's own compares failed, as opposed to the functional scan's. |
+| `march_log` | object | **Opt-in, present with `march_fail_bitmap`**: the march fail log's summary. |
+| `self_repair` | object | **Present only when the run printed a self-repair result**: the on-chip self-repair outcome the testbench parsed. |
 | `junit` | object | Parsed JUnit XML: `path`, `exists`, `summary` (`tests`/`failures`/`errors`/`skipped`/`time_seconds`), `tests` (list), `system_out` (list) |
 | `summary` | string | Rendered human-readable multi-line summary (same text printed to the terminal) |
 | `controller_grading` | object | Only present after `grade-controller`/`run --faultflow` merges it in: FaultFlow's `detected`, `denominator`, `coverage_percent` (test coverage), `fault_coverage_percent`, `redundant`, `blackbox_unresolved` (testable only through the memory, counted against coverage), `blackbox_instances`, `blackbox_output_values`, and paths to FaultFlow's `coverage_json`/`coverage_rpt` |

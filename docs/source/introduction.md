@@ -51,7 +51,9 @@ other logic and needs no special macro views.
     backtracking search, but never a false pass: verify-by-re-execution is
     independent of the analyzer's own bookkeeping.
   - **Shared-bus (multi-memory)**: `topology: shared-bus` time-multiplexes
-    one algorithm controller — self-repair included, row-only or row+column
+    one algorithm controller — with every redundancy option (on-chip
+    self-repair, diagnosis log, spare retry, persistence, tester-driven
+    repair) and `--test` wired per memory, and two-port memories for the BIST
     — across N physical memories, one independent analyzer/controller/remap
     per memory. See {doc}`architecture` for how the sequencer works.
 

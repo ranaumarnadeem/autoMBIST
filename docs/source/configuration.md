@@ -151,8 +151,8 @@ rows and spare column — rather than a resized stand-in.
 
 Opt-in via a `redundancy:` block, paired with either `repair_ports:`
 (tester-driven) or `onchip_selfrepair: true` (autonomous). Single-port
-memories only, except the 1-read+1-write `march-1r1w` port shape when paired
-with `onchip_selfrepair: true` (see below). `num_spare_cols` may be non-zero
+memories only, except the `march-1r1w` (one r + one w port) and `march-2rw`
+(two rw ports) shapes when paired with `onchip_selfrepair: true` (see below). `num_spare_cols` may be non-zero
 on the **tester-driven** path (see "Column repair" below) or on the
 **autonomous** path with `onchip_col_repair: true` also set (see "On-chip
 column repair" below) — omitting `onchip_col_repair` with `onchip_selfrepair:
@@ -241,11 +241,14 @@ same-cycle dual compare needed no arbiter RTL -- both ports always compare
 the same address when reading concurrently), `march-x`, `mats-plus`, or
 `checkerboard`.
 
-`march-1r1w` is the one multi-port shape `redundancy:` accepts, and only in
-this autonomous form (no `repair_ports:` — self-repair and tester-driven
-repair are mutually exclusive). A single `repair_remap_row` steers both
-ports, since `march_1r1w_fsm` drives them off the same shared address
-register:
+`march-1r1w` and `march-2rw` are the multi-port shapes `redundancy:`
+accepts, and only in this autonomous form (no `repair_ports:` — self-repair
+and tester-driven repair are mutually exclusive). Each port gets its own
+`repair_remap_row`, all driven by the one analyzer: neither two-port
+controller keeps its ports on one address (`march-1r1w` writes one address
+behind its read), so one remap fed one port's address would misroute the
+other. With column repair, `march-2rw` needs `spare_wen` on both rw ports,
+since each port commits its own writes. A `march-1r1w` example:
 
 ```yaml
 ports:
@@ -305,7 +308,7 @@ tester-driven-plus-on-chip-analyzer hybrid), and is itself required
 whenever `onchip_selfrepair: true` is paired with `num_spare_cols > 0` —
 omitting it there is rejected rather than silently falling back to the
 row-only analyzer. It's also mutually exclusive with
-`onchip_repair_persistence: true` (see below): the persisted-signature
+`onchip_repair_persistence: true`: the persisted-signature
 load path is row-only, and restoring it into the 2D analyzer would forget
 any previously-computed column claims on every reset.
 
@@ -506,7 +509,7 @@ memories:
 addr_width: 10
 data_width: 32
 we_active_low: true
-ports: { ... }                     # single physical port only
+ports: { ... }                     # one port, or a march-1r1w / march-2rw pair (BIST only)
 ```
 
 `memory_name` here names the *macro type* shared by every instance (uniform

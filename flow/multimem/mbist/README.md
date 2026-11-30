@@ -39,7 +39,7 @@ A single broadcast `self_repair_start` runs all three; the top reports aggregate
 
 ```bash
 # 1. Generate a self-repair wrapper per memory (repeat for b:9/32, c:10/8):
-autombist generate --algo march-c --out gen_a --config - <<'YAML'
+cat > a.yml <<'YAML'
 memory_name: "sram_wrap_a"
 wrapper_module_name: "selfrepair_a"
 addr_width: 8
@@ -53,6 +53,7 @@ ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
 # sky130_sram_8b1024w; `ram-synth` prints it), so a spare replaces a whole row.
 redundancy: {num_spare_rows: 1, num_spare_cols: 0, words_per_row: 4, onchip_selfrepair: true}
 YAML
+autombist generate --algo march-c --out gen_a --config a.yml
 
 # 2. Harden the assembled top with the proven macro recipe (dogfoods the CLI;
 #    edit flow/multimem/mbist/harden.yml paths to your generated wrappers/macros):

@@ -60,7 +60,7 @@ through LibreLane. The proven recipe + honest caveats live in
 
 ```bash
 # One self-repair wrapper per memory (march-C + on-chip BIRA/BISR + row remap):
-autombist generate --algo march-c --out gen_a --config - <<'YAML'
+cat > a.yml <<'YAML'
 memory_name: "sram_wrap_a"
 wrapper_module_name: "selfrepair_a"
 addr_width: 8
@@ -70,8 +70,11 @@ read_latency: 0          # REQUIRED for the real OpenRAM macro; the default of 1
                          # is for this project's toy fixtures and would make
                          # self-repair phantom-fail on the real macro.
 ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
-redundancy: {num_spare_rows: 1, num_spare_cols: 0, onchip_selfrepair: true}
+# words_per_row: the macro's column-mux factor (4 for the 32-bit macros, 16 for
+# sky130_sram_8b1024w; `ram-synth` prints it), so a spare replaces a whole row.
+redundancy: {num_spare_rows: 1, num_spare_cols: 0, words_per_row: 4, onchip_selfrepair: true}
 YAML
+autombist generate --algo march-c --out gen_a --config a.yml
 
 # Normalize an OpenRAM macro LEF (2000 -> 1000 dbu) if needed:
 autombist fix-lef-units macro.lef
@@ -92,6 +95,8 @@ the same way at **0.78 mm² die, ~51% memory area, 4,158 std cells.**
 
 This is the top-level LibreLane place-and-route closure, which treats each
 macro as opaque hard IP. Per-macro DRC/LVS signoff for these macros' own GDS
-is a separate, currently-unresolved question — see
+is a separate question: by OpenRAM 1.2.50's own check, `sky130_sram_32b256w`
+and `sky130_sram_32b512w` pass and `sky130_sram_8b1024w` fails, in OpenRAM's
+layout of that shape rather than this project's RTL — see
 [`flow/multimem/mbist/README.md`](https://github.com/ranaumarnadeem/autoMBIST/blob/main/flow/multimem/mbist/README.md#honest-signoff-caveats)'s
-"Honest signoff caveats" for the root cause.
+"Honest signoff caveats".

@@ -7,15 +7,19 @@ progress, and what's further out.
 ## Done
 
 - MBIST wrapper generation for single- and multi-port memories (`march-c`,
-  `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`)
+  `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`)
 - A 43-primitive functional fault model and research shell, independent of
   any real memory macro, with nine built-in march algorithms (`march_b`,
   `march_c`, `march_c_plus`, `march_ss`, `march_x`, `march_y`, `mats_plus`,
   `checkerboard`, `march_raw1`) — a separate list from the classic-path
   wrapper-generation algorithms above
 - BIRA (redundancy analysis) as a 2D solver, both row and column allocation
+- Row and column repair on column-muxed memories (`redundancy.words_per_row`:
+  a spare replaces a whole physical row or one physical column), tester-driven
+  and on-chip, single-port, multi-port and shared-bus; `yield-sim`/`yield-sweep`
+  take `--words-per-row`
 - BISR — tester-driven, and (for every current algo: `march-c`, `march-raw`,
-  `march-x`, `mats-plus`, and the multi-port `march-1r1w`/`march-2rw`) a fully
+  `march-x`, `mats-plus`, `checkerboard`, and the multi-port `march-1r1w`/`march-2rw`) a fully
   autonomous on-chip self-repair FSM. march-2rw's concurrent same-cycle dual
   compare turned out not to need arbiter RTL — its algorithm table only ever
   compares both ports against the same address, verified directly against the
@@ -26,7 +30,7 @@ progress, and what's further out.
 - Column repair on the tester-driven path — an external `repair_remap_col`
   bit-steer mux driving a memory's `spare_wen`, composing with the row remap
 - Column repair on the *autonomous on-chip* path (`onchip_col_repair: true`),
-  now for every self-repair-capable algo: `march-c`/`march-raw`/`march-x`/
+  now for every self-repair-capable algo: `march-c`/`march-raw`/`march-x`/`checkerboard`/
   `mats-plus`, and both multi-port algos, `march-1r1w` and `march-2rw`. A
   per-bit `fail_bitmask` stream from the FSM plus a new on-chip 2D heuristic
   analyzer (`onchip_2d_repair_analyzer`). Not a hardware implementation of
@@ -117,12 +121,13 @@ progress, and what's further out.
 - A proven LibreLane hardening recipe for real OpenRAM sky130 macros,
   including self-repair-wrapped variants across multiple algorithms
   (march-c, march-x, mats-plus) — this is the top-level place-and-route
-  closure, which treats each macro as opaque hard IP; per-macro DRC/LVS
-  signoff for the macros' own GDS is separately tracked below
+  closure, which treats each macro as opaque hard IP. Per-macro signoff, by
+  OpenRAM 1.2.50's own DRC/LVS: `32b256w` and `32b512w` pass, `8b1024w` fails
+  in OpenRAM's layout of that shape
 - An SoC-level demonstration: an unmodified RV32I core (PicoRV32) booting and
   running a real program through self-repaired memory, both against
-  defect-injectable behavioral models and the hardened OpenRAM macros (same
-  per-macro signoff caveat as above)
+  defect-injectable behavioral models and the hardened OpenRAM macros (the
+  per-macro signoff result above applies)
 - A shared controller across multiple memories, rather than one controller
   instance per memory: `shared_engine.sv` (research-shell simulation) plus
   `wrapper_template.j2`'s own `topology: shared-bus` config schema and RTL

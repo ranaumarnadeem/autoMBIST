@@ -39,6 +39,7 @@ ports:
   csb: csb0
 redundancy:
   num_spare_rows: 1
+  words_per_row: 4        # the macro's column-mux factor: a spare replaces a whole row
   num_spare_cols: 0
   onchip_selfrepair: true
 ```

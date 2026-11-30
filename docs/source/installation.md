@@ -44,7 +44,11 @@ python -m pip install -e .
 
 This installs the CLI from your local checkout (editable). You're
 responsible for keeping `iverilog`/`verilator`/`yosys` versions compatible
-yourself — Nix is what pins the tested combination.
+yourself — Nix is what pins the tested combination. The `march-1r1w` and
+`march-2rw` RTL needs Icarus Verilog 13.x (it passes unpacked arrays through
+module ports), newer than many distributions ship. `wrap-test-access` also
+needs warptap 0.0.4 or later importable; the Nix package and dev shell include
+it.
 
 The optional `autombist shell` command (an interactive Tcl shell) needs
 `tkinter`, the stdlib's Tcl binding, which `pip` can't install — on
@@ -88,9 +92,11 @@ autombist doctor
 ```
 
 Checks which external tools are on `PATH` (make, iverilog, verilator, yosys,
-nix, bash, magic, netgen), whether cocotb and tkinter/Tcl are importable, and
+nix, bash, magic, netgen), whether cocotb, warptap (and whether it is new
+enough for `--emit-stil`) and tkinter/Tcl are importable, and
 whether `FAULTFLOW_HOME` is set, then prints a table of what each one
 unblocks (simulate/run, test, grade-controller, harden --run, macro-signoff,
+wrap-test-access,
 shell). Purely diagnostic — a quick way to see what's missing before running
 anything else.
 

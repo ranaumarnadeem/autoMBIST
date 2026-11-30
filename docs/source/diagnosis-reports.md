@@ -107,6 +107,7 @@ columns/fields per cell:
 
 | Field | Type | Meaning |
 |---|---|---|
+| `memory` | int | Memory index, the first column; present only for a shared-controller campaign whose faults span more than memory 0, since one `(addr, bit)` then exists in every memory. |
 | `addr` | int | Memory address of this cell. |
 | `bit` | int | Bit index within the word at that address. |
 | `role` | `"injection"` \| `"observation"` \| `"both"` | Whether this `(addr, bit)` appeared as a fault **injection site** (some fault's victim address/bit), an **observation site** (a bit that mismatched when the algorithm read back some address), or both. |

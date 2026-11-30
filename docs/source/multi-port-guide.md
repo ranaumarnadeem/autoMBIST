@@ -226,8 +226,10 @@ march-1r1w's mechanism works because only the read port ever compares, so
 there is one `fail_valid`/`fail_addr` stream, at the address the read port
 read. Each port has its own `repair_remap_row`, since the write port writes
 a different address from the one being read, and under `onchip_col_repair:
-true` one shared `repair_remap_col` steers bit lanes for both ports (a column
-claim is a lane, the same at every address). march-2rw's row repair
+true` one shared `repair_remap_col` serves both ports. At one word per row a
+column claim is a bit lane at every address; under `redundancy.words_per_row`
+it names one physical column, written with the write port's column bits and
+read with the read port's. march-2rw's row repair
 OR-combines `fail_bitmask` across both ports, which is sound because the
 ports compare in the same cycle only when both read one address (E2)
 (`rtl/march_2rw/march_2rw_fsm.sv`), but its column repair needs **two**
@@ -274,7 +276,7 @@ config above.
 
 ```
 algo> set_memory 8 8 --ports 2
-memory set: 8x8, init=1, ports=2
+memory set: 8x8, init=1, ports=2, words_per_row=1
 ```
 
 `--ports 2` switches the session to the `march_engine_mp.sv` engine (the
