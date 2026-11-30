@@ -148,8 +148,8 @@ def _require_warptap() -> None:
     if _warptap_insert_test_access is None:
         raise TestAccessUnavailable(
             "warptap is not installed. Test-access wrapping (JTAG/TAP/IJTAG/ICL/PDL) is "
-            "an optional capability: run it in the Nix dev shell (`nix develop`), which "
-            f"pins it. Import error was: {_WARPTAP_IMPORT_ERROR}"
+            "an optional capability: the Nix package (`nix run`) and dev shell (`nix develop`) "
+            f"both include it. Import error was: {_WARPTAP_IMPORT_ERROR}"
         )
 
 
@@ -162,6 +162,7 @@ def classify_test_access_ports(
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
+    memories: Sequence[str] = (),
 ) -> list[TestAccessPort]:
     """The control/status ports a generated wrapper exposes, for this redundancy
     configuration -- mirrors wrapper_template.j2's own has_onchip_selfrepair /
@@ -192,9 +193,13 @@ def classify_test_access_ports(
         TestAccessPort("bist_done", "status"),
         TestAccessPort("bist_fail", "status"),
     ]
-    for rp in repair_ports:
-        role = "control" if rp["dir"] == "input" else "status"
-        ports.append(TestAccessPort(rp["name"], role, width=rp["width"]))
+    # A shared-bus wrapper has one repair, fuse and diagnosis port set per
+    # memory, named <port>_<memory>, in memory order (wrapper_template.j2).
+    suffixes = [f"_{name}" for name in memories] or [""]
+    for s in suffixes:
+        for rp in repair_ports:
+            role = "control" if rp["dir"] == "input" else "status"
+            ports.append(TestAccessPort(f"{rp['name']}{s}", role, width=rp["width"]))
     if onchip_selfrepair:
         ports += [
             TestAccessPort("self_repair_start", "control"),
@@ -205,18 +210,20 @@ def classify_test_access_ports(
     if onchip_repair_persistence:
         ports.append(TestAccessPort("repair_load", "control"))
         if num_spare_rows > 0 and addr_width > 0:
-            ports.append(TestAccessPort("fuse_row_repair_en", "control", width=num_spare_rows))
-            ports.append(
-                TestAccessPort("fuse_faulty_row_addr", "control", width=num_spare_rows * addr_width)
-            )
+            for s in suffixes:
+                ports.append(TestAccessPort(f"fuse_row_repair_en{s}", "control", width=num_spare_rows))
+                ports.append(
+                    TestAccessPort(f"fuse_faulty_row_addr{s}", "control", width=num_spare_rows * addr_width)
+                )
         ports.append(TestAccessPort("repair_load_done", "status"))
     if onchip_diagnosis:
-        if num_diagnosis_entries > 0 and addr_width > 0:
-            ports.append(TestAccessPort("diag_valid", "status", width=num_diagnosis_entries))
-            ports.append(
-                TestAccessPort("diag_addr", "status", width=num_diagnosis_entries * addr_width)
-            )
-        ports.append(TestAccessPort("diag_overflow", "status"))
+        for s in suffixes:
+            if num_diagnosis_entries > 0 and addr_width > 0:
+                ports.append(TestAccessPort(f"diag_valid{s}", "status", width=num_diagnosis_entries))
+                ports.append(
+                    TestAccessPort(f"diag_addr{s}", "status", width=num_diagnosis_entries * addr_width)
+                )
+            ports.append(TestAccessPort(f"diag_overflow{s}", "status"))
     return ports
 
 
@@ -268,6 +275,7 @@ def wrap_test_access(
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
+    memories: Sequence[str] = (),
     idcode_value: int | None = None,
     capture_sync: bool = True,
     chip_reset: str | None = CHIP_RESET,
@@ -317,6 +325,7 @@ def wrap_test_access(
         num_diagnosis_entries=num_diagnosis_entries,
         addr_width=addr_width,
         repair_ports=repair_ports,
+        memories=memories,
     )
     specs = build_instrument_specs(ports, capture_sync=capture_sync)
     # Only what was asked for, so an older warptap fails on the option it lacks, by name.
@@ -614,7 +623,14 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
         missing = [key for key in ("name", "width", "dir") if key not in port]
         if missing:
             raise ValueError(f"config repair_ports[{index}] is missing {', '.join(missing)}")
+    memories: list[str] = []
+    if config.get("topology") == "shared-bus":
+        entries = config.get("memories")
+        if not isinstance(entries, list) or not all(isinstance(m, dict) and "name" in m for m in entries):
+            raise ValueError(f"config memories must be a list of mappings with a name, got {entries!r}")
+        memories = [str(m["name"]) for m in entries]
     return {
+        "memories": memories,
         "onchip_selfrepair": _config_bool(redundancy, "onchip_selfrepair", "redundancy."),
         "onchip_repair_persistence": _config_bool(redundancy, "onchip_repair_persistence", "redundancy."),
         "onchip_diagnosis": _config_bool(redundancy, "onchip_diagnosis", "redundancy."),

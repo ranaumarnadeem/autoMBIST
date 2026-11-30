@@ -134,9 +134,12 @@ progress, and what's further out.
   redundancy, one independent analyzer/controller/remap per memory inside
   a second orchestration mode of the same sequencer, proven with real
   cross-memory-isolation scenarios (distinct defects in different memory
-  banks repaired independently, with zero interference between them). Not
-  yet combined with the saboteur fault-injection path or multi-port
-  memories, and not yet a hierarchical controller-of-controllers
+  banks repaired independently, with zero interference between them). Since
+  then every redundancy feature (diagnosis log, spare retry, deferred
+  analyzer, persisted signature, tester-driven repair) and the saboteur
+  fault-injection path are wired per memory, and two-port memories share the
+  bus for the BIST. Not yet: redundancy or fault injection with two-port
+  memories on a shared bus, or a hierarchical controller-of-controllers
   orchestrator -- see engine/README.md's own "Shared-controller
   (multi-memory)" section for the v1 measured numbers and scope cuts, and
   `docs/shared-hierarchical-mbist-plan.md` (gitignored) for the full
@@ -163,9 +166,9 @@ progress, and what's further out.
   measured against this project's own fault registry, it detected zero
   additional faults beyond what the existing built-ins already cover, so
   there's currently no known algorithm gap worth closing
-- Combining the shared-controller feature above with the saboteur
-  fault-injection path or multi-port memories; a hierarchical
-  controller-of-controllers orchestrator built on top of it
+- Redundancy and fault injection for two-port memories on a shared bus; a
+  hierarchical controller-of-controllers orchestrator built on top of the
+  shared controller
 
 ## How to help
 

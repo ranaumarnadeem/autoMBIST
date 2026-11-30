@@ -11,7 +11,7 @@ The checks that give it teeth:
   * it declares every pin of the wrapped top, outputs as Out.
 
 Skips without warptap 0.0.4 (earlier to_stil compares TDO after the edge), Yosys or
-Icarus Verilog; the Semi-ATE-STIL check also needs that parser.
+Icarus Verilog; the Semi-ATE-STIL check also needs that parser, which the Nix dev shell (and so CI) includes.
 """
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def test_the_timing_options_set_both_periods(tmp_path: Path) -> None:
 
 
 def test_the_stil_is_valid_to_an_independent_parser(tmp_path: Path) -> None:
-    parsers = pytest.importorskip("Semi_ATE.STIL.parsers.STILParser", reason="needs `pip install Semi-ATE-STIL lark`")
+    parsers = pytest.importorskip("Semi_ATE.STIL.parsers.STILParser", reason="needs Semi-ATE-STIL and lark (the Nix dev shell has both)")
     _, access, _ = _wrap(tmp_path, _cfg("sx_parse"))
 
     parser = parsers.STILParser(str(access / "sx_parse_run_mbist.stil"))

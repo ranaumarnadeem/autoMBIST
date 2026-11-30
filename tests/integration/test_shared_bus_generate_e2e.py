@@ -202,95 +202,149 @@ def test_generated_shared_bus_col_repair_wrapper_elaborates_cleanly_with_real_ve
     assert rendered.count("repair_remap_row #(") == 1
 
 
-def test_shared_bus_rejects_use_saboteur(tmp_path: Path) -> None:
-    config_path = _write_config(tmp_path, BASE)
-    with pytest.raises(ConfigError, match="use_saboteur=True"):
-        generate_from_config(config_path, tmp_path / "out", use_saboteur=True)
+ROW_PINS = [{"name": "row_repair_en", "width": 2, "dir": "input"},
+            {"name": "faulty_row_addr", "width": 4, "dir": "input"}]
+COL_PINS = [{"name": "col_repair_en", "width": 1, "dir": "input"},
+            {"name": "faulty_bit", "width": 2, "dir": "input"}]
 
 
-def test_shared_bus_rejects_tester_driven_redundancy(tmp_path: Path) -> None:
-    # Tester-driven redundancy (no onchip_selfrepair) is still rejected: the
-    # repair_ports pins would bind to a single physical remap, meaningless
-    # when N memories share the bus. Plain on-chip row self-repair IS
-    # supported -- see test_generated_shared_bus_selfrepair_wrapper_elaborates_cleanly_with_real_verilator.
+@pytest.mark.parametrize("col", [False, True], ids=["row", "row+col"])
+def test_tester_driven_repair_has_one_remap_and_pin_set_per_memory(tmp_path: Path, col: bool) -> None:
+    """Tester-driven repair under shared-bus: each memory gets its own remap(s)
+    and its own repair pins, <pin>_<memory>, so the tester repairs each one."""
+    memory = "sram_spares_col_tiny" if col else "sram_spares_tiny"
     config = {
-        **BASE,
-        "redundancy": {"num_spare_rows": 1},
-        "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
-                          {"name": "faulty_row_addr", "width": 6, "dir": "input"}],
+        **BASE, "memory_name": memory, "addr_width": 2, "data_width": 4,
+        "ports": {**BASE["ports"], "we": "web0", **({"spare_wen": "spare_wen0"} if col else {})},
+        "redundancy": {"num_spare_rows": 2 if not col else 1, "num_spare_cols": int(col)},
+        "repair_ports": ([{**ROW_PINS[0], "width": 1}, {**ROW_PINS[1], "width": 2}] + COL_PINS) if col else ROW_PINS,
     }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="shared-bus supports on-chip row self-repair"):
-        generate_from_config(config_path, tmp_path / "out")
+    wrapper_path = generate_from_config(_write_config(tmp_path, config), tmp_path / "out")
+    module_outdir = wrapper_path.parent
+    support = ["repair_remap_row.sv", *(["repair_remap_col.sv"] if col else [])]
+    sources = [wrapper_path, *sorted((module_outdir / "march_c").glob("*.sv")),
+               *(module_outdir / name for name in support), REPO_ROOT / "tests" / "hardware" / f"{memory}.v"]
+
+    result = subprocess.run(
+        ["verilator", "--lint-only", "--timing", "-Wno-WIDTHTRUNC", "-Wno-WIDTHEXPAND", "-Wno-UNUSED",
+         "-Wno-DECLFILENAME", "-Wno-PINMISSING", "-Wno-PINCONNECTEMPTY",
+         *[str(s) for s in sources]],
+        capture_output=True, text=True, cwd=module_outdir,
+    )
+    assert result.returncode == 0, f"Verilator lint failed:\n{result.stdout}\n{result.stderr}"
+
+    rendered = wrapper_path.read_text(encoding="utf-8")
+    for name in ("mem_bank0", "mem_bank1"):
+        assert f"u_repair_remap_{name} (" in rendered
+        assert f".row_repair_en(row_repair_en_{name})" in rendered
+        assert f"input logic [{2 if col else 4}-1:0] faulty_row_addr_{name}" in rendered
+        if col:
+            assert f"u_repair_remap_col_{name} (" in rendered
+            assert f".faulty_bit(faulty_bit_{name})" in rendered
+    assert "] row_repair_en\n" not in rendered  # no unsuffixed pin on the boundary
 
 
-def test_shared_bus_rejects_onchip_repair_persistence(tmp_path: Path) -> None:
-    # Persisted-repair-signature load (fuse_row_repair_en/fuse_faulty_row_addr)
-    # isn't wired per-memory in the shared-bus generate loop -- see
-    # docs/shared-hierarchical-mbist-plan.md §9b.
-    config = {
-        **BASE,
-        "redundancy": {
-            "num_spare_rows": 1, "onchip_selfrepair": True, "onchip_repair_persistence": True,
-        },
-    }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="shared-bus supports on-chip row self-repair"):
-        generate_from_config(config_path, tmp_path / "out")
+_ROW = {"num_spare_rows": 2, "num_spare_cols": 0, "onchip_selfrepair": True}
+_COL = {"num_spare_rows": 1, "num_spare_cols": 1, "onchip_selfrepair": True, "onchip_col_repair": True}
+EXTENDED = {
+    "diagnosis": {**_ROW, "onchip_diagnosis": True, "num_diagnosis_entries": 2},
+    "persistence": {**_ROW, "onchip_repair_persistence": True},
+    "spare-retry": {**_ROW, "onchip_spare_retry": True},
+    "2d-retry-diagnosis": {**_COL, "onchip_spare_retry": True, "onchip_diagnosis": True, "num_diagnosis_entries": 2},
+    "2d-deferred": {**_COL, "onchip_analyzer": "deferred"},
+    "2d-deferred-diagnosis": {**_COL, "onchip_analyzer": "deferred",
+                              "onchip_diagnosis": True, "num_diagnosis_entries": 2},
+}
 
 
-def test_shared_bus_rejects_onchip_diagnosis(tmp_path: Path) -> None:
-    # The diagnosis log isn't wired per-memory in the shared-bus generate
-    # loop -- see docs/shared-hierarchical-mbist-plan.md §9b.
-    config = {
-        **BASE,
-        "redundancy": {
-            "num_spare_rows": 1, "onchip_selfrepair": True,
-            "onchip_diagnosis": True, "num_diagnosis_entries": 4,
-        },
-    }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="shared-bus supports on-chip row self-repair"):
-        generate_from_config(config_path, tmp_path / "out")
+@pytest.mark.parametrize("redundancy", EXTENDED.values(), ids=EXTENDED.keys())
+def test_extended_onchip_features_elaborate_per_memory_under_shared_bus(tmp_path: Path, redundancy: dict) -> None:
+    """Diagnosis log, persisted-signature load, spare retry and the deferred
+    analyzer, each wired per memory: lint clean, one instantiation site in the
+    generate loop, and every memory's own *_<name> ports."""
+    col = redundancy.get("onchip_col_repair", False)
+    memory = "sram_spares_col_tiny" if col else "sram_spares_tiny"
+    ports = {**BASE["ports"], "we": "web0", **({"spare_wen": "spare_wen0"} if col else {})}
+    config = {**BASE, "memory_name": memory, "addr_width": 2, "data_width": 4, "ports": ports,
+              "redundancy": redundancy}
+    wrapper_path = generate_from_config(_write_config(tmp_path, config), tmp_path / "out")
+    module_outdir = wrapper_path.parent
+    support = ["onchip_2d_repair_analyzer.sv" if col else "onchip_row_repair_analyzer.sv",
+               "onchip_selfrepair_ctrl.sv", "repair_remap_row.sv",
+               *(["onchip_diagnosis_log.sv"] if redundancy.get("onchip_diagnosis") else []),
+               *(["repair_remap_col.sv"] if col else [])]
+    sources = [wrapper_path, *sorted((module_outdir / "march_c").glob("*.sv")),
+               *(module_outdir / name for name in support), REPO_ROOT / "tests" / "hardware" / f"{memory}.v"]
+
+    result = subprocess.run(
+        ["verilator", "--lint-only", "--timing", "-Wno-WIDTHTRUNC", "-Wno-WIDTHEXPAND", "-Wno-UNUSED",
+         "-Wno-DECLFILENAME", "-Wno-PINMISSING", "-Wno-PINCONNECTEMPTY", "-Wno-BLKSEQ",
+         *[str(s) for s in sources]],
+        capture_output=True, text=True, cwd=module_outdir,
+    )
+    assert result.returncode == 0, f"Verilator lint failed:\n{result.stdout}\n{result.stderr}"
+
+    rendered = wrapper_path.read_text(encoding="utf-8")
+    assert rendered.count("genvar") == 1
+    assert rendered.count("u_onchip_selfrepair_ctrl (") == 1
+    assert rendered.count("u_onchip_diagnosis (") == int(redundancy.get("onchip_diagnosis", False))
+    for name in ("mem_bank0", "mem_bank1"):
+        if redundancy.get("onchip_diagnosis"):
+            assert f"output logic diag_overflow_{name}" in rendered
+        if redundancy.get("onchip_repair_persistence"):
+            assert f"fuse_row_repair_en_{name}" in rendered
+    if redundancy.get("onchip_spare_retry") or redundancy.get("onchip_analyzer") == "deferred":
+        assert ".MAX_RETRIES(" in rendered and ".TWO_PASS(" in rendered
 
 
-def test_shared_bus_rejects_onchip_spare_retry(tmp_path: Path) -> None:
-    # Spare retirement isn't wired per-memory in the shared-bus generate loop
-    # either: the per-memory analyzers and sequencers are tied off.
-    config = {
-        **BASE,
-        "redundancy": {"num_spare_rows": 1, "onchip_selfrepair": True, "onchip_spare_retry": True},
-    }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="shared-bus supports on-chip row self-repair"):
-        generate_from_config(config_path, tmp_path / "out")
+MULTI_PORT = {
+    "march-1r1w": ("sram_1r1w_dut", {
+        "rport": {"type": "r", "clk": "clk0", "addr": "addr0", "dout": "dout0", "csb": "csb0"},
+        "wport": {"type": "w", "clk": "clk1", "addr": "addr1", "din": "din1", "csb": "csb1", "we": "web1"},
+    }),
+    "march-2rw": ("sram_2rw_dut", {
+        "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "csb": "csb0", "we": "web0"},
+        "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1", "csb": "csb1", "we": "web1"},
+    }),
+}
 
 
-def test_shared_bus_rejects_the_deferred_analyzer(tmp_path: Path) -> None:
-    config = {
-        **BASE,
-        "ports": {**BASE["ports"], "spare_wen": "spare_wen0"},
-        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1, "onchip_selfrepair": True,
-                       "onchip_col_repair": True, "onchip_analyzer": "deferred"},
-    }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="shared-bus supports on-chip row self-repair"):
-        generate_from_config(config_path, tmp_path / "out")
+def _multi_port_config(algo: str) -> dict:
+    memory, ports = MULTI_PORT[algo]
+    return {**BASE, "memory_name": memory, "ports": ports}
 
 
-def test_shared_bus_rejects_multi_port(tmp_path: Path) -> None:
-    # algo=march-c would already reject a 2-port config for an unrelated
-    # reason (march-c is single-port-only) before this feature's own check
-    # ever runs -- march-1r1w genuinely supports 2 ports, so this actually
-    # exercises the NEW shared-bus-specific rejection, not the pre-existing
-    # single-algo-port-count one.
-    config = {
-        **BASE,
-        "ports": {
-            "r0": {"type": "r", "clk": "clk0", "addr": "addr0", "dout": "dout0", "csb": "csb0"},
-            "w0": {"type": "w", "clk": "clk1", "addr": "addr1", "din": "din1", "csb": "csb1", "we": "we1"},
-        },
-    }
-    config_path = _write_config(tmp_path, config)
-    with pytest.raises(ConfigError, match="single physical port"):
-        generate_from_config(config_path, tmp_path / "out", algo="march-1r1w")
+@pytest.mark.parametrize("algo", MULTI_PORT)
+def test_multi_port_memories_elaborate_under_shared_bus(tmp_path: Path, algo: str) -> None:
+    wrapper_path = generate_from_config(_write_config(tmp_path, _multi_port_config(algo)), tmp_path / "out", algo=algo)
+    module_outdir = wrapper_path.parent
+    algo_dir = module_outdir / algo.replace("-", "_")
+    sources = [wrapper_path, *sorted(algo_dir.glob("*.sv")),
+               REPO_ROOT / "tests" / "hardware" / f"{MULTI_PORT[algo][0]}.v"]
+
+    result = subprocess.run(
+        ["verilator", "--lint-only", "--timing", "-Wno-WIDTHTRUNC", "-Wno-WIDTHEXPAND", "-Wno-UNUSED",
+         "-Wno-DECLFILENAME", "-Wno-PINMISSING",
+         # the dual-port fixture model writes one array from two clocked ports
+         "-Wno-MULTIDRIVEN", *[str(s) for s in sources]],
+        capture_output=True, text=True, cwd=module_outdir,
+    )
+    assert result.returncode == 0, f"Verilator lint failed:\n{result.stdout}\n{result.stderr}"
+
+    rendered = wrapper_path.read_text(encoding="utf-8")
+    for name in ("mem_bank0", "mem_bank1"):
+        assert f"u_mem_{name} (" in rendered
+        assert f"output logic [DATA_WIDTH-1:0] func_dout_{name}" in rendered
+
+
+@pytest.mark.parametrize("extra", [
+    {"redundancy": {"num_spare_rows": 1, "onchip_selfrepair": True}},
+    {"use_saboteur": True},
+], ids=["redundancy", "saboteur"])
+def test_multi_port_shared_bus_refuses_what_is_not_wired_per_memory(tmp_path: Path, extra: dict) -> None:
+    config = _multi_port_config("march-1r1w")
+    if "redundancy" in extra:
+        config["redundancy"] = extra["redundancy"]
+    with pytest.raises(ConfigError, match="multi-port memories does not support"):
+        generate_from_config(_write_config(tmp_path, config), tmp_path / "out", algo="march-1r1w",
+                             use_saboteur=extra.get("use_saboteur", False))

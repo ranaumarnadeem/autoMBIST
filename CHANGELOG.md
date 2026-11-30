@@ -12,6 +12,59 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+### Added
+- `topology: shared-bus` takes every redundancy option, each wired per memory:
+  - the on-chip diagnosis log (`onchip_diagnosis`): one log per memory,
+    `diag_valid_<name>`, `diag_addr_<name>`, `diag_overflow_<name>`, which
+    records only that memory's fails;
+  - spare retry (`onchip_spare_retry`) and the deferred analyzer
+    (`onchip_analyzer: deferred`), inside each memory's own controller;
+  - the persisted signature (`onchip_repair_persistence`): per-memory
+    `fuse_row_repair_en_<name>` and `fuse_faulty_row_addr_<name>`, one
+    `repair_load` for all, and `repair_load_done` once every memory loaded;
+  - tester-driven repair (`repair_ports:`): declared once, and every memory
+    gets its own pins, `<pin>_<name>`, driving its own row and column remaps.
+
+  `wrap-test-access` and `manifest.json` list the per-memory ports and
+  instances. Each is simulated with different defects in different memories:
+  each memory's log holds its own rows, a faulty spare is retired in its own
+  memory only, each memory restores its own burned signature, and a repair
+  loaded through one memory's pins clears that memory's BIST pass and no
+  other's.
+- `--test` (fault injection) under `topology: shared-bus`: every memory is the
+  saboteur with the same fault list, and the stuck-at test requires each
+  memory's own pass to fail, not only the OR.
+- Two-port memories (`march-1r1w`, `march-2rw`) under `topology: shared-bus`,
+  for the BIST: one controller, each memory with its own functional port set.
+  Simulated clean, and with one memory's reads broken, which fails that
+  memory's pass only. Redundancy and `--test` with two-port memories on a
+  shared bus are refused, as not yet wired per memory.
+
+### Fixed
+- The shared-bus self-repair simulations gave each memory its own defects
+  through a defparam module that Icarus never elaborated, so every memory
+  kept the fixture's default defect and the "one memory defective, the other
+  clean" scenarios were not testing what they said. The test Makefile now
+  takes `EXTRA_TOPLEVELS` (extra `-s` roots) and those tests pass the override
+  module; they still pass, now with the defects they describe.
+- `wrap-test-access` works in the packaged CLI (`nix run`). The package now
+  builds warptap from the source `flake.lock` pins, as the dev shell already
+  used; before, it reported warptap as not installed. `autombist doctor` lists
+  warptap and its version, and warns when it is too old for `--emit-stil`.
+
+### Changed
+- CI now checks the STIL `wrap-test-access --emit-stil` writes with an
+  independent IEEE 1450 parser. The Nix dev shell pins Semi-ATE-STIL 0.3.2
+  (GPLv2, test-only, not in the autombist package) and lark, so
+  `test_the_stil_is_valid_to_an_independent_parser` runs instead of skipping.
+- CI checks the BSDL `wrap-test-access --emit-icl` writes with UrJTAG's BSDL
+  parser, independent of warptap: it must accept the file and read its
+  instruction length, opcodes, IDCODE and registers as the manifest states
+  them, and must refuse a damaged copy. The Nix dev shell has UrJTAG on Linux
+  (nixpkgs has no macOS build), so on macOS those tests skip. UrJTAG drops
+  `IJTAG_ACCESS`, which the file names no register for; the network is
+  reached through the ICL and PDL.
+
 ## [0.7.0] - 2026-11-28
 
 **Upgrading from 0.6.0:** a `topology: shared-bus` wrapper now has one

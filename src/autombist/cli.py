@@ -1415,7 +1415,7 @@ def wrap_test_access_cmd(
     internal wires never promoted to the boundary; see
     src/autombist/testaccess.py's own module docstring.
 
-    Requirements (Linux/WSL): warptap 0.0.4 or later (the Nix dev shell pins one), plus Yosys
+    Requirements (Linux/WSL): warptap 0.0.4 or later (the Nix package and dev shell pin one), plus Yosys
     and Icarus Verilog on PATH (warptap shells out to both; neither is bundled).
 
     Examples:
@@ -2251,6 +2251,19 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
     which_row("bash", "macro-signoff")
     which_row("magic", "macro-signoff")
     which_row("netgen", "macro-signoff")
+
+    from .jtag_bist import stil_support_problem
+
+    try:
+        import warptap
+    except ImportError:
+        rows.append(("warptap (python)", "MISSING", "wrap-test-access", "not importable -- in the Nix shell or package"))
+    else:
+        stil_problem = stil_support_problem()
+        rows.append((
+            "warptap (python)", "WARN" if stil_problem else "OK", "wrap-test-access",
+            f"{warptap.__version__}" + (" -- --emit-stil needs 0.0.4 or later" if stil_problem else ""),
+        ))
 
     tcl_ok = _tcl_available()
     rows.append((

@@ -38,7 +38,25 @@
       "inputs": {
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs",
+        "semi-ate-stil": "semi-ate-stil",
         "warptap": "warptap"
+      }
+    },
+    "semi-ate-stil": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1669553890,
+        "narHash": "sha256-xof6jzoIZ96pAr1BI0bPMIw0UKVeBV7P3786iIpDWGo=",
+        "owner": "Semi-ATE",
+        "repo": "STIL",
+        "rev": "61ea7497ce1d037eca7a72a244e957653d9459c2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Semi-ATE",
+        "ref": "0.3.2",
+        "repo": "STIL",
+        "type": "github"
       }
     },
     "systems": {

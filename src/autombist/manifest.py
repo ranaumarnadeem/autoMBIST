@@ -276,6 +276,15 @@ def _selfrepair_ctrl(path_prefix: str, config: dict[str, Any], flags: dict[str, 
     )
 
 
+def _diagnosis_log(path_prefix: str, config: dict[str, Any]) -> dict[str, Any]:
+    geo = _geometry(config)
+    return _instrument(
+        f"{path_prefix}u_onchip_diagnosis", "u_onchip_diagnosis", "onchip_diagnosis_log",
+        "diagnosis", "redundancy.onchip_diagnosis",
+        {"ADDR_WIDTH": geo["addr_width"], "NUM_DIAGNOSIS_ENTRIES": geo["num_diagnosis_entries"]},
+    )
+
+
 def _remap_row(path_prefix: str, name: str, config: dict[str, Any], why: str) -> dict[str, Any]:
     geo = _geometry(config)
     return _instrument(
@@ -302,12 +311,7 @@ def _dedicated_instances(config: dict[str, Any], flags: dict[str, bool]) -> list
         instances.append(_analyzer("", config, flags))
         instances.append(_selfrepair_ctrl("", config, flags))
         if flags["has_onchip_diagnosis"]:
-            geo = _geometry(config)
-            instances.append(_instrument(
-                "u_onchip_diagnosis", "u_onchip_diagnosis", "onchip_diagnosis_log",
-                "diagnosis", "redundancy.onchip_diagnosis",
-                {"ADDR_WIDTH": geo["addr_width"], "NUM_DIAGNOSIS_ENTRIES": geo["num_diagnosis_entries"]},
-            ))
+            instances.append(_diagnosis_log("", config))
     instances.extend(_dedicated_repair_remap_instances(config, flags))
     return instances
 
@@ -345,13 +349,22 @@ def _dedicated_repair_remap_instances(config: dict[str, Any], flags: dict[str, b
 
 
 def _shared_bus_instances(config: dict[str, Any], flags: dict[str, bool]) -> list[dict[str, Any]]:
-    if not flags["has_onchip_selfrepair"]:
+    if not flags["has_redundancy"]:
         return []
     instances: list[dict[str, Any]] = []
+    if not flags["has_onchip_selfrepair"]:
+        # Tester-driven: one remap set per memory, named after the memory.
+        for name in (str(m["name"]) for m in config.get("memories") or []):
+            instances.append(_remap_row("", f"u_repair_remap_{name}", config, "redundancy.num_spare_rows"))
+            if flags["has_col_repair"]:
+                instances.append(_remap_col("", f"u_repair_remap_col_{name}", config, "redundancy.num_spare_cols"))
+        return instances
     for i in range(_num_memories(config)):
         prefix = f"selfrepair_inst[{i}]."
         instances.append(_analyzer(prefix, config, flags))
         instances.append(_selfrepair_ctrl(prefix, config, flags))
+        if flags["has_onchip_diagnosis"]:
+            instances.append(_diagnosis_log(prefix, config))
         instances.append(_remap_row(prefix, "u_repair_remap", config, "redundancy.onchip_selfrepair"))
         if flags["has_onchip_col_repair"]:
             instances.append(_remap_col(prefix, "u_repair_remap_col", config, "redundancy.onchip_col_repair"))

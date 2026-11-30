@@ -127,11 +127,11 @@ the output for instance names, not by code review alone — the same
 discipline every fault/coupling addition in this project follows (measure,
 don't assume).
 
-Not yet supported under `topology: shared-bus`: the saboteur
-fault-injection path, multi-port memories, tester-driven redundancy,
-persisted-repair-signature load, or the on-chip diagnosis log — see
-{doc}`configuration`'s shared-bus section for the exact, currently-enforced
-list, and {doc}`roadmap` for what's still open.
+Under `topology: shared-bus`, every redundancy feature and `--test` are wired
+per memory, and two-port memories share the bus for the BIST; redundancy and
+`--test` with two-port memories are not yet. See {doc}`configuration`'s
+shared-bus section for the exact, currently-enforced list, and {doc}`roadmap`
+for what's still open.
 
 ### The algo-shell (fault-model DSL, Verilator)
 

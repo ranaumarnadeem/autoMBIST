@@ -459,6 +459,33 @@ def test_doctor_faultflow_home_set_reported(monkeypatch) -> None:
     assert "/home/user/faultflow" in result.output
 
 
+def _warptap_row(monkeypatch, version: str | None) -> tuple[str, ...]:
+    import sys
+    import types
+
+    if version is None:
+        monkeypatch.setitem(sys.modules, "warptap", None)  # import raises ImportError
+    else:
+        monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__=version))
+    monkeypatch.setattr("shutil.which", lambda tool: None)
+    monkeypatch.setattr(cli_mod, "_cocotb_available", lambda: False)
+    (row,) = [r for r in cli_mod._doctor_checks() if r[0] == "warptap (python)"]
+    return row
+
+
+def test_doctor_reports_warptap_and_its_version(monkeypatch) -> None:
+    assert _warptap_row(monkeypatch, "0.0.5") == ("warptap (python)", "OK", "wrap-test-access", "0.0.5")
+
+
+def test_doctor_warns_on_a_warptap_too_old_for_stil(monkeypatch) -> None:
+    status, detail = _warptap_row(monkeypatch, "0.0.3")[1::2]
+    assert status == "WARN" and "0.0.4 or later" in detail
+
+
+def test_doctor_reports_warptap_missing(monkeypatch) -> None:
+    assert _warptap_row(monkeypatch, None)[1] == "MISSING"
+
+
 # ---------------------------------------------------------------------------
 # Global -v/-q: OR into each command's own --verbose, suppress routine status
 # lines, and reject being combined with each other.

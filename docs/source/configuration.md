@@ -355,7 +355,7 @@ which row it first failed) and one more analyze march; at 2 spare rows, 2
 spare columns, 16 words of 8 bits Yosys counts 809 cells against 614. It
 requires `onchip_col_repair` (the row-only analyzer has no row-or-column
 choice to make), combines with `onchip_spare_retry` (a retry pass uses the
-greedy rules), and is not yet available with `topology: shared-bus`. It is
+greedy rules), and works per memory under `topology: shared-bus`. It is
 simulated on single-port memories and on `march-2rw`; the model covers
 march-c's read order only.
 
@@ -393,7 +393,7 @@ ends. The diagnosis log (`onchip_diagnosis`) records the first analyze pass,
 so it still lists every faulty row. The cost is a few flops per spare and a
 retry counter (Yosys at the default sizes: the row analyzer 74 to 91 cells,
 the 2D analyzer 1067 to 1137, the sequencer 62 to 80 with three retries).
-Requires `onchip_selfrepair: true`, and is not yet available with
+Requires `onchip_selfrepair: true`, and works per memory under
 `topology: shared-bus`. Simulated with row-only and 2D repair on single-port
 memories and on `march-2rw` (whose two ports each carry a column remap; a
 retired spare column drops from both), and with row repair on `march-1r1w`.
@@ -532,20 +532,33 @@ instead — `out/<wrapper_module_name>/<wrapper_module_name>_mbist.v`, not
 
 **Current scope**, checked at config-load time:
 
-- **Single physical port only.** `ports:` must resolve to exactly one
-  port — `march-1r1w`/`march-2rw`-shaped multi-port configs aren't
-  combined with shared-bus yet.
-- **No saboteur.** `use_saboteur`/`--test` is rejected under shared-bus —
-  the fault-injection path isn't wired for the per-memory mux yet.
-- **Redundancy:** `redundancy: {onchip_selfrepair: true, ...}` is
-  supported, including `onchip_col_repair: true` (full row + column
-  on-chip self-repair) — one independent analyzer/controller/remap per
-  memory, proven with real cross-memory-isolation scenarios (distinct
-  defects in different memory banks repaired independently, with zero
-  interference). **Tester-driven redundancy** (`repair_ports:`, no
-  `onchip_selfrepair`), **`onchip_repair_persistence`**,
-  **`onchip_diagnosis`** and **`onchip_spare_retry`** are all still
-  rejected under shared-bus — none are wired per-memory yet.
+- **On-chip self-repair, per memory.** `redundancy: {onchip_selfrepair: true,
+  ...}` gives every memory its own analyzer, controller and remaps, with
+  `onchip_col_repair`, `onchip_analyzer: deferred`, `onchip_spare_retry`,
+  `onchip_diagnosis` and `onchip_repair_persistence` as on a dedicated
+  wrapper. One `self_repair_start` runs every memory's repair in turn. The
+  per-memory ports carry the memory's name:
+  - `diag_valid_<name>`, `diag_addr_<name>`, `diag_overflow_<name>`: each
+    memory's own diagnosis log, which records only that memory's fails.
+  - `fuse_row_repair_en_<name>`, `fuse_faulty_row_addr_<name>`: each memory's
+    persisted signature. One `repair_load` pulse restores them all;
+    `repair_load_done` rises once every memory has loaded.
+- **Tester-driven repair, per memory.** With `repair_ports:` (no
+  `onchip_selfrepair`), you declare the pins once, as for one memory, and
+  every memory gets its own copy, `<pin>_<name>` (`row_repair_en_mem_bank0`
+  and so on), driving its own row and column remaps.
+- **`--test` (fault injection).** Every memory is the saboteur, with the same
+  fault list, and the testbench observes the memory under test. For
+  stuck-at it also requires each memory's own pass to fail.
+- **Two-port memories** (`march-1r1w`, `march-2rw`) share the bus for the
+  BIST, with one functional port set per memory as above (reaching every
+  port of that memory, as on a dedicated two-port wrapper). Redundancy and
+  `--test` with two-port memories on a shared bus are refused: their
+  per-port repair remaps and saboteur are not wired per memory.
+
+Every one of these is simulated with distinct defects in different
+memories, so a repair, log or result that reached the wrong memory fails the
+test (`tests/integration/test_shared_bus_*`).
 
 A minimal shared-bus self-repair example:
 

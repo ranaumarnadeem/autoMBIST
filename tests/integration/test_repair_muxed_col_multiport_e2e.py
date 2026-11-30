@@ -156,7 +156,8 @@ def _shared_run(wrapper: Path, overrides: dict[str, dict[str, int]]):
         wrapper.parent,
         memory_model=fixture_model(wrapper.parent),
         extra_make_vars={"COCOTB_TEST_MODULES": "test_shared_selfrepair",
-                         "EXTRA_SOURCES": str(override), "NUM_MEMORIES": "2"},
+                         "EXTRA_SOURCES": str(override), "NUM_MEMORIES": "2",
+                         "EXTRA_TOPLEVELS": f"{SHARED_WRAPPER}_defect_overrides"},
     )
 
 

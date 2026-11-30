@@ -176,6 +176,123 @@
 {% set num_memories = memories|length if memories is defined else 1 %}
 {% set is_shared_bus = num_memories > 1 %}
 {% set mem_sel_width = (num_memories - 1).bit_length() if is_shared_bus else 1 %}
+{# A shared-bus memory reads through a per-memory column remap: the on-chip
+   analyzer's under self-repair, the tester's otherwise. #}
+{% set shb_col_repair = has_onchip_col_repair if has_onchip_selfrepair else has_col_repair %}
+{# The shared-bus sequencer: one controller run per memory, mem_sel_q = 0..N-1.
+   Shared by the single- and multi-port bodies. #}
+{% macro shb_state_decls() %}
+    typedef enum logic [1:0] {
+        SHB_IDLE,
+        SHB_RUN,
+        SHB_ADVANCE,
+        SHB_DONE
+    } shb_state_t;
+
+    shb_state_t             shb_state_q;
+    logic [{{ mem_sel_width }}-1:0] mem_sel_q;
+    logic                    algo_bist_start;
+    logic                    algo_bist_done;
+    logic                    algo_bist_fail;
+    logic                    shb_fail_q;
+{%- endmacro %}
+{% macro shb_sequencer_ff() %}
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            shb_state_q <= SHB_IDLE;
+            mem_sel_q   <= '0;
+            shb_fail_q  <= 1'b0;
+{% if has_onchip_selfrepair %}
+            shb_selfrepair_mode_q <= 1'b0;
+            shb_selfrepair_done_q <= 1'b0;
+            shb_selfrepair_fail_q <= 1'b0;
+            shb_selfrepair_armed_q <= 1'b0;
+{% endif %}
+        end else begin
+            case (shb_state_q)
+                SHB_IDLE: begin
+{% if has_onchip_selfrepair %}
+                    if (self_repair_start && !mbist_busy) begin
+                        mem_sel_q              <= '0;
+                        shb_selfrepair_done_q  <= 1'b0;
+                        shb_selfrepair_fail_q  <= 1'b0;
+                        shb_selfrepair_mode_q  <= 1'b1;
+                        shb_selfrepair_armed_q <= 1'b0;
+                        shb_state_q            <= SHB_RUN;
+                    end else if (bist_start && test_mode && !self_repair_start) begin
+                        mem_sel_q              <= '0;
+                        shb_fail_q             <= 1'b0;
+                        shb_selfrepair_mode_q  <= 1'b0;
+                        shb_state_q            <= SHB_RUN;
+                    end
+{% else %}
+                    if ({{ start_signal }}) begin
+                        mem_sel_q   <= '0;
+                        shb_fail_q  <= 1'b0;
+                        shb_state_q <= SHB_RUN;
+                    end
+{% endif %}
+                end
+                SHB_RUN: begin
+{% if has_onchip_selfrepair %}
+                    if (shb_selfrepair_mode_q) begin
+                        if (!self_repair_done_arr[mem_sel_q]) begin
+                            shb_selfrepair_armed_q <= 1'b1;
+                        end else if (shb_selfrepair_armed_q) begin
+                            if (self_repair_fail_arr[mem_sel_q])
+                                shb_selfrepair_fail_q <= 1'b1;
+                            if (mem_sel_q == {{ num_memories - 1 }}) begin
+                                shb_selfrepair_done_q <= 1'b1;
+                                shb_state_q            <= SHB_DONE;
+                            end else begin
+                                shb_state_q <= SHB_ADVANCE;
+                            end
+                        end
+                    end else begin
+                        if (algo_bist_done) begin
+                            if (algo_bist_fail) shb_fail_q <= 1'b1;
+                            if (mem_sel_q == {{ num_memories - 1 }})
+                                shb_state_q <= SHB_DONE;
+                            else
+                                shb_state_q <= SHB_ADVANCE;
+                        end
+                    end
+{% else %}
+                    if (algo_bist_done) begin
+                        if (algo_bist_fail) shb_fail_q <= 1'b1;
+                        if (mem_sel_q == {{ num_memories - 1 }})
+                            shb_state_q <= SHB_DONE;
+                        else
+                            shb_state_q <= SHB_ADVANCE;
+                    end
+{% endif %}
+                end
+                SHB_ADVANCE: begin
+                    mem_sel_q   <= mem_sel_q + 1'b1;
+{% if has_onchip_selfrepair %}
+                    shb_selfrepair_armed_q <= 1'b0;
+{% endif %}
+                    shb_state_q <= SHB_RUN;
+                end
+                SHB_DONE: begin
+{% if has_onchip_selfrepair %}
+                    if (shb_selfrepair_mode_q) begin
+                        if (!self_repair_start) shb_state_q <= SHB_IDLE;
+                    end else begin
+                        if (!(bist_start && test_mode)) shb_state_q <= SHB_IDLE;
+                    end
+{% else %}
+                    // Parenthesized: start_signal (bist_start && test_mode in
+                    // the non-self-repair case) must be negated as a whole --
+                    // !bist_start && test_mode is NOT !(bist_start && test_mode).
+                    if (!({{ start_signal }})) shb_state_q <= SHB_IDLE;
+{% endif %}
+                end
+                default: shb_state_q <= SHB_IDLE;
+            endcase
+        end
+    end
+{%- endmacro %}
 module {{ wrapper_module_name }} #(
     parameter integer ADDR_WIDTH = {{ addr_width }},
     parameter integer DATA_WIDTH = {{ data_width }}
@@ -205,7 +322,14 @@ module {{ wrapper_module_name }} #(
     input  logic                  func_we,
     output logic [DATA_WIDTH-1:0] func_dout
 {% endif %}
-{% if repair_ports %}
+{% if repair_ports and is_shared_bus %}
+{# Shared-bus: one set of tester repair pins per memory, <pin>_<memory>. #}
+{% for mem in memories %}
+{% for rp in repair_ports %}
+  , {{ rp.dir }} logic [{{ rp.width }}-1:0] {{ rp.name }}_{{ mem.name }}
+{% endfor %}
+{% endfor %}
+{% elif repair_ports %}
 {% for rp in repair_ports %}
   , {{ rp.dir }} logic [{{ rp.width }}-1:0] {{ rp.name }}
 {% endfor %}
@@ -218,14 +342,29 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 {% if has_onchip_repair_persistence %}
   , input  logic repair_load
+{% if is_shared_bus %}
+{% for mem in memories %}
+  , input  logic [{{ redundancy.num_spare_rows }}-1:0] fuse_row_repair_en_{{ mem.name }}
+  , input  logic [{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr_{{ mem.name }}
+{% endfor %}
+{% else %}
   , input  logic [{{ redundancy.num_spare_rows }}-1:0] fuse_row_repair_en
   , input  logic [{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr
+{% endif %}
   , output logic repair_load_done
 {% endif %}
 {% if has_onchip_diagnosis %}
+{% if is_shared_bus %}
+{% for mem in memories %}
+  , output logic [{{ redundancy.num_diagnosis_entries }}-1:0] diag_valid_{{ mem.name }}
+  , output logic [{{ redundancy.num_diagnosis_entries }}*ADDR_WIDTH-1:0] diag_addr_{{ mem.name }}
+  , output logic diag_overflow_{{ mem.name }}
+{% endfor %}
+{% else %}
   , output logic [{{ redundancy.num_diagnosis_entries }}-1:0] diag_valid
   , output logic [{{ redundancy.num_diagnosis_entries }}*ADDR_WIDTH-1:0] diag_addr
   , output logic diag_overflow
+{% endif %}
 {% endif %}
 );
 
@@ -340,6 +479,31 @@ module {{ wrapper_module_name }} #(
     logic [{{ num_memories }}-1:0][{{ redundancy.mem_data_width }}-1:0]                            sram_dout_phys_arr;
     logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_cols }}-1:0]                            spare_wen_arr;
 {% endif %}
+{# Spare retry, the deferred analyzer and the diagnosis log, per memory:
+   each memory's controller drives its own analyzer's and log's enables. #}
+{% if onchip_analyzer_deferred %}
+    logic [{{ num_memories }}-1:0] defer_arr;
+{% endif %}
+{% if has_onchip_spare_retry %}
+    logic [{{ num_memories }}-1:0] verify_enable_arr;
+    logic [{{ num_memories }}-1:0] retire_arr;
+    logic [{{ num_memories }}-1:0] has_suspect_arr;
+{% endif %}
+{% if has_diag_enable %}
+    logic [{{ num_memories }}-1:0] diag_enable_arr;
+{% endif %}
+{% if has_onchip_diagnosis %}
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_diagnosis_entries }}-1:0]            diag_valid_arr;
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_diagnosis_entries }}*ADDR_WIDTH-1:0] diag_addr_arr;
+    logic [{{ num_memories }}-1:0]                                                        diag_overflow_arr;
+{% endif %}
+{% if has_onchip_repair_persistence %}
+    // One repair_load restores every memory's signature from its own fuse
+    // ports; repair_load_done once all of them have (each is sticky).
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_rows }}-1:0]            fuse_row_repair_en_arr;
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr_arr;
+    logic [{{ num_memories }}-1:0]                                                repair_load_done_arr;
+{% endif %}
 {% endif %}
 {% if is_shared_bus %}
     // Sequences u_algo_top across mem_sel_q = 0..NUM_MEMORIES-1: SHB_RUN holds
@@ -354,19 +518,7 @@ module {{ wrapper_module_name }} #(
     // memory sees the controller's address/data/write enable and only the
     // selected one is enabled; outside test mode each memory is driven by its
     // own func_*_<name> port.
-    typedef enum logic [1:0] {
-        SHB_IDLE,
-        SHB_RUN,
-        SHB_ADVANCE,
-        SHB_DONE
-    } shb_state_t;
-
-    shb_state_t             shb_state_q;
-    logic [{{ mem_sel_width }}-1:0] mem_sel_q;
-    logic                    algo_bist_start;
-    logic                    algo_bist_done;
-    logic                    algo_bist_fail;
-    logic                    shb_fail_q;
+{{ shb_state_decls() }}
     // Every per-memory *_arr in this wrapper is a PACKED array: Yosys lowers
     // an unpacked array read with a variable index (sram_dout_arr[mem_sel_q])
     // to a $mem whose write side never sees the instance-port connections, so
@@ -412,7 +564,12 @@ module {{ wrapper_module_name }} #(
             .ADDR_WIDTH(ADDR_WIDTH),
             .DATA_WIDTH(DATA_WIDTH),
             .NUM_SPARE_ROWS({{ redundancy.num_spare_rows }}),
+{% if onchip_analyzer_deferred %}
+            .NUM_SPARE_COLS({{ redundancy.num_spare_cols }}),
+            .DEFERRED(1)
+{% else %}
             .NUM_SPARE_COLS({{ redundancy.num_spare_cols }})
+{% endif %}
 {% if redundancy.words_per_row != 1 %}
           , .WORDS_PER_ROW({{ redundancy.words_per_row }})
 {% endif %}
@@ -424,19 +581,32 @@ module {{ wrapper_module_name }} #(
             .fail_addr(algo_fail_addr),
             .fail_bitmask(algo_fail_bitmask),
             .latch_result(latch_result_arr[gsr]),
+{% if has_onchip_repair_persistence %}
+            .repair_load(repair_load),
+            .fuse_row_repair_en(fuse_row_repair_en_arr[gsr]),
+            .fuse_faulty_row_addr(fuse_faulty_row_addr_arr[gsr]),
+            .repair_load_done(repair_load_done_arr[gsr]),
+{% else %}
             .repair_load(1'b0),
             .fuse_row_repair_en('0),
             .fuse_faulty_row_addr('0),
             .repair_load_done(),
+{% endif %}
             .row_repair_en(row_repair_en_arr[gsr]),
             .faulty_row_addr(faulty_row_addr_arr[gsr]),
             .col_repair_en(col_repair_en_arr[gsr]),
             .faulty_bit(faulty_bit_arr[gsr]),
             .unrepairable(unrepairable_arr[gsr]),
+{% if has_onchip_spare_retry %}
+            .verify_enable(verify_enable_arr[gsr]),
+            .retire(retire_arr[gsr]),
+            .has_suspect(has_suspect_arr[gsr]),
+{% else %}
             .verify_enable(1'b0),
             .retire(1'b0),
             .has_suspect(),
-            .defer(1'b0)
+{% endif %}
+            .defer({% if onchip_analyzer_deferred %}defer_arr[gsr]{% else %}1'b0{% endif %})
         );
 {% else %}
         onchip_row_repair_analyzer #(
@@ -452,20 +622,55 @@ module {{ wrapper_module_name }} #(
             .fail_valid(algo_fail_valid),
             .fail_addr(algo_fail_addr),
             .latch_result(latch_result_arr[gsr]),
+{% if has_onchip_repair_persistence %}
+            .repair_load(repair_load),
+            .fuse_row_repair_en(fuse_row_repair_en_arr[gsr]),
+            .fuse_faulty_row_addr(fuse_faulty_row_addr_arr[gsr]),
+            .repair_load_done(repair_load_done_arr[gsr]),
+{% else %}
             .repair_load(1'b0),
             .fuse_row_repair_en('0),
             .fuse_faulty_row_addr('0),
             .repair_load_done(),
+{% endif %}
             .row_repair_en(row_repair_en_arr[gsr]),
             .faulty_row_addr(faulty_row_addr_arr[gsr]),
             .unrepairable(unrepairable_arr[gsr]),
+{% if has_onchip_spare_retry %}
+            .verify_enable(verify_enable_arr[gsr]),
+            .retire(retire_arr[gsr]),
+            .has_suspect(has_suspect_arr[gsr])
+{% else %}
             .verify_enable(1'b0),
             .retire(1'b0),
             .has_suspect()
+{% endif %}
+        );
+{% endif %}
+{% if has_onchip_diagnosis %}
+
+        // This memory's own diagnosis log: it records only while this memory's
+        // controller enables it, so another memory's fails never reach it.
+        onchip_diagnosis_log #(
+            .ADDR_WIDTH(ADDR_WIDTH),
+            .NUM_DIAGNOSIS_ENTRIES({{ redundancy.num_diagnosis_entries }})
+        ) u_onchip_diagnosis (
+            .clk(clk),
+            .rst_n(rst_n),
+            .enable({% if has_diag_enable %}diag_enable_arr[gsr]{% else %}registrar_enable_arr[gsr]{% endif %}),
+            .fail_valid(algo_fail_valid),
+            .fail_addr(algo_fail_addr),
+            .latch_result(latch_result_arr[gsr]),
+            .diag_valid(diag_valid_arr[gsr]),
+            .diag_addr(diag_addr_arr[gsr]),
+            .diag_overflow(diag_overflow_arr[gsr])
         );
 {% endif %}
 
-        onchip_selfrepair_ctrl u_onchip_selfrepair_ctrl (
+        onchip_selfrepair_ctrl{% if has_onchip_spare_retry or onchip_analyzer_deferred %} #(
+            .MAX_RETRIES({{ spare_retry_limit }}),
+            .TWO_PASS({{ 1 if onchip_analyzer_deferred else 0 }})
+        ){% endif %} u_onchip_selfrepair_ctrl (
             .clk(clk),
             .rst_n(rst_n),
             .self_repair_start(self_repair_start_arr[gsr]),
@@ -480,11 +685,18 @@ module {{ wrapper_module_name }} #(
             .registrar_enable(registrar_enable_arr[gsr]),
             .latch_result(latch_result_arr[gsr]),
             .unrepairable(unrepairable_arr[gsr]),
+{% if has_onchip_spare_retry %}
+            .verify_enable(verify_enable_arr[gsr]),
+            .retire(retire_arr[gsr]),
+            .diag_enable(diag_enable_arr[gsr]),
+            .has_suspect(has_suspect_arr[gsr]),
+{% else %}
             .verify_enable(),
             .retire(),
-            .diag_enable(),
+            .diag_enable({% if has_diag_enable %}diag_enable_arr[gsr]{% endif %}),
             .has_suspect(1'b0),
-            .defer()
+{% endif %}
+            .defer({% if onchip_analyzer_deferred %}defer_arr[gsr]{% endif %})
         );
 
         repair_remap_row #(
@@ -542,6 +754,20 @@ module {{ wrapper_module_name }} #(
     assign self_repair_start_arr[{{ i }}] =
         shb_selfrepair_mode_q && (shb_state_q != SHB_IDLE) && (mem_sel_q == {{ i }});
 {% endfor %}
+{% if has_onchip_diagnosis %}
+{% for mem in memories %}
+    assign diag_valid_{{ mem.name }}    = diag_valid_arr[{{ loop.index0 }}];
+    assign diag_addr_{{ mem.name }}     = diag_addr_arr[{{ loop.index0 }}];
+    assign diag_overflow_{{ mem.name }} = diag_overflow_arr[{{ loop.index0 }}];
+{% endfor %}
+{% endif %}
+{% if has_onchip_repair_persistence %}
+{% for mem in memories %}
+    assign fuse_row_repair_en_arr[{{ loop.index0 }}]   = fuse_row_repair_en_{{ mem.name }};
+    assign fuse_faulty_row_addr_arr[{{ loop.index0 }}] = fuse_faulty_row_addr_{{ mem.name }};
+{% endfor %}
+    assign repair_load_done = &repair_load_done_arr;
+{% endif %}
 {% else %}
 
     assign algo_bist_start = (shb_state_q == SHB_RUN);
@@ -566,101 +792,7 @@ module {{ wrapper_module_name }} #(
     assign func_dout_{{ mem.name }} = sram_dout_arr[{{ i }}];
 {% endfor %}
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            shb_state_q <= SHB_IDLE;
-            mem_sel_q   <= '0;
-            shb_fail_q  <= 1'b0;
-{% if has_onchip_selfrepair %}
-            shb_selfrepair_mode_q <= 1'b0;
-            shb_selfrepair_done_q <= 1'b0;
-            shb_selfrepair_fail_q <= 1'b0;
-            shb_selfrepair_armed_q <= 1'b0;
-{% endif %}
-        end else begin
-            case (shb_state_q)
-                SHB_IDLE: begin
-{% if has_onchip_selfrepair %}
-                    if (self_repair_start && !mbist_busy) begin
-                        mem_sel_q              <= '0;
-                        shb_selfrepair_done_q  <= 1'b0;
-                        shb_selfrepair_fail_q  <= 1'b0;
-                        shb_selfrepair_mode_q  <= 1'b1;
-                        shb_selfrepair_armed_q <= 1'b0;
-                        shb_state_q            <= SHB_RUN;
-                    end else if (bist_start && test_mode && !self_repair_start) begin
-                        mem_sel_q              <= '0;
-                        shb_fail_q             <= 1'b0;
-                        shb_selfrepair_mode_q  <= 1'b0;
-                        shb_state_q            <= SHB_RUN;
-                    end
-{% else %}
-                    if ({{ start_signal }}) begin
-                        mem_sel_q   <= '0;
-                        shb_fail_q  <= 1'b0;
-                        shb_state_q <= SHB_RUN;
-                    end
-{% endif %}
-                end
-                SHB_RUN: begin
-{% if has_onchip_selfrepair %}
-                    if (shb_selfrepair_mode_q) begin
-                        if (!self_repair_done_arr[mem_sel_q]) begin
-                            shb_selfrepair_armed_q <= 1'b1;
-                        end else if (shb_selfrepair_armed_q) begin
-                            if (self_repair_fail_arr[mem_sel_q])
-                                shb_selfrepair_fail_q <= 1'b1;
-                            if (mem_sel_q == {{ num_memories - 1 }}) begin
-                                shb_selfrepair_done_q <= 1'b1;
-                                shb_state_q            <= SHB_DONE;
-                            end else begin
-                                shb_state_q <= SHB_ADVANCE;
-                            end
-                        end
-                    end else begin
-                        if (algo_bist_done) begin
-                            if (algo_bist_fail) shb_fail_q <= 1'b1;
-                            if (mem_sel_q == {{ num_memories - 1 }})
-                                shb_state_q <= SHB_DONE;
-                            else
-                                shb_state_q <= SHB_ADVANCE;
-                        end
-                    end
-{% else %}
-                    if (algo_bist_done) begin
-                        if (algo_bist_fail) shb_fail_q <= 1'b1;
-                        if (mem_sel_q == {{ num_memories - 1 }})
-                            shb_state_q <= SHB_DONE;
-                        else
-                            shb_state_q <= SHB_ADVANCE;
-                    end
-{% endif %}
-                end
-                SHB_ADVANCE: begin
-                    mem_sel_q   <= mem_sel_q + 1'b1;
-{% if has_onchip_selfrepair %}
-                    shb_selfrepair_armed_q <= 1'b0;
-{% endif %}
-                    shb_state_q <= SHB_RUN;
-                end
-                SHB_DONE: begin
-{% if has_onchip_selfrepair %}
-                    if (shb_selfrepair_mode_q) begin
-                        if (!self_repair_start) shb_state_q <= SHB_IDLE;
-                    end else begin
-                        if (!(bist_start && test_mode)) shb_state_q <= SHB_IDLE;
-                    end
-{% else %}
-                    // Parenthesized: start_signal (bist_start && test_mode in
-                    // the non-self-repair case) must be negated as a whole --
-                    // !bist_start && test_mode is NOT !(bist_start && test_mode).
-                    if (!({{ start_signal }})) shb_state_q <= SHB_IDLE;
-{% endif %}
-                end
-                default: shb_state_q <= SHB_IDLE;
-            endcase
-        end
-    end
+{{ shb_sequencer_ff() }}
 {% endif %}
 
     {{ algo_top_module }} #(
@@ -712,7 +844,49 @@ module {{ wrapper_module_name }} #(
     assign func_dout = sram_dout;
 {% endif %}
 
-{% if use_saboteur %}
+{% if use_saboteur and is_shared_bus %}
+    {% for pname, pdata in normalized_ports.items() %}
+    // Fault injection (--test): every memory is a saboteur reading the same
+    // fault masks, and the wrapper's sram_dbg_* follow the memory the
+    // controller has selected -- the one whose accesses the testbench is
+    // observing.
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_actual_word_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_fault_word_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_intended_word_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_prior_value_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_attempted_write_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_actual_read_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dbg_blocked_bits_arr;
+    assign sram_dbg_actual_word     = sram_dbg_actual_word_arr[mem_sel_q];
+    assign sram_dbg_fault_word      = sram_dbg_fault_word_arr[mem_sel_q];
+    assign sram_dbg_intended_word   = sram_dbg_intended_word_arr[mem_sel_q];
+    assign sram_dbg_prior_value     = sram_dbg_prior_value_arr[mem_sel_q];
+    assign sram_dbg_attempted_write = sram_dbg_attempted_write_arr[mem_sel_q];
+    assign sram_dbg_actual_read     = sram_dbg_actual_read_arr[mem_sel_q];
+    assign sram_dbg_blocked_bits    = sram_dbg_blocked_bits_arr[mem_sel_q];
+{% for mem in memories %}
+
+    {{ memory_name }}_saboteur #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) u_mem_{{ mem.name }} (
+        .{{ pdata.clk }}(mbist_sram_clk),
+        .{{ pdata.csb }}(sram_csb_arr[{{ loop.index0 }}]),
+        .{{ pdata.addr }}(sram_addr_arr[{{ loop.index0 }}]),
+        .{{ pdata.din }}(sram_din_arr[{{ loop.index0 }}]),
+        .{{ pdata.we }}(sram_we_arr[{{ loop.index0 }}]),
+        .{{ pdata.dout }}(sram_dout_arr[{{ loop.index0 }}]),
+        .dbg_actual_word(sram_dbg_actual_word_arr[{{ loop.index0 }}]),
+        .dbg_fault_word(sram_dbg_fault_word_arr[{{ loop.index0 }}]),
+        .dbg_intended_word(sram_dbg_intended_word_arr[{{ loop.index0 }}]),
+        .dbg_prior_value(sram_dbg_prior_value_arr[{{ loop.index0 }}]),
+        .dbg_attempted_write(sram_dbg_attempted_write_arr[{{ loop.index0 }}]),
+        .dbg_actual_read(sram_dbg_actual_read_arr[{{ loop.index0 }}]),
+        .dbg_blocked_bits(sram_dbg_blocked_bits_arr[{{ loop.index0 }}])
+    );
+{% endfor %}
+    {% endfor %}
+{% elif use_saboteur %}
     {% for pname, pdata in normalized_ports.items() %}
     {{ memory_name }}_saboteur #(
         .ADDR_WIDTH(ADDR_WIDTH),
@@ -800,6 +974,59 @@ module {{ wrapper_module_name }} #(
     // inside the is_shared_bus generate loop (selfrepair_inst) -- nothing to
     // instantiate here. sram_addr_phys_arr (declared alongside that loop) is
     // what the memory instantiation below reads.
+{% elif is_shared_bus %}
+    // Tester-driven redundancy, shared-bus: each memory has its own row remap
+    // (and column remap), driven by its own repair pins, <pin>_<memory>. The
+    // tester repairs each memory independently.
+    logic [{{ num_memories }}-1:0][{{ redundancy.mem_addr_width }}-1:0] sram_addr_phys_arr;
+{% if has_col_repair %}
+    logic [{{ num_memories }}-1:0][{{ redundancy.mem_data_width }}-1:0] sram_din_phys_arr;
+    logic [{{ num_memories }}-1:0][{{ redundancy.mem_data_width }}-1:0] sram_dout_phys_arr;
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_cols }}-1:0] spare_wen_arr;
+{% endif %}
+{% for mem in memories %}
+{% set i = loop.index0 %}
+
+    repair_remap_row #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .NUM_SPARE_ROWS({{ redundancy.num_spare_rows }})
+{% if redundancy.words_per_row != 1 %}
+      , .WORDS_PER_ROW({{ redundancy.words_per_row }})
+{% endif %}
+    ) u_repair_remap_{{ mem.name }} (
+        .addr_in(sram_addr_arr[{{ i }}]),
+        .addr_out(sram_addr_phys_arr[{{ i }}])
+{% for rp in repair_ports if rp.bind != 'col' %}
+      , .{{ rp.name }}({{ rp.name }}_{{ mem.name }})
+{% endfor %}
+    );
+{% if has_col_repair %}
+
+    repair_remap_col #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .NUM_SPARE_COLS({{ redundancy.num_spare_cols }})
+{% if col_mux %}
+      , .WORDS_PER_ROW({{ redundancy.words_per_row }})
+      , .READ_LATENCY({{ read_latency }})
+{% endif %}
+    ) u_repair_remap_col_{{ mem.name }} (
+        .din_in(sram_din_arr[{{ i }}]),
+        .din_out(sram_din_phys_arr[{{ i }}]),
+        .dout_in(sram_dout_phys_arr[{{ i }}]),
+        .dout_out(sram_dout_arr[{{ i }}]),
+        .spare_wen(spare_wen_arr[{{ i }}])
+{% for rp in repair_ports if rp.bind == 'col' %}
+      , .{{ rp.name }}({{ rp.name }}_{{ mem.name }})
+{% endfor %}
+{% if col_mux %}
+      , .clk(clk)
+      , .wr_col(sram_addr_arr[{{ i }}][{{ col_bits - 1 }}:0])
+      , .rd_col(sram_addr_arr[{{ i }}][{{ col_bits - 1 }}:0])
+      , .rd_issue(!sram_csb_arr[{{ i }}] && {% if we_active_low %}sram_we_arr[{{ i }}]{% else %}!sram_we_arr[{{ i }}]{% endif %})
+{% endif %}
+    );
+{% endif %}
+{% endfor %}
 {% else %}
     // Row redundancy: an EXTERNAL repair remap sits between the address mux and a
     // stock spare-augmented memory. The repair_ports pins drive the remap (not the
@@ -875,7 +1102,7 @@ module {{ wrapper_module_name }} #(
     {{ memory_name }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
-{% if has_onchip_col_repair %}
+{% if shb_col_repair %}
         .NUM_SPARE_ROWS({{ redundancy.num_spare_rows }}),
         .NUM_SPARE_COLS({{ redundancy.num_spare_cols }})
 {% else %}
@@ -886,7 +1113,7 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.clk }}(mbist_sram_clk),
         .{{ pdata.csb }}(sram_csb_arr[{{ loop.index0 }}]),
         .{{ pdata.addr }}(sram_addr_phys_arr[{{ loop.index0 }}]),
-{% if has_onchip_col_repair %}
+{% if shb_col_repair %}
         .{{ pdata.din }}(sram_din_phys_arr[{{ loop.index0 }}]),
         .{{ pdata.we }}(sram_we_arr[{{ loop.index0 }}]),
         .{{ pdata.dout }}(sram_dout_phys_arr[{{ loop.index0 }}])
@@ -1073,20 +1300,28 @@ module {{ wrapper_module_name }} #(
     logic [{{ redundancy.mem_data_width }}-1:0] sram_dout_phys{{ suffix }};
     {% endif %}
     {% endif %}
+    {% if not is_shared_bus %}
     logic [ADDR_WIDTH-1:0] sram_addr{{ suffix }};
+    {% endif %}
     {% if has_onchip_selfrepair %}
     logic [{{ redundancy.mem_addr_width }}-1:0] sram_addr_phys{{ suffix }};
     {% endif %}
     {% if pdata.type in ("w", "rw") %}
+    {% if not is_shared_bus %}
     logic [DATA_WIDTH-1:0] sram_din{{ suffix }};
+    {% endif %}
     {% if has_onchip_col_repair %}
     logic [{{ redundancy.mem_data_width }}-1:0] sram_din_phys{{ suffix }};
     {% endif %}
+    {% if not is_shared_bus %}
     logic                  sram_we{{ suffix }};
     logic                  selected_write_req{{ suffix }};
+    {% endif %}
     logic                  mbist_write_req{{ suffix }};
     {% endif %}
+    {% if not is_shared_bus %}
     logic                  sram_csb{{ suffix }};
+    {% endif %}
     {% endfor %}
 
     {% for pname, pdata in normalized_ports.items() %}
@@ -1102,6 +1337,60 @@ module {{ wrapper_module_name }} #(
     {% endif %}
     {% endfor %}
 
+{% if is_shared_bus %}
+    // Shared-bus, multi-port memories: the same sequencer as the single-port
+    // body runs the controller once per memory. In test mode every memory sees
+    // the controller's ports and only the selected one is enabled; outside it
+    // each memory is driven by its own func_*_<name> port, which reaches every
+    // port of that memory as on a dedicated multi-port wrapper.
+{{ shb_state_decls() }}
+    {% set ns_shb = namespace(read_suffix="") %}
+    {% for pname, pdata in normalized_ports.items() %}
+    {% set suffix = algo_port_suffixes[pname] %}
+    logic [{{ num_memories }}-1:0]                 sram_csb{{ suffix }}_arr;
+    logic [{{ num_memories }}-1:0][ADDR_WIDTH-1:0] sram_addr{{ suffix }}_arr;
+    {% if pdata.type in ("w", "rw") %}
+    logic [{{ num_memories }}-1:0]                 sram_we{{ suffix }}_arr;
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_din{{ suffix }}_arr;
+    assign mbist_write_req{{ suffix }} = ~mbist_sram_web{{ suffix }};
+    {% endif %}
+    {% if pdata.type in ("r", "rw") %}
+    logic [{{ num_memories }}-1:0][DATA_WIDTH-1:0] sram_dout{{ suffix }}_arr;
+    assign sram_dout{{ suffix }} = sram_dout{{ suffix }}_arr[mem_sel_q];
+    {% endif %}
+    {% if pdata.type == "r" or (pdata.type == "rw" and suffix == "0") %}
+    {% set ns_shb.read_suffix = suffix %}
+    {% endif %}
+    {% endfor %}
+
+    assign algo_bist_start = (shb_state_q == SHB_RUN);
+    assign bist_done       = (shb_state_q == SHB_DONE);
+    assign bist_fail       = shb_fail_q;
+{% for mem in memories %}
+{% set i = loop.index0 %}
+
+    // {{ mem.name }}: the controller's selected memory in test mode, its own
+    // functional port otherwise.
+    {% for pname, pdata in normalized_ports.items() %}
+    {% set suffix = algo_port_suffixes[pname] %}
+    assign sram_csb{{ suffix }}_arr[{{ i }}]  = {{ mode_signal }} ? ((mem_sel_q == {{ i }}) ? mbist_sram_csb{{ suffix }} : 1'b1)
+                                    : func_csb_{{ mem.name }};
+    assign sram_addr{{ suffix }}_arr[{{ i }}] = {{ mode_signal }} ? mbist_sram_addr{{ suffix }} : func_addr_{{ mem.name }};
+    {% if pdata.type in ("w", "rw") %}
+    assign sram_din{{ suffix }}_arr[{{ i }}]  = {{ mode_signal }} ? mbist_sram_din{{ suffix }} : func_din_{{ mem.name }};
+    {% if we_active_low %}
+    assign sram_we{{ suffix }}_arr[{{ i }}]   = ~({{ mode_signal }} ? mbist_write_req{{ suffix }} : func_we_{{ mem.name }});
+    {% else %}
+    assign sram_we{{ suffix }}_arr[{{ i }}]   = {{ mode_signal }} ? mbist_write_req{{ suffix }} : func_we_{{ mem.name }};
+    {% endif %}
+    {% endif %}
+    {% endfor %}
+    assign func_dout_{{ mem.name }} = sram_dout{{ ns_shb.read_suffix }}_arr[{{ i }}];
+{% endfor %}
+
+{{ shb_sequencer_ff() }}
+
+{% endif %}
     {{ algo_top_module }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
@@ -1109,10 +1398,17 @@ module {{ wrapper_module_name }} #(
     ) u_algo_top (
         .clk(clk),
         .rst_n(rst_n),
+{% if is_shared_bus %}
+        .bist_start(algo_bist_start),
+        .bist_busy(mbist_busy),
+        .bist_done(algo_bist_done),
+        .bist_fail(algo_bist_fail),
+{% else %}
         .bist_start({{ start_signal }}),
         .bist_busy(mbist_busy),
         .bist_done(bist_done),
         .bist_fail(bist_fail),
+{% endif %}
 {% if has_onchip_selfrepair %}
         .bist_fail_valid(algo_fail_valid),
         .bist_fail_addr(algo_fail_addr),
@@ -1144,6 +1440,7 @@ module {{ wrapper_module_name }} #(
         {% endfor %}
     );
 
+{% if not is_shared_bus %}
     {% for pname, pdata in normalized_ports.items() %}
     {% set suffix = algo_port_suffixes[pname] %}
     {% if pdata.type == "w" %}
@@ -1186,6 +1483,7 @@ module {{ wrapper_module_name }} #(
     assign func_dout = sram_dout{{ suffix }};
     {% endif %}
     {% endfor %}
+{% endif %}
 
 {% if has_onchip_selfrepair %}
     // On-chip self-repair: one external repair remap PER PORT, each steering
@@ -1309,7 +1607,37 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 
 {% endif %}
-{% if use_saboteur %}
+{% if is_shared_bus %}
+{% for mem in memories %}
+{% set i = loop.index0 %}
+{% if memory_has_fixed_geometry %}
+    // memory_has_fixed_geometry: a real compiled macro keeps its own widths.
+    {{ memory_name }} u_mem_{{ mem.name }} (
+{% else %}
+    {{ memory_name }} #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) u_mem_{{ mem.name }} (
+{% endif %}
+    {% for pname, pdata in normalized_ports.items() %}
+        {% set suffix = algo_port_suffixes[pname] %}
+        .{{ pdata.clk }}(mbist_sram_clk{{ suffix }}),
+        .{{ pdata.csb }}(sram_csb{{ suffix }}_arr[{{ i }}]),
+        .{{ pdata.addr }}(sram_addr{{ suffix }}_arr[{{ i }}]),
+        {% if pdata.type in ("w", "rw") %}
+        .{{ pdata.we }}(sram_we{{ suffix }}_arr[{{ i }}]),
+        {% if pdata.spare_wen %}
+        .{{ pdata.spare_wen }}('0),   // tied off: no column repair on this design
+        {% endif %}
+        .{{ pdata.din }}(sram_din{{ suffix }}_arr[{{ i }}]){{ "," if pdata.type == "rw" or not loop.last }}
+        {% endif %}
+        {% if pdata.type in ("r", "rw") %}
+        .{{ pdata.dout }}(sram_dout{{ suffix }}_arr[{{ i }}]){{ "," if not loop.last }}
+        {% endif %}
+    {% endfor %}
+    );
+{% endfor %}
+{% elif use_saboteur %}
     {{ memory_name }}_saboteur #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH)

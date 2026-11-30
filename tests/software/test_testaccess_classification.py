@@ -142,6 +142,7 @@ def test_kwargs_from_config_extracts_geometry_and_flags(tmp_path) -> None:
         },
     }
     assert test_access_kwargs_from_config(config) == {
+        "memories": [],
         "onchip_selfrepair": True, "onchip_repair_persistence": True, "onchip_diagnosis": True,
         "num_spare_rows": 2, "num_diagnosis_entries": 4, "addr_width": 6, "repair_ports": (),
     }
@@ -151,6 +152,7 @@ def test_kwargs_from_config_defaults_when_no_redundancy_block(tmp_path) -> None:
     """A plain non-redundant config (no redundancy: key at all) -- everything defaults
     to the always-narrow, backward-compatible shape."""
     assert test_access_kwargs_from_config({"addr_width": 8}) == {
+        "memories": [],
         "onchip_selfrepair": False, "onchip_repair_persistence": False, "onchip_diagnosis": False,
         "num_spare_rows": 0, "num_diagnosis_entries": 0, "addr_width": 8, "repair_ports": (),
     }
@@ -190,3 +192,40 @@ def test_diagnosis_ports_come_after_persistence_ports_matching_declaration_order
         "repair_load", "repair_load_done",
         "diag_overflow",
     ]
+
+
+def test_a_shared_bus_config_names_one_fuse_and_diagnosis_set_per_memory(tmp_path) -> None:
+    """Shared-bus wrappers suffix the fuse and diagnosis ports with each memory's
+    name, in memory order; repair_load and repair_load_done stay single."""
+    config = {
+        "addr_width": 2, "topology": "shared-bus", "memories": [{"name": "a"}, {"name": "b"}],
+        "redundancy": {"num_spare_rows": 2, "onchip_selfrepair": True, "onchip_repair_persistence": True,
+                       "onchip_diagnosis": True, "num_diagnosis_entries": 3},
+    }
+    kwargs = test_access_kwargs_from_config(config)
+    assert kwargs["memories"] == ["a", "b"]
+    names = [(p.name, p.role, p.width) for p in classify_test_access_ports(**kwargs)][8:]
+    assert names == [
+        ("repair_load", "control", 1),
+        ("fuse_row_repair_en_a", "control", 2), ("fuse_faulty_row_addr_a", "control", 4),
+        ("fuse_row_repair_en_b", "control", 2), ("fuse_faulty_row_addr_b", "control", 4),
+        ("repair_load_done", "status", 1),
+        ("diag_valid_a", "status", 3), ("diag_addr_a", "status", 6), ("diag_overflow_a", "status", 1),
+        ("diag_valid_b", "status", 3), ("diag_addr_b", "status", 6), ("diag_overflow_b", "status", 1),
+    ]
+
+
+def test_a_shared_bus_config_without_memory_names_is_refused(tmp_path) -> None:
+    with pytest.raises(ValueError, match="config memories"):
+        test_access_kwargs_from_config({"addr_width": 2, "topology": "shared-bus", "memories": "a"})
+
+
+def test_a_shared_bus_config_names_one_repair_pin_set_per_memory(tmp_path) -> None:
+    config = {
+        "addr_width": 2, "topology": "shared-bus", "memories": [{"name": "a"}, {"name": "b"}],
+        "redundancy": {"num_spare_rows": 1},
+        "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_row_addr", "width": 2, "dir": "input"}],
+    }
+    names = [(p.name, p.width) for p in classify_test_access_ports(**test_access_kwargs_from_config(config))][4:]
+    assert names == [("row_repair_en_a", 1), ("faulty_row_addr_a", 2), ("row_repair_en_b", 1), ("faulty_row_addr_b", 2)]

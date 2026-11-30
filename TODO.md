@@ -25,20 +25,15 @@ Documented in `docs/source/yield-analysis.md`.
 
 ## Shared-bus follow-ups (deliberately deferred, not urgent)
 
-`topology: shared-bus` + `redundancy:` currently supports on-chip
-row-and-column self-repair with the greedy analyzer only. Still rejected,
-each its own separately-scoped follow-up:
-- Tester-driven redundancy under shared-bus (repair_ports pins would bind
-  to a single physical remap, meaningless across N memories).
-- Persisted-repair-signature load (`onchip_repair_persistence`) under
-  shared-bus.
-- On-chip diagnosis log (`onchip_diagnosis`) under shared-bus.
-- Spare retry (`onchip_spare_retry`) and the deferred two-pass analyzer
-  (`onchip_analyzer: deferred`) under shared-bus.
-- Fault-injection (`--test`, saboteur) builds under shared-bus. Shared-bus
-  fault coverage is measured by the algorithm-engine campaign instead.
-- Multi-port memories combined with shared-bus (shared-bus is currently
-  single-port only).
+Every redundancy feature (on-chip self-repair with its diagnosis log, spare
+retry, deferred analyzer and persisted signature; tester-driven repair) and
+`--test` are wired per memory under `topology: shared-bus`, and two-port
+memories share the bus for the BIST. Still refused, each its own
+separately-scoped follow-up:
+- Redundancy with two-port memories on a shared bus (the per-port remaps of
+  the multi-port body are not instantiated per memory).
+- `--test` with two-port memories on a shared bus (the multi-port saboteur
+  is not instantiated per memory).
 - A hierarchical controller-of-controllers orchestrator built on top of
   the shared-bus controller (the "pattern 2" case from the original
   shared/hierarchical scoping doc — deliberately not started before the
@@ -140,16 +135,19 @@ Yosys and at gate level (BIST passes a good memory, fails a stuck-bit one).
 - **warptap in CI** is done through the flake: `flake.nix` pins a warptap release tag as a
   source input (`flake.lock` fixes the commit), so CI runs the wrap-test-access, BSDL and
   IDCODE tests instead of skipping them. Move it with
-  `nix flake lock --update-input warptap`. `nix run` (the packaged CLI) still has no
-  warptap, so `wrap-test-access` there reports it is not installed.
+  `nix flake lock --update-input warptap`. The packaged CLI (`nix run`) builds warptap
+  from the same pinned source, so `wrap-test-access` works there too.
 - **The `AccessLink` lists only the first SIB** in its `ScanInterface`. warptap records
   it as an open question no readable source settles; nothing here can check it without
   a real retargeting tool. Our networks have many top-level SIBs.
-- **The BSDL has no independent parser check** (TAP-only, so a strict tool rejects it).
-  Its claims are checked against the real TAP RTL, and the IDCODE is read back from the
-  wrapped netlist (`tests/integration/test_bsdl_e2e.py`).
+- **The BSDL is checked by UrJTAG, not by a strict tool** (TAP-only, so one that needs a
+  boundary register rejects it). UrJTAG's parser reads it as the manifest states it
+  (`tests/integration/test_bsdl_e2e.py`, Linux only: nixpkgs has no macOS UrJTAG). Two
+  things it shows, both warptap's to settle: `IJTAG_ACCESS` has no `REGISTER_ACCESS`
+  entry, so UrJTAG drops it; behind EXTEST, EXTEST/SAMPLE/PRELOAD default to an
+  undeclared boundary register.
 
-### STIL pattern export (milestone 5): done, two things open
+### STIL pattern export (milestone 5): done, one thing open
 
 `wrap-test-access --emit-stil` writes `<top>_run_mbist.stil` through warptap 0.0.4's
 `to_stil`: a TRST/reset lead-in, the run_mbist TCK cycles and clk run loop, every pin of
@@ -158,8 +156,6 @@ stuck bit fails exactly the bist_fail compare, a short run loop the bist_done on
 accepted by Semi-ATE-STIL (`tests/integration/test_stil_e2e.py`).
 
 - **Not run on a real tester.** The replay is a simulation of what one would apply.
-- **CI does not run the Semi-ATE-STIL check:** that parser is not in the Nix devShell, so
-  the test skips there; the replay tests do run in CI.
 
 ### Harden the inserted test access: done
 

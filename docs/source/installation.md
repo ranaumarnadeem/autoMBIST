@@ -31,6 +31,10 @@ shell — no separate `pip install` step.
 nix develop --command autombist --help
 ```
 
+To run the CLI without a shell, `nix run github:ranaumarnadeem/autoMBIST -- --help`
+builds the package: the same pinned toolchain wrapped onto `PATH`, and warptap for
+`wrap-test-access`.
+
 ## Manual install (without Nix)
 
 ```bash
