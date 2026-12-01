@@ -31,8 +31,9 @@ REFERENCE = (DOCS / "cli-reference.md").read_text(encoding="utf-8")
 GUIDE = (DOCS / "algo-shell-guide.md").read_text(encoding="utf-8")
 TCL_SHELL = SRC_ROOT / "autombist" / "tcl_shell.py"
 
-#: Sections of cli-reference.md that document no command.
-NON_COMMAND_SECTIONS = {"JSON report schema (`reports/latest.json` / `reports/results.json`)"}
+#: Sections of cli-reference.md that document no command (the JSON report
+#: schema moved to reports.md).
+NON_COMMAND_SECTIONS: set[str] = set()
 #: CLI options the Tcl shell does not offer, and why.
 SHELL_OMITS = {"--json": "a shell command returns its result as a Tcl value"}
 

@@ -1423,7 +1423,7 @@ def wrap_test_access_cmd(
           --source out/sram_1rw/march_c/march_c_algo.sv \\
           --source out/sram_1rw/march_c/march_c_fsm.sv \\
           --source out/sram_1rw/march_c/march_c_top.sv \\
-          --source out/sram_1rw/sram_model.sv \\
+          --source out/sram_1rw/sram_1rw_bbox.v \\
           --top sram_1rw_mbist --emit-icl
 
       autombist wrap-test-access --source out/sram_1rw/sram_1rw_mbist.v ... \\
@@ -2246,7 +2246,7 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
         "importable" if cocotb_ok else "not importable",
     ))
     which_row("verilator", "test (fault-model research engine)")
-    which_row("yosys", "grade-controller")
+    which_row("yosys", "wrap-test-access, grade-controller")
     which_row("nix", "harden --run")
     which_row("bash", "macro-signoff")
     which_row("magic", "macro-signoff")

@@ -1,39 +1,49 @@
 # autoMBIST
 
-> Open-source MBIST, BIRA and BISR generator for OpenRAM SRAM macros, proven through RTL-to-GDS on sky130 with LibreLane. Also a research platform for march algorithms and functional memory fault models.
+> MBIST, BIRA and BISR RTL generator for SRAM macros (OpenRAM, sky130), with a fault-model simulator for grading march algorithms.
 
-autoMBIST is a CLI that generates memory-test and memory-repair RTL for
-OpenRAM-compiled SRAM macros: march-algorithm MBIST controllers, a 2D
-row+column BIRA solver, and both tester-driven and fully autonomous on-chip
-BISR (self-repair with no external tester at all). A three-real-macro sky130
-subsystem, self-repair included, has been hardened clean through LibreLane
-3.0.5 (zero detailed-routing violations, LVS-clean including power). A real
-RV32I CPU (PicoRV32) has also been shown booting and running real code
-through self-repaired memory. It is a research and open-source-tooling
-project. Timing signoff and DRC/LVS closure are the downstream PD/STA
-flow's responsibility, not autoMBIST's: it generates and functionally
-verifies RTL.
+autoMBIST is a command-line tool. From a YAML description of a memory it
+generates a SystemVerilog MBIST wrapper: a march-algorithm controller, the
+functional/test multiplexer, optional row and column repair (tester-driven
+or on-chip self-repair), and optionally a JTAG/IJTAG test-access network. It
+simulates the result with cocotb and Icarus Verilog, and drives LibreLane to
+harden designs that contain OpenRAM macros. A second subsystem grades march
+algorithms against 43 functional fault primitives on Verilator. autoMBIST
+delivers RTL; timing, DRC and LVS closure belong to the physical-design flow.
 
-## Docs
+## Getting started
 
-- [Quickstart](https://ranaumarnadeem.github.io/autoMBIST/quickstart.html): install with Nix, generate an MBIST wrapper and simulate it
-- [Architecture](https://ranaumarnadeem.github.io/autoMBIST/architecture.html): how the two subsystems are structured, and why they are kept separate
-- [CLI reference](https://ranaumarnadeem.github.io/autoMBIST/cli-reference.html): every command and flag of the classic MBIST path
-- [LibreLane hardening recipe](https://ranaumarnadeem.github.io/autoMBIST/librelane.html): the RTL-to-GDS macro-integration recipe that has been proven
-- [Documentation home](https://ranaumarnadeem.github.io/autoMBIST/): full site navigation
-- [Introduction](https://ranaumarnadeem.github.io/autoMBIST/introduction.html): what the tool is and its two subsystems (classic MBIST generator, redundancy/repair research platform)
-- [Installation](https://ranaumarnadeem.github.io/autoMBIST/installation.html): Nix (recommended, matches CI) and manual setup
-- [Example](https://ranaumarnadeem.github.io/autoMBIST/example.html): a full walkthrough including redundancy repair
-- [Flow architecture](https://ranaumarnadeem.github.io/autoMBIST/flow.html): how generation, simulation, and hardening fit together
-- [Algo-Shell Guide](https://ranaumarnadeem.github.io/autoMBIST/algo-shell-guide.html) (experimental): the research-mode subsystem (`autombist test` / `autombist algo`)
-- [Configuration reference](https://ranaumarnadeem.github.io/autoMBIST/configuration.html): the config file schema
-- [Challenges](https://ranaumarnadeem.github.io/autoMBIST/challenges.html): real problems hit during development and how they were resolved
-- [Roadmap](https://ranaumarnadeem.github.io/autoMBIST/roadmap.html): what's built and what's not
-- [Advanced Guide](https://ranaumarnadeem.github.io/autoMBIST/advanced-guide.html): architecture, CLI reference, multi-port guide, diagnosis reports, demo, and macro-integration notes
+- [Home](https://ranaumarnadeem.github.io/autoMBIST/): what autoMBIST is and what it produces
+- [Installation](https://ranaumarnadeem.github.io/autoMBIST/installation.html): Nix package and dev shell, manual install, `autombist doctor`
+- [Quickstart](https://ranaumarnadeem.github.io/autoMBIST/quickstart.html): generate, simulate and fault-inject one memory; grade algorithms in the research shell
+- [Tutorial](https://ranaumarnadeem.github.io/autoMBIST/example.html): a three-memory self-repairing sky130 subsystem, from config to hardening hand-off
 
-## Talks
+## User guide
 
-- [ORConf 2026](https://www.youtube.com/watch?v=QJLI4zm1mHA): AutoMBIST: An Open-Source MBIST, BIRA, and BISR Generator for OpenRAM Memories
+- [Configuring a wrapper](https://ranaumarnadeem.github.io/autoMBIST/configuring.html): names, widths, ports, read latency, algorithm choice
+- [Redundancy and self-repair](https://ranaumarnadeem.github.io/autoMBIST/redundancy.html): spare rows and columns, tester-driven repair, on-chip self-repair, diagnosis, persistence
+- [Multi-port memories](https://ranaumarnadeem.github.io/autoMBIST/multi-port-guide.html): march-1r1w and march-2rw
+- [Shared bus](https://ranaumarnadeem.github.io/autoMBIST/shared-bus.html): one controller for several memories
+- [Test access](https://ranaumarnadeem.github.io/autoMBIST/test-access.html): JTAG/IJTAG wrapping, ICL, BSDL, PDL, STIL
+- [Algo shell](https://ranaumarnadeem.github.io/autoMBIST/algo-shell-guide.html): `autombist test` and `autombist algo`, the fault DSL, the .alg format
+- [Diagnosis reports](https://ranaumarnadeem.github.io/autoMBIST/diagnosis-reports.html): fail bitmaps and syndrome reports
+- [Yield analysis](https://ranaumarnadeem.github.io/autoMBIST/yield-analysis.html): `yield-sim`, `yield-sweep`, `yield-multiplier`
+- [Safety report](https://ranaumarnadeem.github.io/autoMBIST/safety-report.html): coverage per fault class for an FMEDA
+- [Hardening with LibreLane](https://ranaumarnadeem.github.io/autoMBIST/librelane.html): `harden`, macro integration, LEF units, macro signoff
+
+## Reference
+
+- [CLI reference](https://ranaumarnadeem.github.io/autoMBIST/cli-reference.html): every command and option
+- [Configuration reference](https://ranaumarnadeem.github.io/autoMBIST/configuration.html): every config key
+- [Report formats](https://ranaumarnadeem.github.io/autoMBIST/reports.html): output layout, JSON report, manifest.json
+
+## Developer guide
+
+- [Architecture](https://ranaumarnadeem.github.io/autoMBIST/architecture.html): the two subsystems and the generation pipeline
+- [Development](https://ranaumarnadeem.github.io/autoMBIST/development.html): dev shell, tests, golden files, CI, releases
+- [Extending autoMBIST](https://ranaumarnadeem.github.io/autoMBIST/extending.html): adding algorithms, fault primitives, template changes, commands
+- [Known issues](https://ranaumarnadeem.github.io/autoMBIST/known-issues.html): current limits
+- [Roadmap](https://ranaumarnadeem.github.io/autoMBIST/roadmap.html): done and open work
 
 ## Related
 
@@ -44,5 +54,9 @@ verifies RTL.
 ## Source
 
 - [GitHub repository](https://github.com/ranaumarnadeem/autoMBIST): source code, issues, CI
-- [Real-CPU self-repair demo](https://github.com/ranaumarnadeem/autoMBIST/blob/main/flow/soc/README.md): a real RV32I core booting through self-repaired memory
+- [CPU self-repair demo](https://github.com/ranaumarnadeem/autoMBIST/blob/main/flow/soc/README.md): PicoRV32 running from self-repaired memory
 - [CITATION.cff](https://github.com/ranaumarnadeem/autoMBIST/blob/main/CITATION.cff): how to cite this software
+
+## Talks
+
+- [ORConf 2026](https://www.youtube.com/watch?v=QJLI4zm1mHA): AutoMBIST: An Open-Source MBIST, BIRA, and BISR Generator for OpenRAM Memories

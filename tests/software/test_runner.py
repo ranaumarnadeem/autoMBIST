@@ -584,7 +584,7 @@ def test_run_simulation_failure_hint_when_clean_run_fails(
     tmp_path: Path, monkeypatch
 ) -> None:
     """A clean (fault-free, use_saboteur=False) run failing MBIST is the exact
-    symptom of a mismatched read_latency (docs/source/configuration.md#read-latency):
+    symptom of a mismatched read_latency (docs/source/configuring.md#read-latency):
     the controller samples dout at the wrong moment and reports a phantom
     failure on a perfectly good memory. Without this hint, the user only sees
     a bare "exit code 2. See simulate.log." and has to open the log and
