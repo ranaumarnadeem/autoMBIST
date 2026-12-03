@@ -21,7 +21,7 @@ Top-level options go before the command name (`autombist -v run ...`, not
 The commands, by task. Generation and simulation:
 
 - [`generate`](#generate): write the MBIST wrapper, the algorithm and repair RTL, a testbench and, with `--test`, fault masks. See {doc}`configuring`.
-- [`simulate`](#simulate): run the cocotb/Icarus simulation of a generated directory and write the JSON report. See {doc}`reports`.
+- [`simulate`](#simulate): run the cocotb/Verilator simulation of a generated directory (`AUTOMBIST_SIM=icarus` fallback) and write the JSON report. See {doc}`reports`.
 - [`run`](#run): `generate` followed by `simulate`.
 - [`grade-controller`](#grade-controller): grade the MBIST controller logic with FaultFlow scan ATPG, memory blackboxed.
 
@@ -56,7 +56,7 @@ Project and environment:
 - [`shell`](#shell): the Tcl shell, with the main commands as Tcl commands.
 
 `generate` and config parsing run anywhere Python runs. `simulate`, `run`, the
-yield sweeps on RTL and `grade-controller --run` need Icarus Verilog and cocotb
+yield sweeps on RTL and `grade-controller --run` need Verilator (or Icarus Verilog with `AUTOMBIST_SIM=icarus`) and cocotb
 (and Yosys and FaultFlow for grading), on Linux, WSL or macOS through the Nix
 dev shell. See {doc}`installation`.
 
@@ -95,7 +95,7 @@ arguments to replace the generated behavioral model. See {doc}`quickstart`.
 
 ## simulate
 
-Run the cocotb + Icarus Verilog simulation of a generated directory.
+Run the cocotb + Verilator simulation of a generated directory (set `AUTOMBIST_SIM=icarus` to use Icarus Verilog instead).
 
 ```bash
 autombist simulate [OPTIONS]
@@ -120,6 +120,11 @@ autombist simulate --out out
 autombist simulate --out out --model path/to/sram_1rw.v
 autombist simulate --out out --json | jq .fault_metrics
 ```
+
+### Environment variables
+
+- `AUTOMBIST_SIM` (default `verilator`): simulator backend used by `simulate`, `run`, `yield-sweep`, and `smoke` (`verilator` or `icarus`).
+
 
 ## run
 
@@ -397,7 +402,7 @@ autombist smoke [OPTIONS]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--run-sim` / `--no-sim` | `--run-sim` | Run the cocotb/Icarus simulation checks |
+| `--run-sim` / `--no-sim` | `--run-sim` | Run the cocotb/Verilator simulation checks (`AUTOMBIST_SIM=icarus` fallback) |
 | `--keep-artifacts` | off | Keep the workspace |
 | `--out PATH` | a temporary directory | Workspace path |
 | `--faultflow` / `--no-faultflow` | `--no-faultflow` | Also write and check a FaultFlow grading bundle (no Yosys or FaultFlow needed) |
@@ -512,3 +517,4 @@ if {$cov < 90} { error "coverage too low" }
 ```bash
 autombist shell --file session.tcl
 ```
+

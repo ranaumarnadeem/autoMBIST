@@ -165,7 +165,9 @@ SELFREPAIR_CASES = {
 
 
 @pytest.mark.parametrize("case", SELFREPAIR_CASES)
-def test_synthesized_selfrepair(tmp_path: Path, case: str) -> None:
+def test_synthesized_selfrepair(tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    if case.startswith("muxed-column-"):
+        monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
     config, make_vars, remaining = SELFREPAIR_CASES[case]
     module_outdir = _synthesize_in_place(tmp_path, config, "march-c")
 

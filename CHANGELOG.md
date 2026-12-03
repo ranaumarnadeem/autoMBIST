@@ -12,6 +12,22 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+### Changed
+- Default cocotb simulation backend switched from Icarus Verilog to Verilator
+  (`SIM ?= verilator` in `tests/hardware/Makefile` and `AUTOMBIST_SIM=verilator`
+  in `runner.py`), with `AUTOMBIST_SIM=icarus` preserved as an explicit fallback:
+  - `runner._sim_build_dir` now includes the active simulator in its cache key so
+    switching `AUTOMBIST_SIM` never reuses another simulator's build directory.
+  - `autombist doctor` now reports `verilator` as needed for `simulate` and `run`,
+    and `iverilog` as the `AUTOMBIST_SIM=icarus` fallback.
+  - Integration tests that rely on 4-state `X` decay (`sram_spares_muxed_col.v`),
+    `is_resolvable`, `EXTRA_TOPLEVELS` (`-s`), `Force(0)`, or `sim.vvp` remain
+    pinned to `AUTOMBIST_SIM=icarus`.
+  - Narrowed Verilator lint waivers to the exact spots in `saboteur_template.j2`
+    (`MULTIDRIVEN`) and `tests/synth_netlist.py` (`UNOPTFLAT`), and added
+    combinational default initializations in `rtl/onchip_2d_repair_analyzer.sv`
+    to eliminate `LATCH` warnings without global suppression flags.
+
 ### Added
 - `topology: shared-bus` takes every redundancy option, each wired per memory:
   - the on-chip diagnosis log (`onchip_diagnosis`): one log per memory,

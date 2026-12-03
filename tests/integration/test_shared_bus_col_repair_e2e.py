@@ -145,3 +145,7 @@ def test_distinct_faulty_bits_in_both_banks_are_independently_repaired(tmp_path:
     )
     result = _run(wrapper_path.parent, override_path)
     assert result.returncode == 0, result.stdout
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

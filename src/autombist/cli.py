@@ -496,7 +496,7 @@ def simulate(
 
     Requirements:
       - Run 'autombist generate' first to create the wrapper
-      - Icarus Verilog (iverilog) and Cocotb must be installed
+      - Verilator (or Icarus Verilog with AUTOMBIST_SIM=icarus) and Cocotb must be installed
 
     Output:
       - out/<memory_name>/simulate.log (full simulator output)
@@ -2033,7 +2033,7 @@ def _assert_smoke_file(path: Path, label: str) -> None:
 
 @app.command()
 def smoke(
-    run_sim: bool = typer.Option(True, "--run-sim/--no-sim", help="Run cocotb/iverilog simulation smoke check"),
+    run_sim: bool = typer.Option(True, "--run-sim/--no-sim", help="Run cocotb simulation smoke check"),
     keep_artifacts: bool = typer.Option(False, "--keep-artifacts", help="Keep generated smoke workspace"),
     out: Path | None = typer.Option(None, "--out", help="Optional workspace path for smoke artifacts"),
     faultflow: bool = typer.Option(False, "--faultflow/--no-faultflow", help="Also emit + verify a FaultFlow controller-grading bundle (emit-only; no Yosys/FaultFlow needed)"),
@@ -2239,13 +2239,13 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
         rows.append((tool, status, needed_for, detail))
 
     which_row("make", "simulate, run")
-    which_row("iverilog", "simulate, run")
+    which_row("iverilog", "simulate, run (AUTOMBIST_SIM=icarus fallback)")
     cocotb_ok = _cocotb_available()
     rows.append((
         "cocotb (python)", "OK" if cocotb_ok else "MISSING", "simulate, run",
         "importable" if cocotb_ok else "not importable",
     ))
-    which_row("verilator", "test (fault-model research engine)")
+    which_row("verilator", "simulate, run, test (fault-model research engine)")
     which_row("yosys", "wrap-test-access, grade-controller")
     which_row("nix", "harden --run")
     which_row("bash", "macro-signoff")
@@ -2284,8 +2284,8 @@ def doctor() -> None:
     """Report which external tools autombist can find on this system.
 
     Checks the full toolchain autombist's various commands shell out to
-    (make/iverilog/cocotb for simulate & run, verilator for the fault-model
-    research engine, nix for harden --run, bash/magic/netgen for
+    (make/verilator/cocotb for simulate & run, verilator for the fault-model
+    research engine, iverilog for AUTOMBIST_SIM=icarus fallback, nix for harden --run, bash/magic/netgen for
     macro-signoff, yosys + FAULTFLOW_HOME for grade-controller, tkinter/Tcl
     for shell) via shutil.which / an import probe / an env check, and prints
     a capability table. Purely diagnostic -- never affects any other

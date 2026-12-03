@@ -98,14 +98,18 @@ class SimulationError(RuntimeError):
     """Raised when the simulation backend cannot be executed."""
 
 
-def _sim_build_dir(module_outdir: Path, algo: str, use_saboteur: bool, models: list[Path]) -> Path:
-    """The simulator build directory for this module, algorithm, saboteur choice
-    and memory model. The model part is its path, size and mtime: any change
-    gives a fresh build, an unchanged model reuses the last one."""
-    identity = "\n".join(f"{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in models)
+def _sim_build_dir(
+    module_outdir: Path, algo: str, use_saboteur: bool, models: list[Path], sim: str | None = None
+) -> Path:
+    """The simulator build directory for this module, algorithm, simulator,
+    saboteur choice and memory model. The model part is its path, size and
+    mtime: any change gives a fresh build, an unchanged model reuses the last one."""
+    if sim is None:
+        sim = os.environ.get("AUTOMBIST_SIM", "verilator").strip().lower() or "verilator"
+    identity = f"{sim}\n" + "\n".join(f"{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in models)
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
     algo_dir = algo.strip().lower().replace("-", "_")
-    return module_outdir / "sim_build" / f"{algo_dir}_s{int(use_saboteur)}_{key}"
+    return module_outdir / "sim_build" / f"{algo_dir}_{sim}_s{int(use_saboteur)}_{key}"
 
 
 def resolve_memory_model(
@@ -155,7 +159,7 @@ def _require_make() -> None:
     if shutil.which("make") is None:
         raise SimulationError(
             "'make' not found on PATH. autombist simulate/run need GNU Make, "
-            "Icarus Verilog (iverilog/vvp), and the Python cocotb package "
+            "Verilator (or Icarus Verilog with AUTOMBIST_SIM=icarus), and the Python cocotb package "
             "(all provided by `nix develop`)."
         )
 
@@ -243,7 +247,7 @@ def _build_clean_command(
         "-C",
         str(hardware_dir),
         f"PROJECT_ROOT={project_root}",
-        "SIM=icarus",
+        f"SIM={os.environ.get('AUTOMBIST_SIM', 'verilator')}",
         f"OUTDIR={module_outdir.parent}",
         f"MEMORY_NAME={config['memory_name']}",
         f"WRAPPER_MODULE={config['wrapper_module_name']}",
@@ -293,7 +297,7 @@ def _build_fault_command(
         "-C",
         str(hardware_dir),
         f"PROJECT_ROOT={project_root}",
-        "SIM=icarus",
+        f"SIM={os.environ.get('AUTOMBIST_SIM', 'verilator')}",
         f"OUTDIR={module_outdir.parent}",
         f"MEMORY_NAME={config['memory_name']}",
         f"WRAPPER_MODULE={config['wrapper_module_name']}",
@@ -524,7 +528,7 @@ def run_simulation(
         elif _looks_like_missing_tool(backend_log_contents) or _looks_like_missing_tool(completed.stderr):
             failure_hint = (
                 " This looks like a missing simulation tool: simulate/run need "
-                "Icarus Verilog (iverilog/vvp) and the Python cocotb package on "
+                "Verilator (or Icarus Verilog with AUTOMBIST_SIM=icarus) and the Python cocotb package on "
                 "PATH/installed (both provided by `nix develop`)."
             )
         raise SimulationError(

@@ -68,7 +68,7 @@ Verilator is a warning there, not a failure (see [Tool versions](#tool-versions)
 |---|---|
 | `tests/software` | Python only. Fast; run it on every iteration |
 | `tests/integration` | Icarus, Verilator, Yosys and make; warptap for test access; UrJTAG and Semi-ATE-STIL for the BSDL and STIL checks. Each test skips when its tool is missing |
-| `tests/hardware` | cocotb and Icarus. Run by the integration tests, not collected by pytest |
+| `tests/hardware` | cocotb and Verilator (or Icarus with `AUTOMBIST_SIM=icarus`). Run by the integration tests, not collected by pytest |
 
 The integration tier is the slow one. The `test_shared_bus_*` and
 `test_yield_sweep_*` tests compile a fresh simulation per scenario and can
@@ -98,6 +98,7 @@ Useful environment variables:
 |---|---|
 | `AUTOMBIST_GOLDEN_STRICT=1` | A cell count or coverage point off its record fails on any tool version (CI sets it) |
 | `AUTOMBIST_UPDATE_GOLDEN=1` | Golden tests rewrite their records instead of comparing |
+| `AUTOMBIST_SIM` | Simulator for `simulate`, `run`, and `yield-sweep` (`verilator` default, or `icarus`) |
 | `AUTOMBIST_ENGINE_CACHE` | Directory for the algo engine's Verilator build cache; `0` disables it |
 | `AUTOMBIST_FAULT_CONCURRENCY` | Fault runs per campaign in parallel (default 4) |
 | `AUTOMBIST_SWEEP_WORKERS` | Processes for `yield-sim` trials (default: CPU count, at most 8) |
@@ -108,7 +109,7 @@ The tests that need FaultFlow carry the `faultflow` marker and skip without
 
 ### The hardware Makefile
 
-`tests/hardware/Makefile` builds a generated wrapper with cocotb and Icarus.
+`tests/hardware/Makefile` builds a generated wrapper with cocotb and Verilator by default (`SIM ?= verilator`), or Icarus when `AUTOMBIST_SIM=icarus` is set.
 `simulate` calls it, and the integration tests call it through
 `runner.run_simulation(..., extra_make_vars={...})`. Variables a test commonly
 sets:

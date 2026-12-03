@@ -39,7 +39,8 @@ def _config(tmp_path: Path, addr_width: int, data_width: int) -> Path:
     return path
 
 
-def test_one_defect_is_repaired_with_a_spare_row_and_the_build_is_reused(tmp_path: Path) -> None:
+def test_one_defect_is_repaired_with_a_spare_row_and_the_build_is_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
     engine = SelfRepairEngine(_config(tmp_path, 2, 4), tmp_path / "work", num_spare_rows=2)
     first = engine.run_stuck({(3, 1): 1})
     (vvp,) = list(engine.module_dir.glob("sim_build/*/sim.vvp"))

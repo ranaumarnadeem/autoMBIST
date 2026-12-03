@@ -282,3 +282,7 @@ def test_onchip_self_repair_with_openram_read_timing(tmp_path: Path) -> None:
     result = _self_repair(wrapper, [MUXED_COL_L0, MUXED_COL], "repairable")
     assert result.returncode == 0, result.stdout
     assert fail_cells(result.report) == set()
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

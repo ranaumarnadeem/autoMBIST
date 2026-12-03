@@ -75,3 +75,7 @@ def test_each_memory_is_repaired_through_its_own_pins(tmp_path: Path, repairs: s
         },
     )
     assert result.returncode == 0, result.stdout
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
