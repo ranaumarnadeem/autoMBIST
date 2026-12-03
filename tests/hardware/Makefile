@@ -82,7 +82,9 @@ EXTRA_SOURCES ?=
 # nothing instantiates does nothing unless it is named here (cocotb adds its
 # own cocotb_iverilog_dump root the same way).
 EXTRA_TOPLEVELS ?=
+ifeq ($(SIM),icarus)
 COMPILE_ARGS += $(addprefix -s ,$(EXTRA_TOPLEVELS))
+endif
 
 ifeq ($(ALGO_TEST),1)
 VERILOG_SOURCES := $(SRAM_SOURCE) \
@@ -108,10 +110,14 @@ VERILOG_SOURCES := $(WRAPPER_FILE) \
 TOPLEVEL ?= $(WRAPPER_MODULE)
 COCOTB_TEST_MODULES ?= test_mbist
 endif
-SIM ?= icarus
+SIM ?= verilator
 TOPLEVEL_LANG ?= verilog
 
+ifeq ($(SIM),icarus)
 COMPILE_ARGS += -g2012
+else
+EXTRA_ARGS += --timing -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-INITIALDLY -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-PINMISSING -Wno-PINCONNECTEMPTY
+endif
 export PYTHONPATH := $(PROJECT_ROOT)/src:$(PYTHONPATH)
 export PYTHON_BIN
 export FAULT_MODE

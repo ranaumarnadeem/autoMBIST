@@ -186,3 +186,7 @@ def test_shared_bus_per_bit_repair_fails_on_the_shared_spare_cell(tmp_path: Path
         _shared_run(wrapper, {"u_mem_mem_bank0": BANK0_DEFECT, "u_mem_mem_bank1": NO_DEFECT})
     log = (wrapper.parent / "simulate.log").read_text(encoding="utf-8")
     assert "expected every repairable defect to succeed, self_repair_fail=1" in log
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

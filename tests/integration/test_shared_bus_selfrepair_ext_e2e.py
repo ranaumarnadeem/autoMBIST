@@ -120,3 +120,7 @@ def test_the_2d_analyzers_repair_and_log_per_memory(tmp_path: Path, analyzer: st
     result = _run(tmp_path, "sram_spares_col_tiny", redundancy, COL_DEFECTS,
                   EXPECT_DIAG="mem_bank0:1.2;mem_bank1:")
     assert result.returncode == 0, result.stdout
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

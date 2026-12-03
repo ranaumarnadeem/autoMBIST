@@ -34,7 +34,9 @@ def synthesize(
     commands += [f"synth -top {top}", f"write_verilog -noattr {out}"]
     result = subprocess.run(["yosys", "-q", "-p", "; ".join(commands)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    return Path(out).read_text(encoding="utf-8")
+    text = "/* verilator lint_off UNOPTFLAT */\n" + Path(out).read_text(encoding="utf-8")
+    Path(out).write_text(text, encoding="utf-8")
+    return text
 
 
 def instances(verilog: str, *, prefix: str) -> dict[str, str]:

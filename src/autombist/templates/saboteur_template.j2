@@ -48,7 +48,9 @@ module {{ memory_name }}_saboteur #(
     logic [DATA_WIDTH-1:0] {{ _tfmask }} [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] shadow_mem [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] blocked_bits_q [0:(1<<ADDR_WIDTH)-1];
+    /* verilator lint_off MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] read_data_q;
+    /* verilator lint_on MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] prior_word;
     logic [DATA_WIDTH-1:0] {{ _blocked }};
     localparam integer DELAY_CYCLES = ({{ pulse_width_ns }} < 1) ? 1 : {{ pulse_width_ns }};
@@ -64,7 +66,9 @@ module {{ memory_name }}_saboteur #(
     logic [DELAY_CNT_W-1:0] pend_cnt  [0:MAX_PEND-1];
     logic                   pend_val  [0:MAX_PEND-1];
     integer idx;
+    /* verilator lint_off MULTIDRIVEN */
     integer p;
+    /* verilator lint_on MULTIDRIVEN */
     integer free_slot;
 
     initial begin
@@ -147,7 +151,9 @@ module {{ memory_name }}_saboteur #(
     // masking logic that might corrupt fault-free data. NON-FATAL -- it drives
     // neither {{ _rw.dout }} nor bist_fail, so it can never change a pass/fail
     // result; it only prints GOLDEN_CHECK_ACTIVE / GOLDEN_MISMATCH.
+    /* verilator lint_off MULTIDRIVEN */
     logic gchk_active;
+    /* verilator lint_on MULTIDRIVEN */
     initial gchk_active = 1'b0;
     always_ff @(posedge {{ _rw.clk }}) begin
         if (write_cycle && {{ _tfmask }}[{{ _rw.addr }}] == '0) begin
@@ -310,8 +316,10 @@ module {{ memory_name }}_saboteur #(
     logic [DATA_WIDTH-1:0] tf_mask [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] shadow_mem [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] blocked_bits_q [0:(1<<ADDR_WIDTH)-1];
+    /* verilator lint_off MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] read_data_q0;
     logic [DATA_WIDTH-1:0] read_data_q1;
+    /* verilator lint_on MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] prior_word0;
     logic [DATA_WIDTH-1:0] prior_word1;
     logic [DATA_WIDTH-1:0] blocked0;
@@ -330,7 +338,9 @@ module {{ memory_name }}_saboteur #(
     logic [DELAY_CNT_W-1:0] pend_cnt  [0:MAX_PEND-1];
     logic                   pend_val  [0:MAX_PEND-1];
     integer idx;
+    /* verilator lint_off MULTIDRIVEN */
     integer p;
+    /* verilator lint_on MULTIDRIVEN */
     integer free_slot;
     integer slot0_claimed;
 
@@ -440,7 +450,9 @@ module {{ memory_name }}_saboteur #(
     // address with no transition-fault mask bit, each port's committed value
     // (real_dinN) must equal its intended write. Non-fatal: prints
     // GOLDEN_CHECK_ACTIVE / GOLDEN_MISMATCH, never drives dout or bist_fail.
+    /* verilator lint_off MULTIDRIVEN */
     logic gchk_active;
+    /* verilator lint_on MULTIDRIVEN */
     initial gchk_active = 1'b0;
     always_ff @(posedge {{ _p0.clk }}) begin
         if (write_cycle0 && tf_mask[{{ _p0.addr }}] == '0) begin
@@ -541,7 +553,9 @@ module {{ memory_name }}_saboteur #(
     logic [DATA_WIDTH-1:0] {{ _tfmask }} [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] shadow_mem [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] blocked_bits_q [0:(1<<ADDR_WIDTH)-1];
+    /* verilator lint_off MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] read_data_q;
+    /* verilator lint_on MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] prior_word;
     logic [DATA_WIDTH-1:0] {{ _blocked }};
     localparam integer DELAY_CYCLES = ({{ pulse_width_ns }} < 1) ? 1 : {{ pulse_width_ns }};
@@ -557,7 +571,9 @@ module {{ memory_name }}_saboteur #(
     logic [DELAY_CNT_W-1:0] pend_cnt  [0:MAX_PEND-1];
     logic                   pend_val  [0:MAX_PEND-1];
     integer idx;
+    /* verilator lint_off MULTIDRIVEN */
     integer p;
+    /* verilator lint_on MULTIDRIVEN */
     integer free_slot;
 
     initial begin
@@ -661,7 +677,9 @@ module {{ memory_name }}_saboteur #(
     // address with no transition-fault mask bit, the committed value (real_din)
     // must equal the intended write. Non-fatal: prints GOLDEN_CHECK_ACTIVE /
     // GOLDEN_MISMATCH, never drives {{ _rport.dout }} or bist_fail.
+    /* verilator lint_off MULTIDRIVEN */
     logic gchk_active;
+    /* verilator lint_on MULTIDRIVEN */
     initial gchk_active = 1'b0;
     always_ff @(posedge {{ _wport.clk }}) begin
         if (write_cycle && {{ _tfmask }}[{{ _wport.addr }}] == '0) begin

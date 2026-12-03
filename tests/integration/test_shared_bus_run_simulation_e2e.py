@@ -105,7 +105,8 @@ def test_multi_port_memories_simulate_under_shared_bus(tmp_path: Path, algo: str
 
 @pytest.mark.parametrize("broken", ["mem_bank0", "mem_bank1"])
 @pytest.mark.parametrize("algo", MULTI_PORT)
-def test_a_broken_two_port_memory_fails_only_its_own_pass(tmp_path: Path, algo: str, broken: str) -> None:
+def test_a_broken_two_port_memory_fails_only_its_own_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, algo: str, broken: str) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
     memory, ports = MULTI_PORT[algo]
     config = {**CONFIG, "memory_name": memory, "ports": ports}
     config_path = tmp_path / "config.yml"
