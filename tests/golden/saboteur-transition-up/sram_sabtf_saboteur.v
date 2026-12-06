@@ -30,7 +30,9 @@ module sram_sabtf_saboteur #(
     logic [DATA_WIDTH-1:0] tf_up_mask [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] shadow_mem [0:(1<<ADDR_WIDTH)-1];
     logic [DATA_WIDTH-1:0] blocked_bits_q [0:(1<<ADDR_WIDTH)-1];
+    /* verilator lint_off MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] read_data_q;
+    /* verilator lint_on MULTIDRIVEN */
     logic [DATA_WIDTH-1:0] prior_word;
     logic [DATA_WIDTH-1:0] blocked_up;
     localparam integer DELAY_CYCLES = (2 < 1) ? 1 : 2;
@@ -46,7 +48,9 @@ module sram_sabtf_saboteur #(
     logic [DELAY_CNT_W-1:0] pend_cnt  [0:MAX_PEND-1];
     logic                   pend_val  [0:MAX_PEND-1];
     integer idx;
+    /* verilator lint_off MULTIDRIVEN */
     integer p;
+    /* verilator lint_on MULTIDRIVEN */
     integer free_slot;
 
     initial begin
@@ -123,7 +127,9 @@ module sram_sabtf_saboteur #(
     // masking logic that might corrupt fault-free data. NON-FATAL -- it drives
     // neither dout0 nor bist_fail, so it can never change a pass/fail
     // result; it only prints GOLDEN_CHECK_ACTIVE / GOLDEN_MISMATCH.
+    /* verilator lint_off MULTIDRIVEN */
     logic gchk_active;
+    /* verilator lint_on MULTIDRIVEN */
     initial gchk_active = 1'b0;
     always_ff @(posedge clk0) begin
         if (write_cycle && tf_up_mask[addr0] == '0) begin

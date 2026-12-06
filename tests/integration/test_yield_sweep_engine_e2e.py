@@ -43,7 +43,8 @@ def _config(tmp_path: Path, config: dict) -> Path:
     return path
 
 
-def test_a_sweep_compiles_once_and_reuses_the_simulation(tmp_path: Path) -> None:
+def test_a_sweep_compiles_once_and_reuses_the_simulation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
     engine = RtlEngine(_config(tmp_path, TINY), tmp_path / "dut", num_spare_rows=1)
     first = engine.run_trial(1, seed=3)
     (vvp,) = list(engine.module_dir.glob("sim_build/*/sim.vvp"))

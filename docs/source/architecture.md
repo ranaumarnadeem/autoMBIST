@@ -13,7 +13,7 @@ march algorithms and fault types. They share no runtime state.
 | | Insertion path | Algo engine |
 |---|---|---|
 | Commands | `generate`, `simulate`, `run`, `wrap-test-access`, `grade-controller`, `yield-sweep` | `test`, `algo` (`safety-report` reads its reports; `yield-sim` runs the repair solver alone) |
-| Simulator | Icarus Verilog, driven by cocotb | Verilator 5 (`--binary`) |
+| Simulator | Verilator 5, driven by cocotb (`AUTOMBIST_SIM=icarus` fallback) | Verilator 5 (`--binary`) |
 | Subject under test | Your memory module, instantiated by a generated wrapper | `fault_ram.sv`, a parameterized fault-injectable RAM model |
 | Fault model | Saboteur faults: stuck-at, transition up/down, port coupling | 43 functional fault primitives |
 | Answers | Does the generated MBIST around this memory work, and what does it cost? | How many faults of a given model does this algorithm or controller detect? |
@@ -170,7 +170,7 @@ in {doc}`shared-bus`.
 `simulate` (and the second half of `run`) calls `runner.run_simulation`:
 
 1. It reads the output directory's `config.yml` snapshot.
-2. It runs `make -C tests/hardware sim` with `SIM=icarus`, the wrapper as
+2. It runs `make -C tests/hardware sim` with `SIM=verilator` (or `SIM=icarus` when `AUTOMBIST_SIM=icarus` is set), the wrapper as
    toplevel, and the snapshot's geometry and algorithm. `tests/hardware/` ships
    inside the package, so this works from an installed copy too. A `--test`
    build adds the saboteur and its fault masks.
@@ -244,10 +244,12 @@ shared-controller runner. The user guide is {doc}`algo-shell-guide`.
 
 ## Why two engines
 
-1. The simulators differ for structural reasons. `fault_ram.sv` uses
-   SystemVerilog queues, `foreach` and `final`, which Icarus does not support.
-   The insertion path's saboteur and wrapper are plain synthesizable Verilog
-   that cocotb and Icarus run per configuration.
+1. The modes differ for structural reasons. `fault_ram.sv` uses
+   SystemVerilog queues, `foreach` and `final`, running directly under
+   Verilator `--binary`. The insertion path's saboteur and wrapper are plain
+   synthesizable Verilog driven per configuration by cocotb over Verilator
+   (or Icarus Verilog via `AUTOMBIST_SIM=icarus` when 4-state `X` modeling
+   is required).
 2. The subjects differ. The insertion path always wraps a specific memory with
    its pin names and read latency. `fault_ram.sv` exists to expose a defined
    fault surface and models no particular macro.

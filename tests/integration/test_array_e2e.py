@@ -193,3 +193,10 @@ def test_stuck_at_fault_simulation_new_algos_detect(tmp_path: Path, config: dict
     if config["memory_name"] == "input_demo_8x16_scn4m":
         return
     assert metrics["detected_faults"] is not None and metrics["detected_faults"] > 0
+
+@pytest.fixture(autouse=True)
+def _use_icarus_for_openram(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    callspec = getattr(request.node, "callspec", None)
+    config = callspec.params.get("config") if callspec is not None else None
+    if isinstance(config, dict) and config.get("memory_name") == "input_demo_8x16_scn4m":
+        monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

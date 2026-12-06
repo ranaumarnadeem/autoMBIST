@@ -6,8 +6,8 @@ inserting test access need the simulation toolchain:
 
 | Tool | Used by |
 |---|---|
-| Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` |
-| Verilator 5.020 or later | `test`, `algo` (the research engine) |
+| Verilator 5.020 or later, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, `test`, `algo` |
+| Icarus Verilog 13.x | `simulate`/`run` (`AUTOMBIST_SIM=icarus` fallback), the generated `tb/run_tb.sh` |
 | Yosys | `wrap-test-access`, `grade-controller` |
 | warptap 0.0.4 or later (the Nix package pins 0.0.5) | `wrap-test-access` (`--emit-stil` included) |
 | tkinter | `shell` |
@@ -83,9 +83,9 @@ installs warptap, which only `wrap-test-access` needs.
 
 You are responsible for tool versions on this path:
 
-- `march-1r1w` and `march-2rw` need Icarus Verilog 13.x; many distributions
-  ship an older one.
-- The research engine needs Verilator 5.020 or later.
+- `simulate`, `run`, `yield-sweep`, and the research engine need Verilator 5.020 or later.
+- If you use the `AUTOMBIST_SIM=icarus` fallback (or `tb/run_tb.sh`), `march-1r1w` and
+  `march-2rw` need Icarus Verilog 13.x; many distributions ship an older one.
 - `python3-tk` provides `tkinter` for `autombist shell`; `pip` cannot install
   it.
 
@@ -104,9 +104,9 @@ autombist doctor
 Tool                  Status   Needed for                          Detail
 --------------------  -------  ----------------------------------  ----------------------------------
 make                  OK       simulate, run                       /usr/bin/make
-iverilog              OK       simulate, run                       /usr/local/bin/iverilog
-cocotb (python)       OK       simulate, run                       importable
-verilator             OK       test (fault-model research engine)  /usr/local/bin/verilator
+iverilog              OK       simulate, run (AUTOMBIST_SIM=icarus fallback)  /usr/local/bin/iverilog
+cocotb (python)       OK       simulate, run                                  importable
+verilator             OK       simulate, run, test (fault-model research engine)  /usr/local/bin/verilator
 yosys                 OK       wrap-test-access, grade-controller  /usr/local/bin/yosys
 nix                   OK       harden --run                        /nix/var/nix/profiles/default/bin/nix
 bash                  OK       macro-signoff                       /usr/bin/bash

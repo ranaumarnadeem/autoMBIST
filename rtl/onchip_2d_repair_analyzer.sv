@@ -385,9 +385,21 @@ module onchip_2d_repair_analyzer #(
     assign active = en_i && fv_i && !already_row_registered;
 
     always_comb begin
-        num_free  = '0;
-        free_rank = '0;
-        rank      = 0;
+        num_free        = '0;
+        free_rank       = '0;
+        rank            = 0;
+        col_free        = '0;
+        covered         = '0;
+        cand            = '0;
+        first_sight     = '0;
+        cand_cnt        = '0;
+        cand_nxt        = '0;
+        cand_before     = '0;
+        col_claim_valid = '0;
+        col_claim_slot  = '0;
+        wants_row       = '0;
+        wants_below     = '0;
+        sum             = 0;
         for (int k = 0; k < NCS; k++) begin
             col_free[k] = (k < NUM_SPARE_COLS) && !live_col_valid[k] && !bad_col[k];
             free_rank[k*CW +: CW] = rank;

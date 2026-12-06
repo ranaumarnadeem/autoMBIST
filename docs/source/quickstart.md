@@ -89,7 +89,7 @@ autombist: simulation PASS
   junit: 6 tests, 0 failures, 0 errors
 ```
 
-`simulate` runs cocotb and Icarus Verilog. The first line names the memory
+`simulate` runs cocotb and Verilator (or Icarus Verilog when `AUTOMBIST_SIM=icarus` is set). The first line names the memory
 model it compiled: `--model PATH` if given, else `<memory_name>.v` in the
 current directory (here, the sample model), else the behavioral model
 `generate` wrote to `tb/`. To test your own macro, pass its simulation model
