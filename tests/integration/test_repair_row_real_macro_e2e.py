@@ -66,3 +66,7 @@ def test_real_openram_macro_repair_steering(tmp_path: Path) -> None:
     # distinctness proof) are what actually verify correctness; returncode==0
     # means all of them passed against the real compiled macro.
     assert result.returncode == 0, result.stdout
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

@@ -130,3 +130,7 @@ def test_one_run_cannot_be_both_observations(tmp_path: Path) -> None:
     module = _generate(tmp_path, TINY, faults=1, fault_seed=0, fault_type="stuck-at", algo="march-c")
     with pytest.raises(ValueError, match="choose one"):
         run_simulation(module, memory_model=fixture_model(module), fail_scan=True, march_log=True)
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")

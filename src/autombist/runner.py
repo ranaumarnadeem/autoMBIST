@@ -98,6 +98,18 @@ class SimulationError(RuntimeError):
     """Raised when the simulation backend cannot be executed."""
 
 
+_SUPPORTED_SIMULATORS = ("verilator", "icarus")
+
+
+def _get_simulator() -> str:
+    sim = os.environ.get("AUTOMBIST_SIM", "verilator").strip().lower() or "verilator"
+    if sim not in _SUPPORTED_SIMULATORS:
+        raise SimulationError(
+            f"Unsupported AUTOMBIST_SIM={sim!r}; expected 'verilator' or 'icarus'."
+        )
+    return sim
+
+
 def _sim_build_dir(
     module_outdir: Path, algo: str, use_saboteur: bool, models: list[Path], sim: str | None = None
 ) -> Path:
@@ -105,7 +117,7 @@ def _sim_build_dir(
     saboteur choice and memory model. The model part is its path, size and
     mtime: any change gives a fresh build, an unchanged model reuses the last one."""
     if sim is None:
-        sim = os.environ.get("AUTOMBIST_SIM", "verilator").strip().lower() or "verilator"
+        sim = _get_simulator()
     identity = f"{sim}\n" + "\n".join(f"{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in models)
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
     algo_dir = algo.strip().lower().replace("-", "_")
@@ -247,7 +259,7 @@ def _build_clean_command(
         "-C",
         str(hardware_dir),
         f"PROJECT_ROOT={project_root}",
-        f"SIM={os.environ.get('AUTOMBIST_SIM', 'verilator')}",
+        f"SIM={_get_simulator()}",
         f"OUTDIR={module_outdir.parent}",
         f"MEMORY_NAME={config['memory_name']}",
         f"WRAPPER_MODULE={config['wrapper_module_name']}",
@@ -297,7 +309,7 @@ def _build_fault_command(
         "-C",
         str(hardware_dir),
         f"PROJECT_ROOT={project_root}",
-        f"SIM={os.environ.get('AUTOMBIST_SIM', 'verilator')}",
+        f"SIM={_get_simulator()}",
         f"OUTDIR={module_outdir.parent}",
         f"MEMORY_NAME={config['memory_name']}",
         f"WRAPPER_MODULE={config['wrapper_module_name']}",

@@ -196,3 +196,7 @@ def test_the_scan_reads_an_openram_style_macro_without_unknown_words(tmp_path: P
     }
     assert len(expected) == faults
     assert fail_cells(result.report) == expected
+
+@pytest.fixture(autouse=True)
+def _use_icarus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTOMBIST_SIM", "icarus")
