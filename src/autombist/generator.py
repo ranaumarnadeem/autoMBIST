@@ -875,19 +875,16 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
                 "for the on-chip 2D analyzer"
             )
     if len(loaded["normalized_ports"]) != 1:
-        # The only multi-port shapes redundancy tolerates are march-1r1w's
-        # r+w pair and march-2rw's rw+rw pair, and only when onchip_selfrepair
-        # drives it -- there is no tester-driven (repair_ports) multi-port
-        # path, and no algo is passed down to this function to check more
-        # precisely than "the port roles match one of these two shapes"
-        # (generate_from_config's later _validate_port_topology call is what
-        # actually confirms algo agrees).
-        if not (onchip_selfrepair and (is_1r1w_shape or is_2rw_shape)):
+        # The multi-port shapes redundancy wires are march-1r1w's r+w pair and
+        # march-2rw's rw+rw pair. No algo is passed down to this function to
+        # check more precisely than "the port roles match one of these two
+        # shapes" (generate_from_config's later _validate_port_topology call is
+        # what actually confirms algo agrees).
+        if not (is_1r1w_shape or is_2rw_shape):
             raise ConfigError(
-                "redundancy is only supported for single-port memories, or "
-                "(when combined with onchip_selfrepair) the 1-read+1-write "
-                "port shape (algo=march-1r1w) or the 2-read/write port shape "
-                "(algo=march-2rw)"
+                "redundancy is only supported for single-port memories, the "
+                "1-read+1-write port shape (algo=march-1r1w) or the "
+                "2-read/write port shape (algo=march-2rw)"
             )
 
     if onchip_selfrepair:

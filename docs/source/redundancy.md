@@ -433,7 +433,7 @@ Requires `onchip_selfrepair: true`.
 ## Two-port memories and shared-bus
 
 - Two-port memories (`march-1r1w`, `march-2rw`) support on-chip self-repair
-  with every option above, but not tester-driven repair. See
+  with every option above, and tester-driven repair. See
   {doc}`multi-port-guide`.
 - Under `topology: shared-bus` every memory gets its own analyzer, remaps
   and repair ports. See {doc}`shared-bus`.
@@ -442,7 +442,6 @@ Requires `onchip_selfrepair: true`.
 
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
 - `--test` (fault injection) is not supported with a `redundancy:` block.
-- Tester-driven repair is not supported on two-port memories.
 - The wrapper has no output for the allocation on-chip self-repair computes.
 - `onchip_analyzer: deferred` is not available for row-only repair; the
   row-only analyzer has no row-or-column choice to make.

@@ -26,7 +26,8 @@ current limits are in {doc}`known-issues`.
 
 - BIRA: an exact 2D solver for spare rows and columns, aware of faulty spares
   and minimum spare counts.
-- Tester-driven repair through `repair_ports:`: row and column remaps.
+- Tester-driven repair through `repair_ports:`: row and column remaps, for
+  single-port and two-port memories.
 - On-chip self-repair for every RTL algorithm, single-port and two-port, with
   row repair or row and column repair.
 - Row and column repair on column-muxed memories (`words_per_row`): a spare
@@ -77,7 +78,6 @@ All of it is described in {doc}`redundancy`.
 
 - Redundancy and fault injection for two-port memories on a shared bus.
 - A hierarchical controller of controllers on top of the shared bus.
-- Tester-driven repair (`repair_ports:`) for two-port memories.
 - March SS and March B on the RTL path: the controller's element and
   operation limits keep them algo-engine only.
 - A fuse or NVM model behind the persisted repair signature.

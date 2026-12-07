@@ -4,7 +4,9 @@
 {% set has_col_repair = has_redundancy and redundancy.num_spare_cols > 0 %}
 {% set has_onchip_selfrepair = has_redundancy and redundancy.onchip_selfrepair %}
 {% set has_onchip_col_repair = has_onchip_selfrepair and redundancy.onchip_col_repair %}
-{% set has_dual_rw_col_repair = has_onchip_col_repair and (normalized_ports.values() | map(attribute='type') | list | sort) == ['rw', 'rw'] %}
+{# A column remap exists: the on-chip analyzer's, or tester-driven. #}
+{% set col_remap = has_onchip_col_repair if has_onchip_selfrepair else has_col_repair %}
+{% set has_dual_rw_col_repair = col_remap and (normalized_ports.values() | map(attribute='type') | list | sort) == ['rw', 'rw'] %}
 {% set has_onchip_repair_persistence = has_onchip_selfrepair and redundancy.onchip_repair_persistence %}
 {% set has_onchip_diagnosis = has_onchip_selfrepair and redundancy.onchip_diagnosis %}
 {% set has_onchip_spare_retry = has_onchip_selfrepair and redundancy.onchip_spare_retry %}
@@ -180,9 +182,6 @@
 {% set num_memories = memories|length if memories is defined else 1 %}
 {% set is_shared_bus = num_memories > 1 %}
 {% set mem_sel_width = (num_memories - 1).bit_length() if is_shared_bus else 1 %}
-{# A shared-bus memory reads through a per-memory column remap: the on-chip
-   analyzer's under self-repair, the tester's otherwise. #}
-{% set shb_col_repair = has_onchip_col_repair if has_onchip_selfrepair else has_col_repair %}
 {# The shared-bus sequencer: one controller run per memory, mem_sel_q = 0..N-1.
    Shared by the single- and multi-port bodies. #}
 {% macro shb_state_decls() %}
@@ -1126,7 +1125,7 @@ module {{ wrapper_module_name }} #(
     {{ memory_name }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
-{% if shb_col_repair %}
+{% if col_remap %}
         .NUM_SPARE_ROWS({{ redundancy.num_spare_rows }}),
         .NUM_SPARE_COLS({{ redundancy.num_spare_cols }})
 {% else %}
@@ -1137,7 +1136,7 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.clk }}(mbist_sram_clk),
         .{{ pdata.csb }}(sram_csb_arr[{{ loop.index0 }}]),
         .{{ pdata.addr }}(sram_addr_phys_arr[{{ loop.index0 }}]),
-{% if shb_col_repair %}
+{% if col_remap %}
         .{{ pdata.din }}(sram_din_phys_arr[{{ loop.index0 }}]),
         .{{ pdata.we }}(sram_we_arr[{{ loop.index0 }}]),
         .{{ pdata.dout }}(sram_dout_phys_arr[{{ loop.index0 }}])
@@ -1320,21 +1319,21 @@ module {{ wrapper_module_name }} #(
     {% endif %}
     {% if pdata.type in ("r", "rw") %}
     logic [DATA_WIDTH-1:0] sram_dout{{ suffix }};
-    {% if has_onchip_col_repair %}
+    {% if col_remap %}
     logic [{{ redundancy.mem_data_width }}-1:0] sram_dout_phys{{ suffix }};
     {% endif %}
     {% endif %}
     {% if not is_shared_bus %}
     logic [ADDR_WIDTH-1:0] sram_addr{{ suffix }};
     {% endif %}
-    {% if has_onchip_selfrepair %}
+    {% if has_redundancy %}
     logic [{{ redundancy.mem_addr_width }}-1:0] sram_addr_phys{{ suffix }};
     {% endif %}
     {% if pdata.type in ("w", "rw") %}
     {% if not is_shared_bus %}
     logic [DATA_WIDTH-1:0] sram_din{{ suffix }};
     {% endif %}
-    {% if has_onchip_col_repair %}
+    {% if col_remap %}
     logic [{{ redundancy.mem_data_width }}-1:0] sram_din_phys{{ suffix }};
     {% endif %}
     {% if not is_shared_bus %}
@@ -1509,6 +1508,11 @@ module {{ wrapper_module_name }} #(
     {% endfor %}
 {% endif %}
 
+{% if has_redundancy and not has_onchip_selfrepair %}
+    // Tester-driven repair: one row remap per port, all fed by the same
+    // row_repair_en/faulty_row_addr pins, so a faulty row is replaced for
+    // every port. Column remaps as under on-chip repair below.
+{% endif %}
 {% if has_onchip_selfrepair %}
     // On-chip self-repair: one external repair remap PER PORT, each steering
     // that port's own address independently. Neither two-port algorithm keeps
@@ -1529,6 +1533,16 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 {{ selfrepair_instances() }}
 
+{% endif %}
+{% if has_redundancy %}
+{% if not has_onchip_selfrepair and col_remap and not has_dual_rw_col_repair %}
+    logic [{{ redundancy.num_spare_cols }}-1:0]              sram_spare_wen;
+{% endif %}
+{% if not has_onchip_selfrepair and has_dual_rw_col_repair %}
+    {% for pname, pdata in normalized_ports.items() %}
+    logic [{{ redundancy.num_spare_cols }}-1:0]              sram_spare_wen{{ algo_port_suffixes[pname] }};
+    {% endfor %}
+{% endif %}
     {% for pname, pdata in normalized_ports.items() %}
     {% set suffix = algo_port_suffixes[pname] %}
     repair_remap_row #(
@@ -1544,7 +1558,7 @@ module {{ wrapper_module_name }} #(
       , .faulty_row_addr(faulty_row_addr)
     );
     {% endfor %}
-{% if has_onchip_col_repair %}
+{% if col_remap %}
 {% if has_dual_rw_col_repair %}
     // Column redundancy: march-2rw's two ports are BOTH fully read/write and
     // can target DIFFERENT addresses the same cycle (E1/E4: port0 writes
@@ -1704,20 +1718,20 @@ module {{ wrapper_module_name }} #(
     {{ memory_name }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH)
-{% if has_onchip_selfrepair %}
+{% if has_redundancy %}
       , .NUM_SPARE_ROWS({{ redundancy.num_spare_rows }})
 {% endif %}
-{% if has_onchip_col_repair %}
+{% if col_remap %}
       , .NUM_SPARE_COLS({{ redundancy.num_spare_cols }})
 {% endif %}
     ) u_sram (
 {% endif %}
     {% for pname, pdata in normalized_ports.items() %}
         {% set suffix = algo_port_suffixes[pname] %}
-        {% set port_addr = ("sram_addr_phys" ~ suffix) if has_onchip_selfrepair else ("sram_addr" ~ suffix) %}
-        {% set port_dout = ("sram_dout_phys" ~ suffix) if has_onchip_col_repair else ("sram_dout" ~ suffix) %}
-        {% set port_din = ("sram_din_phys" ~ suffix) if has_onchip_col_repair else ("sram_din" ~ suffix) %}
-        {% set port_spare_wen = (("sram_spare_wen" ~ suffix) if has_dual_rw_col_repair else "sram_spare_wen") if has_onchip_col_repair else "'0" %}
+        {% set port_addr = ("sram_addr_phys" ~ suffix) if has_redundancy else ("sram_addr" ~ suffix) %}
+        {% set port_dout = ("sram_dout_phys" ~ suffix) if col_remap else ("sram_dout" ~ suffix) %}
+        {% set port_din = ("sram_din_phys" ~ suffix) if col_remap else ("sram_din" ~ suffix) %}
+        {% set port_spare_wen = (("sram_spare_wen" ~ suffix) if has_dual_rw_col_repair else "sram_spare_wen") if col_remap else "'0" %}
         {% if pdata.type == "r" %}
         .{{ pdata.clk }}(mbist_sram_clk{{ suffix }}),
         .{{ pdata.csb }}(sram_csb{{ suffix }}),
@@ -1729,7 +1743,7 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.we }}(sram_we{{ suffix }}),
         .{{ pdata.addr }}({{ port_addr }}),
         {% if pdata.spare_wen %}
-        .{{ pdata.spare_wen }}({{ port_spare_wen }}),{{ "   // tied off: no column repair on this design" if not has_onchip_col_repair }}
+        .{{ pdata.spare_wen }}({{ port_spare_wen }}),{{ "   // tied off: no column repair on this design" if not col_remap }}
         {% endif %}
         .{{ pdata.din }}({{ port_din }}){{ "," if not loop.last }}
         {% elif pdata.type == "rw" %}
@@ -1739,7 +1753,7 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.addr }}({{ port_addr }}),
         .{{ pdata.din }}({{ port_din }}),
         {% if pdata.spare_wen %}
-        .{{ pdata.spare_wen }}({{ port_spare_wen }}),{{ "   // tied off: no column repair on this design" if not has_onchip_col_repair }}
+        .{{ pdata.spare_wen }}({{ port_spare_wen }}),{{ "   // tied off: no column repair on this design" if not col_remap }}
         {% endif %}
         .{{ pdata.dout }}({{ port_dout }}){{ "," if not loop.last }}
         {% endif %}

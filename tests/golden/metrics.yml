@@ -148,6 +148,14 @@ spare-wen-tied-off:
   bist_cycles: 401
   cells: 185
   flops: 15
+tester-1r1w-2d:
+  bist_cycles: 281
+  cells: 252
+  flops: 20
+tester-2rw-2d:
+  bist_cycles: 243
+  cells: 297
+  flops: 21
 tester-col-repair-muxed:
   bist_cycles: 401
   cells: 270

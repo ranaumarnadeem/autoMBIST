@@ -137,6 +137,42 @@ tester-row-repair:
       - {name: row_repair_en, width: 2, dir: input}
       - {name: faulty_row_addr, width: 8, dir: input}
 
+tester-1r1w-2d:
+  generate: {algo: march-1r1w}
+  config:
+    memory_name: sram_t1r1w
+    wrapper_module_name: sram_t1r1w_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 1, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 1, dir: input}
+      - {name: faulty_row_addr, width: 4, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
+tester-2rw-2d:
+  generate: {algo: march-2rw}
+  config:
+    memory_name: sram_t2rw
+    wrapper_module_name: sram_t2rw_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0, spare_wen: spare_wen0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 1, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 1, dir: input}
+      - {name: faulty_row_addr, width: 4, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
 tester-row-col-repair:
   generate: {algo: march-c}
   config:

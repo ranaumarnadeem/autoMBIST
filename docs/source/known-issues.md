@@ -48,8 +48,6 @@ These combinations are refused by `generate` with a message naming them:
   spare rows.
 - Spare columns without spare rows (`num_spare_rows: 0` with
   `num_spare_cols > 0`).
-- Tester-driven repair (`repair_ports:`) on a two-port memory. Two-port
-  memories take redundancy only with `onchip_selfrepair: true`.
 - Spare columns with `onchip_selfrepair` but without `onchip_col_repair`.
 - `onchip_analyzer: deferred` without `onchip_col_repair`.
 - `num_spare_rows * words_per_row` greater than `2**addr_width`.

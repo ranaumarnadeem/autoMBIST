@@ -13,6 +13,11 @@ everything that predates the migration.
 ## [Unreleased]
 
 ### Added
+- Tester-driven repair (`repair_ports:`) on two-port memories (`march-1r1w`,
+  `march-2rw`): a row remap per port, and column remaps per port
+  (`march-2rw`) or across the read and write ports (`march-1r1w`), including
+  column-muxed memories. `manifest.json` lists the remaps. It was refused
+  before.
 - `onchip_repair_persistence` now works with `onchip_col_repair`: the stored
   signature holds the spare columns too (`fuse_col_repair_en`,
   `fuse_faulty_bit`, per memory under shared-bus), one `repair_load` restores

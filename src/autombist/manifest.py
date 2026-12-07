@@ -17,11 +17,6 @@ says how to synthesize it:
   still be one flat netlist for a flat-only fault simulator.
 
 Instances sharing (module_type, parameters) are the same synthesized block.
-
-Deliberately NOT enumerated: the tester-driven (repair_ports:) multi-port
-repair-remap case -- wrapper_template.j2 has no per-port remap branch for it
-(only the on-chip-self-repair multi-port branch does), so its instance names
-would be a guess.
 """
 from __future__ import annotations
 
@@ -122,18 +117,11 @@ def _memory_connection_widths(config: dict[str, Any], flags: dict[str, bool]) ->
     memory's ports -- mirrors which of sram_addr/sram_addr_phys and
     sram_din/sram_din_phys each wrapper_template.j2 branch connects."""
     geo = _geometry(config)
-    multi_port = len(_ports(config)) > 1
-    if _is_shared_bus(config):
-        widened_addr = flags["has_redundancy"]
-        widened_data = flags["has_onchip_col_repair" if flags["has_onchip_selfrepair"] else "has_col_repair"]
-    elif multi_port:
-        widened_addr = flags["has_onchip_selfrepair"]
-        widened_data = flags["has_onchip_col_repair"]
-    else:
-        widened_addr = flags["has_redundancy"]
-        widened_data = flags["has_col_repair"]
-    addr = geo["mem_addr_width"] if widened_addr else geo["addr_width"]
-    data = geo["mem_data_width"] if widened_data else geo["data_width"]
+    # Every body widens the address for row repair and the data for column
+    # repair, tester-driven or on-chip (on-chip spare columns need
+    # onchip_col_repair, which validation enforces).
+    addr = geo["mem_addr_width"] if flags["has_redundancy"] else geo["addr_width"]
+    data = geo["mem_data_width"] if flags["has_col_repair"] else geo["data_width"]
     return addr, data
 
 
@@ -322,9 +310,8 @@ def _dedicated_repair_remap_instances(config: dict[str, Any], flags: dict[str, b
 
     ports = _ports(config)
     onchip = flags["has_onchip_selfrepair"]
-    # wrapper_template.j2:485-678 (single-port) vs. :991-1179 (multi-port):
-    # col-repair presence is gated by has_onchip_col_repair inside the
-    # on-chip branch, by has_col_repair inside the tester-driven branch.
+    # wrapper_template.j2's col_remap: the on-chip analyzer's column repair
+    # under self-repair, the tester-driven one otherwise.
     col_repair = flags["has_onchip_col_repair"] if onchip else flags["has_col_repair"]
 
     if len(ports) <= 1:
@@ -333,18 +320,17 @@ def _dedicated_repair_remap_instances(config: dict[str, Any], flags: dict[str, b
             instances.append(_remap_col("", "u_repair_remap_col", config, "redundancy.num_spare_cols"))
         return instances
 
-    if not onchip:
-        return []
-
+    row_why = "redundancy.onchip_selfrepair" if onchip else "redundancy.num_spare_rows"
+    col_why = "redundancy.onchip_col_repair" if onchip else "redundancy.num_spare_cols"
     suffixes = _algo_port_suffixes(ports, str(config.get("algo", "march-c")))
     instances = [
-        _remap_row("", f"u_repair_remap{s}", config, "redundancy.onchip_selfrepair")
+        _remap_row("", f"u_repair_remap{s}", config, row_why)
         for s in suffixes.values()
     ]
     if col_repair:
         has_dual_rw = sorted(p.get("type") for p in ports.values()) == ["rw", "rw"]
         names = [f"u_repair_remap_col{s}" for s in suffixes.values()] if has_dual_rw else ["u_repair_remap_col"]
-        instances.extend(_remap_col("", n, config, "redundancy.onchip_col_repair") for n in names)
+        instances.extend(_remap_col("", n, config, col_why) for n in names)
     return instances
 
 

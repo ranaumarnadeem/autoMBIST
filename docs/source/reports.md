@@ -131,8 +131,6 @@ How to use the hints:
   instrument boundary. Instances with the same `module_type` and `parameters`
   are one synthesized block.
 
-The tester-driven repair remaps of a multi-port memory are not listed.
-
 ### The test_access block
 
 After `wrap-test-access --manifest DIR`, `test_access` describes the wrapped

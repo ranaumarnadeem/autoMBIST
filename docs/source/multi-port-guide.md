@@ -182,9 +182,11 @@ autombist simulate --out out/sram_2rw_64x32
 
 Two-port memories support on-chip self-repair (`onchip_selfrepair: true`)
 with every option: column repair, `words_per_row`, the deferred analyzer,
-spare retry, the diagnosis log and persistence. Tester-driven repair
-(`repair_ports:`) is not supported on two-port memories. The options and
-the self-repair ports are described in {doc}`redundancy`.
+spare retry, the diagnosis log and persistence. They also support
+tester-driven repair (`repair_ports:`): one set of repair pins feeds a row
+remap on each port, and column remaps per port (`march-2rw`) or one across the
+read and write ports (`march-1r1w`). The options and ports are described in
+{doc}`redundancy`.
 
 ```yaml
 redundancy:
@@ -328,8 +330,6 @@ own two-port model, check that both ports reach the same cells. See
 
 ## Limits
 
-- Tester-driven repair (`repair_ports:`) is not supported on two-port
-  memories.
 - `port-coupling` fault injection is available for `march-1r1w` only.
 - The wrapper's functional port does not give independent access to the
   two ports.

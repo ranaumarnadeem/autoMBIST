@@ -76,6 +76,22 @@ CASES = {
                          {"name": "col_repair_en", "width": 1, "dir": "input"},
                          {"name": "faulty_bit", "width": 2, "dir": "input"}],
     },
+    # Tester-driven repair of a two-port memory: per-port remaps, one pin set.
+    "two-port tester-driven row + column": {
+        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "tp_ctrl", "addr_width": 2,
+        "data_width": 4, "we_active_low": True,
+        "ports": {
+            "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
+                      "csb": "csb0", "we": "web0", "spare_wen": "spare_wen0"},
+            "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1",
+                      "csb": "csb1", "we": "web1", "spare_wen": "spare_wen1"},
+        },
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1},
+        "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_row_addr", "width": 2, "dir": "input"},
+                         {"name": "col_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_bit", "width": 2, "dir": "input"}],
+    },
 }
 
 
