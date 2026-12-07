@@ -89,7 +89,7 @@ def test_describe_renders_the_icl_and_bsdl_under_one_entity(fake_warptap) -> Non
     assert described == TapDescription(
         # the PDL's run loop clocks clk, so the top module declares it
         icl=("// link=True entity=x_ctrl\n"
-             "Module x_ctrl {\n    TCKPort tck;\n    TRSTPort trst_n;\n    ClockPort clk;\n}\n"),
+             "Module x_ctrl {\n    ClockPort clk;\n    TCKPort tck;\n    TRSTPort trst_n;\n}\n"),
         bsdl=f"BSDL x_ctrl {DEFAULT_TCK_MAX_FREQ_HZ} {{'ijtag_access_opcode': 12}}",
         entity="x_ctrl",
         tck_max_freq_hz=DEFAULT_TCK_MAX_FREQ_HZ,
@@ -111,23 +111,25 @@ def test_the_icl_top_module_declares_the_clock_the_pdl_runs_on() -> None:
     icl = testaccess.declare_system_clock(_ICL, "x_ctrl")
 
     top = icl[icl.index("Module x_ctrl {"):]
-    assert "    TRSTPort trst_n;\n    ClockPort clk;\n    ScanInterface" in top
-    assert icl.count("ClockPort") == 1  # only the top module, not another module's TRSTPort
+    assert top.startswith("Module x_ctrl {\n    ClockPort clk;\n    ScanInPort tdi;\n")
+    assert icl.count("ClockPort") == 1  # only the top module
     assert testaccess.declare_system_clock(icl, "x_ctrl") == icl  # already declared: unchanged
 
 
 def test_declaring_the_clock_refuses_an_icl_it_cannot_place_it_in() -> None:
     with pytest.raises(ValueError, match="no module 'y_ctrl'"):
         testaccess.declare_system_clock(_ICL, "y_ctrl")
-    with pytest.raises(ValueError, match="no TRSTPort"):
-        testaccess.declare_system_clock("Module x_ctrl {\n    TCKPort tck;\n}\n", "x_ctrl")
+    # warptap's AccessLink form has no TAP ports in the top module at all
+    assert testaccess.declare_system_clock("Module x_ctrl {\n}\n", "x_ctrl") == (
+        "Module x_ctrl {\n    ClockPort clk;\n}\n")
 
 
-def test_describe_behind_extest_asks_nothing_extra(fake_warptap) -> None:
+def test_describe_behind_extest_says_so_to_warptap(fake_warptap) -> None:
     describe_test_access_tap(object(), _root("x_ctrl"), access_instruction="extest")
 
-    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {})]
-    assert fake_warptap.to_icl == [("x_ctrl", True, "x_ctrl", {})]
+    # warptap's defaults are IJTAG_ACCESS, so EXTEST has to be stated
+    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {"ijtag_access_opcode": None})]
+    assert fake_warptap.to_icl == [("x_ctrl", True, "x_ctrl", {"ijtag_access": False})]
 
 
 def test_describe_passes_the_tck_limit_and_idcode_through(fake_warptap) -> None:
@@ -194,7 +196,8 @@ def test_describe_maps_a_typeerror_to_the_missing_feature(fake_warptap, monkeypa
         return "ICL"
 
     monkeypatch.setattr(sys.modules["warptap.icl_emit"], "to_icl", old_to_icl)
-    with pytest.raises(TestAccessUnavailable, match="BSDL"):
+    monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", lambda entity, **kwargs: "BSDL")
+    with pytest.raises(TestAccessUnavailable, match="BSDL|0.0.4"):
         describe_test_access_tap(object(), _root(), access_instruction="extest")
 
 
@@ -276,7 +279,7 @@ def test_wrap_gives_the_network_its_own_instruction_unless_told_to_use_extest(fa
 
     fake_insert.clear()
     wrap_test_access(["a.v"], "x", access_instruction="extest")
-    assert "ijtag_access_opcode" not in fake_insert
+    assert fake_insert["ijtag_access_opcode"] is None  # warptap's default is IJTAG_ACCESS
 
 
 def test_wrap_refuses_an_unknown_access_instruction_before_inserting(fake_insert) -> None:

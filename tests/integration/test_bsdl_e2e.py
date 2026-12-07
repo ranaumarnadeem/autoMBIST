@@ -124,6 +124,8 @@ def test_emit_icl_writes_a_bsdl_the_icl_the_pdl_and_the_manifest_point_at(tmp_pa
     assert f"BSDL:             {bsdl_path}" in result.output and "assumed" in result.output
     assert f"entity {top} is" in bsdl and f"BSDLEntity {top};" in icl
     assert "IJTAG_ACCESS { ScanInterface {" in icl
+    # the AccessLink lists one client interface per wrapped port's top-level SIB
+    assert len(re.findall(r"^\s*\w+\.client;$", icl, re.MULTILINE)) == len(block["instruments"])
     assert f"# BSDL: {bsdl_path.name}" in pdl and f"# ICL: {top}_test_access.icl" in pdl
     assert Path(block["bsdl_path"]) == bsdl_path
     assert Path(block["icl_path"]).name == f"{top}_test_access.icl"

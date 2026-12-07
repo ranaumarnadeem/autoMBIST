@@ -12,6 +12,11 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+**Upgrading:** `wrap-test-access` now needs warptap 0.0.7 (the Nix package and
+dev shell pin it). The inserted TAP drives `tdo` only in Shift-IR and
+Shift-DR and floats it otherwise, as IEEE 1149.1 requires; a testbench of your
+own that samples `tdo` outside the shift states now reads `z`.
+
 ### Added
 - Tester-driven repair (`repair_ports:`) on two-port memories (`march-1r1w`,
   `march-2rw`): a row remap per port, and column remaps per port
@@ -69,6 +74,8 @@ everything that predates the migration.
   warptap and its version, and warns when it is too old for `--emit-stil`.
 
 ### Changed
+- The ICL `AccessLink` lists every top-level SIB, not only the first, and the
+  top module around it declares no TAP ports (warptap 0.0.7).
 - CI now checks the STIL `wrap-test-access --emit-stil` writes with an
   independent IEEE 1450 parser. The Nix dev shell pins Semi-ATE-STIL 0.3.2
   (GPLv2, test-only, not in the autombist package) and lark, so

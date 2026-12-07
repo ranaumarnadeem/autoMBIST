@@ -46,6 +46,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _tdo(value: str) -> int | str:
+    """A traced TDO. The TAP floats it ("z") outside Shift-IR and Shift-DR; kept
+    as is, so a floating bit inside a shift still fails its comparison."""
+    return value if value.strip() == "z" else int(value)
 TESTBENCH = REPO_ROOT / "tests" / "hardware" / "tb_sram_1rw_mbist.v"
 # (tms, tdi, trst_n, rst_n) -- matches _RESET_LEAD_IN in test_testaccess_warptap_e2e.py,
 # minus the functional-bus columns tb_sram_1rw_mbist.v's testbench doesn't need (the
@@ -143,7 +149,7 @@ def _run_pdl_program(pdl_program: list, tmp_path: Path, inserted_verilog: str) -
         )
 
     tdo_by_cycle = [
-        int(line.split(",")[2]) for line in stdout.splitlines() if line.startswith("TRACE,")
+        _tdo(line.split(",")[2]) for line in stdout.splitlines() if line.startswith("TRACE,")
     ]
     return ir_ops, tdo_by_cycle[len(_RESET_LEAD_IN):]
 

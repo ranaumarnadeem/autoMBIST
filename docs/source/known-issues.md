@@ -33,7 +33,7 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 - **External tools by command:** `simulate` and `run` need make, Icarus and
   cocotb; `test` needs Verilator; `grade-controller` needs Yosys and a
   FaultFlow checkout (`FAULTFLOW_HOME`); `wrap-test-access` needs warptap
-  0.0.4 or later, Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
+  0.0.7 or later, Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
   needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks all
   of them.
 - **Paths with whitespace:** `simulate` refuses a memory model or output
@@ -69,7 +69,8 @@ Other limits of the generated RTL:
 
 ## Test access
 
-- The ICL `AccessLink` lists only the first SIB in its `ScanInterface`.
+- No tool available elaborates an ICL `AccessLink`, so the one written is
+  checked against the grammar and published examples only.
 - The BSDL describes a TAP with no boundary register. `IJTAG_ACCESS` has no
   `REGISTER_ACCESS` entry, so UrJTAG drops that instruction; the network is
   reached through the ICL and PDL. With `--access-instruction extest`,

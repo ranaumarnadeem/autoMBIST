@@ -1415,7 +1415,7 @@ def wrap_test_access_cmd(
     internal wires never promoted to the boundary; see
     src/autombist/testaccess.py's own module docstring.
 
-    Requirements (Linux/WSL): warptap 0.0.4 or later (the Nix package and dev shell pin one), plus Yosys
+    Requirements (Linux/WSL): warptap 0.0.7 or later (the Nix package and dev shell pin one), plus Yosys
     and Icarus Verilog on PATH (warptap shells out to both; neither is bundled).
 
     Examples:

@@ -78,11 +78,15 @@ def test_the_access_link_names_the_instruction_the_bsdl_declares(choice: str, in
     default = describe_test_access_tap(graph, root)
 
     assert described.entity == _entity(described.bsdl) == "x_ctrl"
-    assert re.search(
+    link = re.search(
         r"AccessLink warptap_tap Of STD_1149_1_2001 \{\s*BSDLEntity x_ctrl;\s*"
-        rf"{instruction} \{{ ScanInterface \{{ \w+; \}} \}}\s*\}}",
+        rf"{instruction} \{{ ScanInterface \{{(?P<slots>(?:\s*\w+\.client;)+)\s*\}}\s*\}}\s*\}}",
         described.icl,
     )
+    # every top-level SIB, by its client interface
+    slots = re.findall(r"(\w+)\.client;", link.group("slots"))
+    assert len(slots) == len(set(slots)) == len(graph.chain) > 1
+    assert all(re.search(rf"Instance {slot} Of ", described.icl) for slot in slots)
     assert (IJTAG_ACCESS_BSDL_INSTRUCTION, NETWORK_ACCESS_BSDL_INSTRUCTION) == ("IJTAG_ACCESS", "EXTEST")
     assert _opcode(described.bsdl, instruction) == opcode
     assert f"INSTRUCTION_LENGTH of x_ctrl : entity is {DEFAULT_IR_WIDTH};" in described.bsdl

@@ -137,9 +137,8 @@ Yosys and at gate level (BIST passes a good memory, fails a stuck-bit one).
   IDCODE tests instead of skipping them. Move it with
   `nix flake lock --update-input warptap`. The packaged CLI (`nix run`) builds warptap
   from the same pinned source, so `wrap-test-access` works there too.
-- **The `AccessLink` lists only the first SIB** in its `ScanInterface`. warptap records
-  it as an open question no readable source settles; nothing here can check it without
-  a real retargeting tool. Our networks have many top-level SIBs.
+- **The `AccessLink` lists every top-level SIB** (warptap 0.0.7). No tool available
+  elaborates one, so it is checked against the grammar and published examples only.
 - **The BSDL is checked by UrJTAG, not by a strict tool** (TAP-only, so one that needs a
   boundary register rejects it). UrJTAG's parser reads it as the manifest states it
   (`tests/integration/test_bsdl_e2e.py`, Linux only: nixpkgs has no macOS UrJTAG). Two

@@ -80,9 +80,9 @@ All of it is described in {doc}`redundancy`.
 - March SS and March B on the RTL path: the controller's element and
   operation limits keep them algo-engine only.
 - A fuse or NVM model behind the persisted repair signature.
-- Test access: an `AccessLink` that names every top-level SIB, a BSDL entry
-  for `IJTAG_ACCESS`, boundary-scan register insertion, and grading the
-  JTAG-wrapped netlist from `grade-controller`.
+- Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),
+  boundary-scan register insertion, and grading the JTAG-wrapped netlist from
+  `grade-controller`.
 - STIL on a tester.
 - `sky130_sram_8b1024w`: OpenRAM's own DRC and LVS fail for this 16
   words-per-row macro.

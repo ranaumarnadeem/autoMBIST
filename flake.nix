@@ -22,7 +22,7 @@
     # wrap-test-access, BSDL and IDCODE code instead of skipping it. Move it with
     # `nix flake lock --update-input warptap`.
     warptap = {
-      url = "github:ranaumarnadeem/warptap/v0.0.5";
+      url = "github:ranaumarnadeem/warptap/v0.0.7";
       flake = false;
     };
 
@@ -91,7 +91,7 @@
         # metadata only: the code reads warptap.__version__ from the source.
         warptapPkg = python.pkgs.buildPythonPackage {
           pname = "warptap";
-          version = "0.0.5";
+          version = "0.0.7";
           src = warptap;
           format = "pyproject";
           nativeBuildInputs = [ python.pkgs.setuptools ];

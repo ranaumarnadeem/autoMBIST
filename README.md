@@ -57,7 +57,7 @@ Without Nix, on Debian or Ubuntu:
 ```bash
 sudo apt-get install iverilog verilator yosys make python3-tk
 python -m pip install -e .
-python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.5"   # for wrap-test-access
+python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for wrap-test-access
 ```
 
 Tool versions and the physical-design toolchain:

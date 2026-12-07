@@ -39,7 +39,7 @@ The shell pins, through `flake.lock`:
 | Icarus Verilog | 13.0 |
 | Verilator | 5.048 |
 | Yosys | 0.62 |
-| warptap | 0.0.5, from its tagged source (`flake.nix` input `warptap`) |
+| warptap | 0.0.7, from its tagged source (`flake.nix` input `warptap`) |
 | Semi-ATE-STIL | 0.3.2 with lark: the independent STIL parser the tests use. Test-only, GPLv2, not in the package |
 | UrJTAG | the BSDL parser the tests use. Linux only |
 | make, a C++ compiler, ccache | for cocotb and Verilator builds |

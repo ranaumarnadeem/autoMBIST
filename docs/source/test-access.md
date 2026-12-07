@@ -14,7 +14,7 @@ they do.
 
 ## Requirements
 
-- warptap 0.0.4 or later. The Nix package (`nix run`) and the dev shell build the
+- warptap 0.0.7 or later. The Nix package (`nix run`) and the dev shell build the
   release `flake.lock` pins. An older warptap is refused with the version it needs.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
   shell provide them.
@@ -137,7 +137,7 @@ The wrapped module keeps every original port and adds the five TAP pins:
 | `tck` | input | test clock |
 | `tms` | input | test mode select |
 | `tdi` | input | test data in |
-| `tdo` | output | test data out |
+| `tdo` | output | test data out; driven only in Shift-IR and Shift-DR, high-impedance otherwise |
 | `trst_n` | input | test reset, active low |
 
 Control ports become JTAG-only. The TDR bit that replaces each one changes only
@@ -209,11 +209,18 @@ Otherwise the PDL, vectors and testbench are skipped and the command says so.
 ```text
 AccessLink warptap_tap Of STD_1149_1_2001 {
     BSDLEntity sram_1rw_mbist;
-    IJTAG_ACCESS { ScanInterface { warptap_sib_test_mode; } }
+    IJTAG_ACCESS { ScanInterface {
+        warptap_sib_test_mode.client;
+        warptap_sib_bist_start.client;
+        warptap_sib_bist_done.client;
+        warptap_sib_bist_fail.client;
+    } }
 }
 ```
 
-binds the network to the TAP and names the instruction that selects it. The BSDL
+binds the network to the TAP, names the instruction that selects it and lists
+every top-level SIB, TDI side first. The top module around it declares no TAP
+ports. The BSDL
 declares that instruction, the TAP pins and scan attributes, the instruction
 length, the opcodes, the capture pattern and the IDCODE, and maps EXTEST, SAMPLE
 and PRELOAD to BYPASS, so that a retargeting tool can find the instruction to
@@ -366,8 +373,8 @@ tools:
   the network through the ICL and PDL. With `--access-instruction extest`, UrJTAG
   maps EXTEST, SAMPLE and PRELOAD to a boundary register the file does not
   declare.
-- The ICL `AccessLink` names only the chain's first SIB in its `ScanInterface`.
-  It has not been checked against a commercial retargeting tool.
+- The ICL `AccessLink` has not been checked against a retargeting tool: no tool
+  available elaborates one.
 - The STIL has not been run on a tester. The replay simulates what a tester
   would apply.
 - The IDCODE and the TCK limit are placeholders until you set them.

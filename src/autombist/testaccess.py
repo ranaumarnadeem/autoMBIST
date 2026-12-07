@@ -346,8 +346,8 @@ def wrap_test_access(
         extra["idcode_value"] = idcode_value
     if chip_reset is not None:
         extra["chip_reset"] = chip_reset
-    if access.dedicated:
-        extra["ijtag_access_opcode"] = access.opcode
+    # Always passed: warptap's own default is IJTAG_ACCESS, so EXTEST has to say None.
+    extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
     try:
         return _warptap_insert_test_access(
             sources, top_module, specs, yosys_command=yosys_command, use_sv=True, **extra,
@@ -376,15 +376,12 @@ SYSTEM_CLOCK = "clk"
 """The clock the MBIST runs on: the run_mbist PDL's ``iRunLoop -sck`` names it, so the
 ICL's top module declares it as a ClockPort."""
 
-_TRST_PORT_LINE = re.compile(r"^(?P<indent>[ \t]+)TRSTPort [^;\n]+;[ \t]*\n", re.MULTILINE)
-
-
 def declare_system_clock(icl: str, module: str, clock: str = SYSTEM_CLOCK) -> str:
-    """``icl`` with ``ClockPort <clock>;`` added to ``module``'s port declarations, after
-    its TRSTPort. warptap's ICL declares only the TAP's ports, while the PDL's run loop
-    counts ``clock``; IEEE 1687 needs an ``iRunLoop -sck`` port to be a clock port of the
-    module the procedures are for. Raises ValueError when ``module`` is missing or has
-    no TRSTPort, and leaves an ICL that already declares the clock unchanged."""
+    """``icl`` with ``ClockPort <clock>;`` added as the first declaration of ``module``.
+    warptap's ICL declares no system clock, while the PDL's run loop counts ``clock``;
+    IEEE 1687 needs an ``iRunLoop -sck`` port to be a clock port of the module the
+    procedures are for. Raises ValueError when ``module`` is missing, and leaves an ICL
+    that already declares the clock unchanged."""
     start = icl.find(f"Module {module} {{")
     if start < 0:
         raise ValueError(f"the ICL has no module {module!r} to declare {clock!r} in")
@@ -392,10 +389,9 @@ def declare_system_clock(icl: str, module: str, clock: str = SYSTEM_CLOCK) -> st
     stop = end + 1 if end >= 0 else len(icl)  # through the newline before the closing brace
     if re.search(rf"\bClockPort\s+{re.escape(clock)}\s*;", icl[start:stop]):
         return icl
-    trst = _TRST_PORT_LINE.search(icl, start, stop)
-    if trst is None:
-        raise ValueError(f"the ICL's module {module!r} has no TRSTPort to place ClockPort {clock} after")
-    return f"{icl[:trst.end()]}{trst.group('indent')}ClockPort {clock};\n{icl[trst.end():]}"
+    # With an AccessLink the module has no TAP ports to follow, so it goes first.
+    brace = start + len(f"Module {module} {{")
+    return f"{icl[:brace]}\n    ClockPort {clock};{icl[brace:]}"
 
 
 _NO_IDCODE_SUPPORT = (
@@ -499,10 +495,9 @@ def describe_test_access_tap(
         raise TestAccessUnavailable(_NO_BSDL_SUPPORT) from exc
 
     extra: dict[str, Any] = {} if idcode_value is None else {"idcode_value": idcode_value}
-    icl_extra: dict[str, Any] = {}
-    if access.dedicated:
-        extra["ijtag_access_opcode"] = access.opcode
-        icl_extra["ijtag_access"] = True
+    # Both stated either way: warptap's defaults are the dedicated instruction.
+    extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
+    icl_extra: dict[str, Any] = {"ijtag_access": access.dedicated}
     failure: Exception | None = None
     for entity in bsdl_entity_candidates(root.name):
         try:
