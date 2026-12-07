@@ -36,9 +36,7 @@ testbench and the memory model are not measured.
 What the record leaves uncovered is unreachable here: the default arm of every
 case statement; the branches an algorithm's element order cannot take (each
 march FSM is one template, and march-c, say, never steps from a down element to
-an up one); and onchip_2d_repair_analyzer's repair_load branch, which no valid
-config drives, since onchip_repair_persistence is rejected with
-onchip_col_repair and the wrapper ties the 2D analyzer's repair_load low.
+an up one).
 """
 from __future__ import annotations
 

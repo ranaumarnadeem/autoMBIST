@@ -39,6 +39,8 @@ module tb_2d_analyzer_pipeline;
     logic [DW-1:0] fail_bitmask;
     logic [NR-1:0]    fuse_en;
     logic [NR*AW-1:0] fuse_addr;
+    logic [NC-1:0]     fuse_col_en;
+    logic [NC*BIW-1:0] fuse_bit;
 
     // One analyzer's outputs and state, flattened.
     `define PORTS(U) \
@@ -51,6 +53,7 @@ module tb_2d_analyzer_pipeline;
         .clk(clk), .rst_n(rst_n), .enable(enable), .fail_valid(fail_valid), .fail_addr(fail_addr), \
         .fail_bitmask(fail_bitmask), .latch_result(latch_result), .repair_load(repair_load), \
         .fuse_row_repair_en(fuse_en), .fuse_faulty_row_addr(fuse_addr), \
+        .fuse_col_repair_en(fuse_col_en), .fuse_faulty_bit(fuse_bit), \
         .repair_load_done(U``_load_done), .row_repair_en(U``_row_en), .faulty_row_addr(U``_row_addr), \
         .col_repair_en(U``_col_en), .faulty_bit(U``_col_bit), .unrepairable(U``_unrep), \
         .verify_enable(verify_enable), .retire(retire), .has_suspect(U``_suspect), .defer(defer)
@@ -103,7 +106,7 @@ module tb_2d_analyzer_pipeline;
         s = SEED;
         errors = 0; fails = 0; claims = 0; epochs = 0; forwarded = 0;
         enable = 0; fail_valid = 0; fail_addr = 0; fail_bitmask = 0; latch_result = 0;
-        repair_load = 0; verify_enable = 0; retire = 0; defer = 0; fuse_en = 0; fuse_addr = 0;
+        repair_load = 0; verify_enable = 0; retire = 0; defer = 0; fuse_en = 0; fuse_addr = 0; fuse_col_en = 0; fuse_bit = 0;
         repeat (3) @(posedge clk);
         #1 rst_n = 1'b1;
         @(posedge clk);
@@ -139,6 +142,8 @@ module tb_2d_analyzer_pipeline;
             repair_load   = (r == 5);
             fuse_en       = $urandom(s);
             fuse_addr     = {$urandom(s), $urandom(s)};
+            fuse_col_en   = $urandom(s);
+            fuse_bit      = {$urandom(s), $urandom(s)};
             clear_now     = latch_result || retire;
             if (fail_valid && enable) fails = fails + 1;
             @(posedge clk);

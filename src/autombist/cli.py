@@ -1352,7 +1352,7 @@ def wrap_test_access_cmd(
     onchip_selfrepair: bool = typer.Option(False, "--onchip-selfrepair", help="Also wrap self_repair_start/done/fail/busy -- must match the redundancy config the sources were generated with. Omit when passing --config"),
     onchip_repair_persistence: bool = typer.Option(False, "--onchip-repair-persistence", help="Also wrap repair_load/repair_load_done -- must match the redundancy config the sources were generated with. Omit when passing --config"),
     onchip_diagnosis: bool = typer.Option(False, "--onchip-diagnosis", help="Also wrap diag_overflow -- must match the redundancy config the sources were generated with. Omit when passing --config"),
-    config: Path | None = typer.Option(None, "--config", help="Path to the config.yml snapshot `generate` wrote alongside these sources -- derives the flags above PLUS the wide-port geometry (diag_valid/diag_addr/fuse_row_repair_en/fuse_faulty_row_addr/repair_ports) needed to wrap them. Without it, only the always-1-bit ports are wrapped, exactly as before wide-port support"),
+    config: Path | None = typer.Option(None, "--config", help="Path to the config.yml snapshot `generate` wrote alongside these sources -- derives the flags above PLUS the wide-port geometry (diag_valid/diag_addr/fuse_row_repair_en/fuse_faulty_row_addr/fuse_col_repair_en/fuse_faulty_bit/repair_ports) needed to wrap them. Without it, only the always-1-bit ports are wrapped, exactly as before wide-port support"),
     emit_icl: bool = typer.Option(False, "--emit-icl", help="Also emit an ICL description of the inserted network, and the BSDL its AccessLink points at (the TAP's instruction set: which instruction selects the network)"),
     manifest: Path | None = typer.Option(None, "--manifest", help="A `generate --emit-manifest` output directory. Records every inserted TAP/SIB/TDR instance in its manifest.json's test_access block, and on its own supplies --source (with the memory's blackbox stub in place of a model), --top, --config and --out"),
     bist_cycles: int | None = typer.Option(None, "--bist-cycles", min=1, help="Length, in clk cycles, of the BIST run loop in the emitted PDL and JTAG testbench. Default: autoMBIST's bound on the BIST's length for the config's algorithm and size (needs --config or --manifest)"),
@@ -1409,8 +1409,8 @@ def wrap_test_access_cmd(
     ones -- test_mode, bist_start, bist_done, bist_fail, and (with the matching flags)
     self_repair_start/done/fail/busy, repair_load/repair_load_done, diag_overflow --
     and, when --config is given, the wide ones too: diag_valid/diag_addr (the rest of
-    diagnosis readback), fuse_row_repair_en/fuse_faulty_row_addr (repair persistence
-    load-in), and any repair_ports: tester-driven passthrough pins. fail_valid/fail_addr
+    diagnosis readback), fuse_row_repair_en/fuse_faulty_row_addr and, with on-chip
+    column repair, fuse_col_repair_en/fuse_faulty_bit (repair persistence load-in), and any repair_ports: tester-driven passthrough pins. fail_valid/fail_addr
     and unrepairable are never wrapped -- not ports at all on the generated wrapper,
     internal wires never promoted to the boundary; see
     src/autombist/testaccess.py's own module docstring.

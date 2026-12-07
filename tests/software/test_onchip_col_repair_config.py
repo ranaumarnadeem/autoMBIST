@@ -191,7 +191,7 @@ def test_num_spare_cols_without_onchip_col_repair_still_rejected(tmp_path: Path)
         generate_from_config(config_path, tmp_path / "out")
 
 
-def test_onchip_col_repair_rejects_persistence_combination(tmp_path: Path) -> None:
+def test_onchip_col_repair_with_persistence_adds_the_column_fuse_ports(tmp_path: Path) -> None:
     config = {
         **BASE_CONFIG,
         "redundancy": {
@@ -199,10 +199,12 @@ def test_onchip_col_repair_rejects_persistence_combination(tmp_path: Path) -> No
             "onchip_selfrepair": True, "onchip_col_repair": True, "onchip_repair_persistence": True,
         },
     }
-    config_path = tmp_path / "bad_persist.yml"
+    config_path = tmp_path / "persist.yml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    with pytest.raises(ConfigError, match="onchip_col_repair is not supported with"):
-        generate_from_config(config_path, tmp_path / "out")
+    text = generate_from_config(config_path, tmp_path / "out").read_text(encoding="utf-8")
+    for name in ("fuse_col_repair_en", "fuse_faulty_bit"):
+        assert f"] {name}\n" in text  # a boundary port
+        assert f".{name}({name})" in text  # wired to the analyzer
 
 
 @pytest.mark.parametrize("bad", [1, "true", [], {}])

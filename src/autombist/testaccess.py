@@ -161,6 +161,8 @@ def classify_test_access_ports(
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
+    num_spare_cols: int = 0,
+    bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
     memories: Sequence[str] = (),
 ) -> list[TestAccessPort]:
@@ -172,7 +174,8 @@ def classify_test_access_ports(
     function does not re-validate either, it assumes a config that already passed
     generate_from_config's own validation).
 
-    The wide ports (fuse_row_repair_en/fuse_faulty_row_addr, diag_valid/diag_addr) are
+    The wide ports (fuse_row_repair_en/fuse_faulty_row_addr, fuse_col_repair_en/
+    fuse_faulty_bit under on-chip column repair, diag_valid/diag_addr) are
     only added when BOTH their flag and their geometry are given -- e.g.
     onchip_repair_persistence=True with num_spare_rows=0 (the default) produces exactly
     the always-1-bit ports this function has always returned, byte-identical to before
@@ -209,11 +212,16 @@ def classify_test_access_ports(
         ]
     if onchip_repair_persistence:
         ports.append(TestAccessPort("repair_load", "control"))
-        if num_spare_rows > 0 and addr_width > 0:
-            for s in suffixes:
+        for s in suffixes:
+            if num_spare_rows > 0 and addr_width > 0:
                 ports.append(TestAccessPort(f"fuse_row_repair_en{s}", "control", width=num_spare_rows))
                 ports.append(
                     TestAccessPort(f"fuse_faulty_row_addr{s}", "control", width=num_spare_rows * addr_width)
+                )
+            if num_spare_cols > 0 and bit_index_width > 0:
+                ports.append(TestAccessPort(f"fuse_col_repair_en{s}", "control", width=num_spare_cols))
+                ports.append(
+                    TestAccessPort(f"fuse_faulty_bit{s}", "control", width=num_spare_cols * bit_index_width)
                 )
         ports.append(TestAccessPort("repair_load_done", "status"))
     if onchip_diagnosis:
@@ -274,6 +282,8 @@ def wrap_test_access(
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
+    num_spare_cols: int = 0,
+    bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
     memories: Sequence[str] = (),
     idcode_value: int | None = None,
@@ -324,6 +334,8 @@ def wrap_test_access(
         num_spare_rows=num_spare_rows,
         num_diagnosis_entries=num_diagnosis_entries,
         addr_width=addr_width,
+        num_spare_cols=num_spare_cols,
+        bit_index_width=bit_index_width,
         repair_ports=repair_ports,
         memories=memories,
     )
@@ -629,7 +641,15 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(entries, list) or not all(isinstance(m, dict) and "name" in m for m in entries):
             raise ValueError(f"config memories must be a list of mappings with a name, got {entries!r}")
         memories = [str(m["name"]) for m in entries]
+    # The column fuse ports exist only with on-chip column repair.
+    columns: dict[str, int] = {}
+    if _config_bool(redundancy, "onchip_col_repair", "redundancy."):
+        columns = {
+            key: _config_int(redundancy, key, "redundancy.", default=0)
+            for key in ("num_spare_cols", "bit_index_width")
+        }
     return {
+        **columns,
         "memories": memories,
         "onchip_selfrepair": _config_bool(redundancy, "onchip_selfrepair", "redundancy."),
         "onchip_repair_persistence": _config_bool(redundancy, "onchip_repair_persistence", "redundancy."),

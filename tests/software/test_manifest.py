@@ -157,6 +157,15 @@ def test_shared_bus_without_onchip_selfrepair(tmp_path: Path) -> None:
     assert set(paths) == {"u_mem_bank0", "u_algo_top"}
 
 
+def test_shared_bus_tester_driven_column_repair_widens_the_data() -> None:
+    # The wrapper wires din_phys to the memory under tester-driven column
+    # repair too, so the stub (and the tb/ model) need the spare lane.
+    cfg = _shared_bus(_config(num_spare_rows=2, num_spare_cols=1), "bank0", "bank1")
+    stub = render_memory_stub(cfg)
+    assert "[8:0] din0" in stub
+    assert "[8:0] dout0" in stub
+
+
 def test_saboteur_output_dir_is_rejected(tmp_path: Path) -> None:
     cfg = _config()
     cfg["use_saboteur"] = True

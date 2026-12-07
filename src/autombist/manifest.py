@@ -125,7 +125,7 @@ def _memory_connection_widths(config: dict[str, Any], flags: dict[str, bool]) ->
     multi_port = len(_ports(config)) > 1
     if _is_shared_bus(config):
         widened_addr = flags["has_redundancy"]
-        widened_data = flags["has_onchip_col_repair"]
+        widened_data = flags["has_onchip_col_repair" if flags["has_onchip_selfrepair"] else "has_col_repair"]
     elif multi_port:
         widened_addr = flags["has_onchip_selfrepair"]
         widened_data = flags["has_onchip_col_repair"]

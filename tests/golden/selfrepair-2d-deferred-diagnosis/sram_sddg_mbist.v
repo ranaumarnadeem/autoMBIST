@@ -138,6 +138,8 @@ module sram_sddg_mbist #(
         .repair_load(1'b0),
         .fuse_row_repair_en('0),
         .fuse_faulty_row_addr('0),
+        .fuse_col_repair_en('0),
+        .fuse_faulty_bit('0),
         .repair_load_done(),
         .row_repair_en(row_repair_en),
         .faulty_row_addr(faulty_row_addr),

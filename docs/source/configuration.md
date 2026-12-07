@@ -103,12 +103,12 @@ Guide: {doc}`shared-bus`.
 | `num_spare_cols` | integer | `0` | 0 to `data_width` | [Tester-driven column repair](redundancy.md#tester-driven-column-repair) |
 | `words_per_row` | integer | `1` | a power of two; `num_spare_rows * words_per_row` at most `2**addr_width` | [Column-muxed memories](redundancy.md#column-muxed-memories-words_per_row) |
 | `onchip_selfrepair` | boolean | `false` | not with `repair_ports` | [On-chip self-repair](redundancy.md#on-chip-self-repair) |
-| `onchip_col_repair` | boolean | `false` | needs `onchip_selfrepair` and `num_spare_cols` above 0; not with `onchip_repair_persistence` | [On-chip column repair](redundancy.md#on-chip-column-repair) |
+| `onchip_col_repair` | boolean | `false` | needs `onchip_selfrepair` and `num_spare_cols` above 0 | [On-chip column repair](redundancy.md#on-chip-column-repair) |
 | `onchip_analyzer` | string | `greedy` | `greedy` or `deferred`; `deferred` needs `onchip_col_repair` | [Analyzer modes](redundancy.md#analyzer-modes-onchip_analyzer) |
 | `onchip_spare_retry` | boolean | `false` | needs `onchip_selfrepair` | [Retiring a faulty spare](redundancy.md#retiring-a-faulty-spare-onchip_spare_retry) |
 | `onchip_diagnosis` | boolean | `false` | needs `onchip_selfrepair` | [On-chip diagnosis log](redundancy.md#on-chip-diagnosis-log-onchip_diagnosis) |
 | `num_diagnosis_entries` | integer | `0` | at least 1 when `onchip_diagnosis` is true | [On-chip diagnosis log](redundancy.md#on-chip-diagnosis-log-onchip_diagnosis) |
-| `onchip_repair_persistence` | boolean | `false` | needs `onchip_selfrepair`; not with `onchip_col_repair` | [Persisting the repair](redundancy.md#persisting-the-repair-onchip_repair_persistence) |
+| `onchip_repair_persistence` | boolean | `false` | needs `onchip_selfrepair` | [Persisting the repair](redundancy.md#persisting-the-repair-onchip_repair_persistence) |
 
 An unknown key in the block is refused with a suggestion.
 

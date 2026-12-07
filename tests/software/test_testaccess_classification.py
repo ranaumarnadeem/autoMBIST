@@ -229,3 +229,20 @@ def test_a_shared_bus_config_names_one_repair_pin_set_per_memory(tmp_path) -> No
     }
     names = [(p.name, p.width) for p in classify_test_access_ports(**test_access_kwargs_from_config(config))][4:]
     assert names == [("row_repair_en_a", 1), ("faulty_row_addr_a", 2), ("row_repair_en_b", 1), ("faulty_row_addr_b", 2)]
+
+
+def test_column_repair_persistence_adds_the_column_fuse_ports_per_memory() -> None:
+    config = {
+        "addr_width": 2, "topology": "shared-bus", "memories": [{"name": "a"}, {"name": "b"}],
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 2, "bit_index_width": 3,
+                       "onchip_selfrepair": True, "onchip_col_repair": True, "onchip_repair_persistence": True},
+    }
+    ports = classify_test_access_ports(**test_access_kwargs_from_config(config))
+    names = [(p.name, p.role, p.width) for p in ports][8:]
+    per_memory = [
+        (f"{name}_{mem}", "control", width)
+        for mem in ("a", "b")
+        for name, width in (("fuse_row_repair_en", 1), ("fuse_faulty_row_addr", 2),
+                            ("fuse_col_repair_en", 2), ("fuse_faulty_bit", 6))
+    ]
+    assert names == [("repair_load", "control", 1), *per_memory, ("repair_load_done", "status", 1)]

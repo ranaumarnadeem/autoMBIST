@@ -101,7 +101,7 @@ results are named after the memory:
 | Option | Per-memory ports | Shared ports |
 |---|---|---|
 | `onchip_diagnosis` | `diag_valid_<name>`, `diag_addr_<name>`, `diag_overflow_<name>` | none |
-| `onchip_repair_persistence` | `fuse_row_repair_en_<name>`, `fuse_faulty_row_addr_<name>` | `repair_load` (one pulse loads every memory), `repair_load_done` (once every memory has loaded) |
+| `onchip_repair_persistence` | `fuse_row_repair_en_<name>`, `fuse_faulty_row_addr_<name>`, and with column repair `fuse_col_repair_en_<name>`, `fuse_faulty_bit_<name>` | `repair_load` (one pulse loads every memory), `repair_load_done` (once every memory has loaded) |
 
 Each diagnosis log records only its own memory's failures. A faulty spare
 retired by `onchip_spare_retry` is retired in its own memory only.

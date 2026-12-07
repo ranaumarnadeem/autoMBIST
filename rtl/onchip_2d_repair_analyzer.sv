@@ -127,15 +127,12 @@
 //     scenario configures NUM_SPARE_COLS=0 and asserts the resulting
 //     repair signature matches what onchip_row_repair_analyzer.sv alone
 //     would have produced for the identical fault set.
-//   * repair_load (persisted-repair-signature restore) stays ROW-ONLY,
-//     byte-identical contract to onchip_row_repair_analyzer.sv -- there is
-//     no fuse_col_repair_en/fuse_faulty_bit input. Naively restoring a
-//     row-only persisted signature into this module would silently forget
-//     any previously-computed COLUMN claims on every reset. Config
-//     validation rejects onchip_col_repair combined with
-//     onchip_repair_persistence outright (generator.py) rather than
-//     allowing that silent gap -- this module does not need to guard
-//     against it itself.
+//   * repair_load (persisted-repair-signature restore) loads the whole
+//     signature: rows (fuse_row_repair_en/fuse_faulty_row_addr, the same
+//     contract as onchip_row_repair_analyzer.sv) and columns
+//     (fuse_col_repair_en/fuse_faulty_bit, as repair/bisr.py::encode_repair
+//     packs them). A loaded column covers its bit like one claimed on chip.
+//     Retired spares and the seen-before bits are not part of the signature.
 //   * Same accumulate-for-the-chip's-lifetime semantics as
 //     onchip_row_repair_analyzer.sv, extended to the column state too:
 //     live_col_valid/live_col_bit/seen_once are cleared only by rst_n,
@@ -196,12 +193,14 @@ module onchip_2d_repair_analyzer #(
     input  logic [DATA_WIDTH-1:0] fail_bitmask, // valid whenever fail_valid is
     input  logic                  latch_result, // pulse: publishes accumulated state to outputs
 
-    // Row-only persistence, byte-identical contract to
-    // onchip_row_repair_analyzer.sv -- see header for why this stays row-only.
-    input  logic                                 repair_load,
-    input  logic [NUM_SPARE_ROWS-1:0]            fuse_row_repair_en,
-    input  logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0] fuse_faulty_row_addr,
-    output logic                                 repair_load_done,  // sticky, cleared only by rst_n
+    // Persisted repair signature (see the header): one repair_load pulse at
+    // power-on loads the rows and the columns.
+    input  logic                                    repair_load,
+    input  logic [NUM_SPARE_ROWS-1:0]               fuse_row_repair_en,
+    input  logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0]    fuse_faulty_row_addr,
+    input  logic [NUM_SPARE_COLS-1:0]               fuse_col_repair_en,
+    input  logic [NUM_SPARE_COLS*BIT_IDX_WIDTH-1:0] fuse_faulty_bit,
+    output logic                                    repair_load_done,  // sticky, cleared only by rst_n
 
     output logic [NUM_SPARE_ROWS-1:0]               row_repair_en,
     output logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0]    faulty_row_addr,
@@ -235,6 +234,8 @@ module onchip_2d_repair_analyzer #(
     logic [DATA_WIDTH-1:0]                fb_i;
     logic [NUM_SPARE_ROWS-1:0]            fuse_en_i;
     logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0] fuse_addr_i;
+    logic [NUM_SPARE_COLS-1:0]               fuse_col_en_i;
+    logic [NUM_SPARE_COLS*BIT_IDX_WIDTH-1:0] fuse_bit_i;
 
     // The failing word's column bits: its bit b is physical column
     // b * WORDS_PER_ROW + fail_wcol. Always 0 without muxing.
@@ -313,12 +314,14 @@ module onchip_2d_repair_analyzer #(
                     en_i <= 1'b0; fv_i <= 1'b0; latch_i <= 1'b0; verify_i <= 1'b0;
                     retire_i <= 1'b0; defer_i <= 1'b0; load_i <= 1'b0;
                     fa_i <= '0; fb_i <= '0; fuse_en_i <= '0; fuse_addr_i <= '0;
+                    fuse_col_en_i <= '0; fuse_bit_i <= '0;
                     seen_lk <= '0; first_lk <= '0; rowne_lk <= '0;
                 end else begin
                     en_i <= enable; fv_i <= fail_valid; latch_i <= latch_result; verify_i <= verify_enable;
                     retire_i <= retire; defer_i <= defer; load_i <= repair_load;
                     fa_i <= fail_addr; fb_i <= fail_bitmask;
                     fuse_en_i <= fuse_row_repair_en; fuse_addr_i <= fuse_faulty_row_addr;
+                    fuse_col_en_i <= fuse_col_repair_en; fuse_bit_i <= fuse_faulty_bit;
                     seen_lk <= seen_now; first_lk <= first_now; rowne_lk <= rowne_now;
                 end
             end
@@ -329,6 +332,7 @@ module onchip_2d_repair_analyzer #(
             assign load_i = repair_load;
             assign fa_i = fail_addr;       assign fb_i = fail_bitmask;
             assign fuse_en_i = fuse_row_repair_en; assign fuse_addr_i = fuse_faulty_row_addr;
+            assign fuse_col_en_i = fuse_col_repair_en; assign fuse_bit_i = fuse_faulty_bit;
             assign seen_lk = seen_now; assign first_lk = first_now; assign rowne_lk = rowne_now;
         end
     endgenerate
@@ -577,14 +581,20 @@ module onchip_2d_repair_analyzer #(
             // Placed after the live-fail blocks above, same last-write-wins
             // precedence and the same documented repair_load contract as
             // onchip_row_repair_analyzer.sv (see that module's port-list
-            // comment for the full timing argument, which applies unchanged
-            // here since persistence stays row-only).
+            // comment for the full timing argument, which applies to the
+            // column half unchanged).
             if (load_i) begin
                 for (int i = 0; i < NUM_SPARE_ROWS; i++) begin
                     live_row_valid[i] <= fuse_en_i[i];
                     live_row_addr[i]  <= fuse_addr_i[i*ADDR_WIDTH +: ADDR_WIDTH];
                     row_repair_en[i]  <= fuse_en_i[i];
                     faulty_row_addr[i*ADDR_WIDTH +: ADDR_WIDTH] <= fuse_addr_i[i*ADDR_WIDTH +: ADDR_WIDTH];
+                end
+                for (int k = 0; k < NUM_SPARE_COLS; k++) begin
+                    live_col_valid[k] <= fuse_col_en_i[k];
+                    live_col_bit[k]   <= fuse_bit_i[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH];
+                    col_repair_en[k]  <= fuse_col_en_i[k];
+                    faulty_bit[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH] <= fuse_bit_i[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH];
                 end
                 repair_load_done <= 1'b1;
             end

@@ -34,8 +34,8 @@ current limits are in {doc}`known-issues`.
 - A greedy on-chip 2D analyzer by default and a deferred two-pass analyzer,
   both modelled decision for decision in `autombist.yieldsim.onchip_model`.
 - Faulty-spare retirement (`onchip_spare_retry`), an on-chip diagnosis log
-  (`onchip_diagnosis`) and a register-level persisted repair signature
-  (`onchip_repair_persistence`).
+  (`onchip_diagnosis`) and a register-level persisted repair signature, rows
+  and columns (`onchip_repair_persistence`).
 
 All of it is described in {doc}`redundancy`.
 
@@ -78,7 +78,6 @@ All of it is described in {doc}`redundancy`.
 - Redundancy and fault injection for two-port memories on a shared bus.
 - A hierarchical controller of controllers on top of the shared bus.
 - Tester-driven repair (`repair_ports:`) for two-port memories.
-- Persisted repair with column repair (the signature is row-only).
 - March SS and March B on the RTL path: the controller's element and
   operation limits keep them algo-engine only.
 - A fuse or NVM model behind the persisted repair signature.

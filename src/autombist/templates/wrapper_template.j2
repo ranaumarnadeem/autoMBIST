@@ -50,11 +50,15 @@
         .repair_load(repair_load),
         .fuse_row_repair_en(fuse_row_repair_en),
         .fuse_faulty_row_addr(fuse_faulty_row_addr),
+        .fuse_col_repair_en(fuse_col_repair_en),
+        .fuse_faulty_bit(fuse_faulty_bit),
         .repair_load_done(repair_load_done),
 {% else %}
         .repair_load(1'b0),
         .fuse_row_repair_en('0),
         .fuse_faulty_row_addr('0),
+        .fuse_col_repair_en('0),
+        .fuse_faulty_bit('0),
         .repair_load_done(),
 {% endif %}
         .row_repair_en(row_repair_en),
@@ -346,10 +350,18 @@ module {{ wrapper_module_name }} #(
 {% for mem in memories %}
   , input  logic [{{ redundancy.num_spare_rows }}-1:0] fuse_row_repair_en_{{ mem.name }}
   , input  logic [{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr_{{ mem.name }}
+{% if has_onchip_col_repair %}
+  , input  logic [{{ redundancy.num_spare_cols }}-1:0] fuse_col_repair_en_{{ mem.name }}
+  , input  logic [{{ redundancy.num_spare_cols }}*{{ redundancy.bit_index_width }}-1:0] fuse_faulty_bit_{{ mem.name }}
+{% endif %}
 {% endfor %}
 {% else %}
   , input  logic [{{ redundancy.num_spare_rows }}-1:0] fuse_row_repair_en
   , input  logic [{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr
+{% if has_onchip_col_repair %}
+  , input  logic [{{ redundancy.num_spare_cols }}-1:0] fuse_col_repair_en
+  , input  logic [{{ redundancy.num_spare_cols }}*{{ redundancy.bit_index_width }}-1:0] fuse_faulty_bit
+{% endif %}
 {% endif %}
   , output logic repair_load_done
 {% endif %}
@@ -502,6 +514,10 @@ module {{ wrapper_module_name }} #(
     // ports; repair_load_done once all of them have (each is sticky).
     logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_rows }}-1:0]            fuse_row_repair_en_arr;
     logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] fuse_faulty_row_addr_arr;
+{% if has_onchip_col_repair %}
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_cols }}-1:0]                                fuse_col_repair_en_arr;
+    logic [{{ num_memories }}-1:0][{{ redundancy.num_spare_cols }}*{{ redundancy.bit_index_width }}-1:0] fuse_faulty_bit_arr;
+{% endif %}
     logic [{{ num_memories }}-1:0]                                                repair_load_done_arr;
 {% endif %}
 {% endif %}
@@ -585,11 +601,15 @@ module {{ wrapper_module_name }} #(
             .repair_load(repair_load),
             .fuse_row_repair_en(fuse_row_repair_en_arr[gsr]),
             .fuse_faulty_row_addr(fuse_faulty_row_addr_arr[gsr]),
+            .fuse_col_repair_en(fuse_col_repair_en_arr[gsr]),
+            .fuse_faulty_bit(fuse_faulty_bit_arr[gsr]),
             .repair_load_done(repair_load_done_arr[gsr]),
 {% else %}
             .repair_load(1'b0),
             .fuse_row_repair_en('0),
             .fuse_faulty_row_addr('0),
+            .fuse_col_repair_en('0),
+            .fuse_faulty_bit('0),
             .repair_load_done(),
 {% endif %}
             .row_repair_en(row_repair_en_arr[gsr]),
@@ -765,6 +785,10 @@ module {{ wrapper_module_name }} #(
 {% for mem in memories %}
     assign fuse_row_repair_en_arr[{{ loop.index0 }}]   = fuse_row_repair_en_{{ mem.name }};
     assign fuse_faulty_row_addr_arr[{{ loop.index0 }}] = fuse_faulty_row_addr_{{ mem.name }};
+{% if has_onchip_col_repair %}
+    assign fuse_col_repair_en_arr[{{ loop.index0 }}]   = fuse_col_repair_en_{{ mem.name }};
+    assign fuse_faulty_bit_arr[{{ loop.index0 }}]      = fuse_faulty_bit_{{ mem.name }};
+{% endif %}
 {% endfor %}
     assign repair_load_done = &repair_load_done_arr;
 {% endif %}

@@ -64,7 +64,6 @@ def _run(tmp_path: Path, memory_name: str, redundancy: dict, defects: dict[str, 
             "EXTRA_SOURCES": str(overrides),
             "EXTRA_TOPLEVELS": f"{TOP}_defect_overrides",
             "MEMORY_NAMES": ",".join(NAMES),
-            "NUM_SPARE_ROWS": str(redundancy["num_spare_rows"]),
             **env,
         },
     )
@@ -112,6 +111,15 @@ def test_each_memory_restores_its_own_signature_from_its_fuse_ports(tmp_path: Pa
 # column covers. mem_bank1 has none.
 COL_DEFECTS = {"mem_bank1": {"DEFECT_ADDR": -1, "DEFECT2_ADDR": -1}}
 COL = {"num_spare_rows": 1, "num_spare_cols": 1, "onchip_selfrepair": True, "onchip_col_repair": True}
+
+
+def test_each_memory_restores_its_own_column_signature(tmp_path: Path) -> None:
+    """Each memory needs its spare column on a different bit, so a column fuse
+    wired to the wrong memory leaves defects behind."""
+    defects = {"mem_bank1": {"DEFECT_ADDR": 0, "DEFECT_BIT": 1, "DEFECT2_ADDR": 1, "DEFECT2_BIT": 1}}
+    result = _run(tmp_path, "sram_spares_col_tiny", {**COL, "onchip_repair_persistence": True}, defects,
+                  PERSISTENCE="1")
+    assert result.returncode == 0, result.stdout
 
 
 @pytest.mark.parametrize("analyzer", ["greedy", "deferred"])

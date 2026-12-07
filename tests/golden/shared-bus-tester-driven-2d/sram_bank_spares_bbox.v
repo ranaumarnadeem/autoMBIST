@@ -13,8 +13,8 @@ module sram_bank_spares #(
     input  wire csb0,
     input  wire web0,
     input  wire [4:0] addr0,
-    input  wire [7:0] din0,
+    input  wire [8:0] din0,
     input  wire [0:0] spare_wen0,
-    output wire [7:0] dout0
+    output wire [8:0] dout0
 );
 endmodule

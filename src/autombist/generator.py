@@ -785,14 +785,6 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
             "it decides between spare rows and spare columns; the row-only "
             "analyzer has no such choice (every faulty row takes a spare row)"
         )
-    if onchip_col_repair and onchip_repair_persistence:
-        raise ConfigError(
-            "redundancy.onchip_col_repair is not supported with "
-            "onchip_repair_persistence: true -- the persisted-repair-signature "
-            "load path (fuse_row_repair_en/fuse_faulty_row_addr) is row-only; "
-            "restoring it into the 2D analyzer would silently forget any "
-            "previously-computed column claims on every reset"
-        )
 
     num_spare_rows = block.get("num_spare_rows", 0)
     num_spare_cols = block.get("num_spare_cols", 0)

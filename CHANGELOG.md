@@ -13,6 +13,11 @@ everything that predates the migration.
 ## [Unreleased]
 
 ### Added
+- `onchip_repair_persistence` now works with `onchip_col_repair`: the stored
+  signature holds the spare columns too (`fuse_col_repair_en`,
+  `fuse_faulty_bit`, per memory under shared-bus), one `repair_load` restores
+  rows and columns, and `wrap-test-access --config` wraps the new ports. The
+  combination was refused before.
 - `topology: shared-bus` takes every redundancy option, each wired per memory:
   - the on-chip diagnosis log (`onchip_diagnosis`): one log per memory,
     `diag_valid_<name>`, `diag_addr_<name>`, `diag_overflow_<name>`, which
@@ -41,6 +46,10 @@ everything that predates the migration.
   shared bus are refused, as not yet wired per memory.
 
 ### Fixed
+- `topology: shared-bus` with tester-driven column repair (`repair_ports:`
+  with spare columns): the blackbox stub and the `tb/` memory model now have
+  the spare data lane the wrapper connects. Synthesis against that stub no
+  longer drops the spare-column logic.
 - The shared-bus self-repair simulations gave each memory its own defects
   through a defparam module that Icarus never elaborated, so every memory
   kept the fixture's default defect and the "one memory defective, the other

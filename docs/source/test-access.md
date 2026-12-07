@@ -108,6 +108,7 @@ port order, becomes one SIB with one TDR bit per port bit:
 | `self_repair_start` / `self_repair_done`, `self_repair_fail`, `self_repair_busy` | control / status | `redundancy.onchip_selfrepair` |
 | `repair_load` / `repair_load_done` | control / status | `redundancy.onchip_repair_persistence` |
 | `fuse_row_repair_en`, `fuse_faulty_row_addr` | control | persistence, with `--config` |
+| `fuse_col_repair_en`, `fuse_faulty_bit` | control | persistence with `onchip_col_repair`, with `--config` |
 | `diag_valid`, `diag_addr` | status | `redundancy.onchip_diagnosis`, with `--config` |
 | `diag_overflow` | status | `redundancy.onchip_diagnosis` |
 

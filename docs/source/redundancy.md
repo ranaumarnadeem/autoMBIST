@@ -277,8 +277,6 @@ Rules:
   `num_spare_cols` above 0.
 - `onchip_selfrepair: true` with `num_spare_cols` above 0 requires
   `onchip_col_repair: true`; the row-only analyzer cannot drive spare columns.
-- `onchip_col_repair` cannot be combined with `onchip_repair_persistence`
-  (the persisted signature is row-only).
 
 ### Analyzer modes: `onchip_analyzer`
 
@@ -388,7 +386,7 @@ Requires `onchip_selfrepair: true` and `num_diagnosis_entries` of at least 1.
 ## Persisting the repair: `onchip_repair_persistence`
 
 The on-chip allocation is lost at reset. With
-`onchip_repair_persistence: true` the wrapper can restore a stored row
+`onchip_repair_persistence: true` the wrapper can restore a stored
 signature, for example from fuses, at power-on:
 
 ```yaml
@@ -405,22 +403,32 @@ redundancy:
 | `fuse_faulty_row_addr` | in | `num_spare_rows * addr_width` | stored row addresses |
 | `repair_load_done` | out | 1 | a signature was loaded; stays set until reset |
 
+With `onchip_col_repair` the signature also holds the spare columns, and the
+same `repair_load` pulse loads both:
+
+| Port | Direction | Width | Meaning |
+|---|---|---|---|
+| `fuse_col_repair_en` | in | `num_spare_cols` | stored spare column enables |
+| `fuse_faulty_bit` | in | `num_spare_cols * bit_index_width` | stored columns; physical columns when column-muxed |
+
 The fuse inputs use the same packing as the tester-driven pins. To use it:
 
 1. After reset, drive the fuse inputs and pulse `repair_load` for one cycle.
    Do not hold it, and do not pulse it while self-repair runs.
 2. Wait for `repair_load_done`. The restored repair is active at once.
-3. Optionally run self-repair: the analyzer treats the restored rows as
-   already repaired and allocates only for new failures.
+3. Optionally run self-repair: the analyzer treats the restored rows and
+   columns as already repaired and allocates only for new failures.
 
 The wrapper does not output the allocation self-repair computes, so the
-values to store come from the failing rows. Read them from the diagnosis log
-(`onchip_diagnosis`, above) or from a tester fail map, and compute a row
-signature with `autombist.repair` as in [Computing a
-signature](#computing-a-signature). Any signature that covers every failing
-row restores a working memory; it need not match the on-chip allocation.
+values to store come from the failing cells. Compute them with
+`autombist.repair` as in [Computing a signature](#computing-a-signature), from
+a tester fail map. Row-only repair can also use the failing rows the diagnosis
+log (`onchip_diagnosis`, above) holds; the log records no bit positions, so it
+cannot supply a column signature. Any signature that covers every failing cell
+restores a working memory; it need not match the on-chip allocation. Retired
+spares are not part of the signature.
 
-Requires `onchip_selfrepair: true`. Not supported with `onchip_col_repair`.
+Requires `onchip_selfrepair: true`.
 
 ## Two-port memories and shared-bus
 
@@ -434,7 +442,6 @@ Requires `onchip_selfrepair: true`. Not supported with `onchip_col_repair`.
 
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
 - `--test` (fault injection) is not supported with a `redundancy:` block.
-- `onchip_col_repair` is not supported with `onchip_repair_persistence`.
 - Tester-driven repair is not supported on two-port memories.
 - The wrapper has no output for the allocation on-chip self-repair computes.
 - `onchip_analyzer: deferred` is not available for row-only repair; the

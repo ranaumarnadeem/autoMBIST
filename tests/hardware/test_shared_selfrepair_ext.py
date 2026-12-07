@@ -9,7 +9,6 @@ Self-contained, like every testbench in this directory. Environment:
                    self_repair_fail after one self-repair run.
   EXPECT_DIAG      "name:row.row;name:" -- the rows each memory's own
                    diagnosis log must hold (absent: no diagnosis ports).
-  NUM_SPARE_ROWS   spare rows per memory.
   PERSISTENCE      "1": after self-repair, reset, check the defects are back,
                    then restore every memory's signature through its own fuse
                    ports and check a verify pass and mission mode are clean.
@@ -29,6 +28,9 @@ def _port(dut, base, name):
     return getattr(dut, f"{base}_{name}")
 
 
+FUSES = ("fuse_row_repair_en", "fuse_faulty_row_addr", "fuse_col_repair_en", "fuse_faulty_bit")
+
+
 async def _reset(dut, names):
     dut.rst_n.value = 0
     dut.test_mode.value = 0
@@ -41,6 +43,9 @@ async def _reset(dut, names):
         _port(dut, "func_we", name).value = 0
         _port(dut, "func_addr", name).value = 0
         _port(dut, "func_din", name).value = 0
+        for base in FUSES:
+            if hasattr(dut, f"{base}_{name}"):
+                _port(dut, base, name).value = 0
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)
@@ -114,12 +119,18 @@ def _diag_rows(dut, name, addr_width):
     return {(bus >> (i * addr_width)) & mask for i in range(entries) if (valid >> i) & 1}
 
 
-def _signature(dut, index, spares, addr_width):
-    """Memory ``index``'s row repair signature, from the packed per-memory arrays."""
-    enables = (int(dut.row_repair_en_arr.value) >> (index * spares)) & ((1 << spares) - 1)
-    width = spares * addr_width
-    rows = (int(dut.faulty_row_addr_arr.value) >> (index * width)) & ((1 << width) - 1)
-    return enables, rows
+def _signature(dut, index, count):
+    """Memory ``index``'s repair signature, one value per fuse port, from the
+    packed per-memory arrays (the column pair only with column repair)."""
+    arrays = ["row_repair_en_arr", "faulty_row_addr_arr"]
+    if hasattr(dut, "col_repair_en_arr"):
+        arrays += ["col_repair_en_arr", "faulty_bit_arr"]
+    values = []
+    for array in arrays:
+        handle = getattr(dut, array)
+        width = len(handle) // count
+        values.append((int(handle.value) >> (index * width)) & ((1 << width) - 1))
+    return tuple(values)
 
 
 @cocotb.test()
@@ -127,7 +138,6 @@ async def test_shared_selfrepair_extended(dut):
     names = os.environ["MEMORY_NAMES"].split(",")
     expect_fail = [int(x) for x in os.environ.get("EXPECT_FAIL", ",".join("0" * len(names))).split(",")]
     addr_width = len(_port(dut, "func_addr", names[0]))
-    spares = int(os.environ.get("NUM_SPARE_ROWS", "2"))
 
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut, names)
@@ -154,8 +164,8 @@ async def test_shared_selfrepair_extended(dut):
     if os.environ.get("PERSISTENCE") != "1":
         return
 
-    signatures = [_signature(dut, i, spares, addr_width) for i in range(len(names))]
-    assert any(enables for enables, _ in signatures), f"no memory used a spare: {signatures}"
+    signatures = [_signature(dut, i, len(names)) for i in range(len(names))]
+    assert any(any(s[0::2]) for s in signatures), f"no memory used a spare: {signatures}"
 
     # Control: a reset clears the repair, so the defects show again.
     await _reset(dut, names)
@@ -163,9 +173,9 @@ async def test_shared_selfrepair_extended(dut):
 
     # Restore each memory's own signature through its own fuse ports.
     await _reset(dut, names)
-    for name, (enables, rows) in zip(names, signatures):
-        _port(dut, "fuse_row_repair_en", name).value = enables
-        _port(dut, "fuse_faulty_row_addr", name).value = rows
+    for name, signature in zip(names, signatures):
+        for base, value in zip(FUSES, signature):
+            _port(dut, base, name).value = value
     await RisingEdge(dut.clk)
     dut.repair_load.value = 1
     await RisingEdge(dut.clk)
@@ -173,7 +183,7 @@ async def test_shared_selfrepair_extended(dut):
     await ClockCycles(dut.clk, 2)
     await Timer(1, unit="ns")
     assert int(dut.repair_load_done.value) == 1, "repair_load_done did not rise"
-    restored = [_signature(dut, i, spares, addr_width) for i in range(len(names))]
+    restored = [_signature(dut, i, len(names)) for i in range(len(names))]
     assert restored == signatures, f"restored {restored}, burned {signatures}"
     assert await with_timeout(_verify_pass(dut), 1_000_000, "ns") == 0, "verify pass failed after the fuse load"
     assert await with_timeout(_mission_mismatches(dut, names), 1_000_000, "ns") == []

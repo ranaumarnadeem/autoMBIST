@@ -73,6 +73,11 @@ selfrepair-2d-muxed-deferred:
   cells: 3879
   flops: 241
   selfrepair_cycles: 971
+selfrepair-2d-persistence:
+  bist_cycles: 401
+  cells: 620
+  flops: 56
+  selfrepair_cycles: 807
 selfrepair-2rw-2d-retry:
   bist_cycles: 243
   cells: 775
@@ -137,7 +142,7 @@ shared-bus-selfrepair-row-persistence:
   selfrepair_cycles: 1618
 shared-bus-tester-driven-2d:
   bist_cycles: 806
-  cells: 363
+  cells: 395
   flops: 21
 spare-wen-tied-off:
   bist_cycles: 401
