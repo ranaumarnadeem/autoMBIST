@@ -159,6 +159,25 @@ def test_shared_bus_generate_loop_instances_per_memory(tmp_path: Path) -> None:
     assert manifest["sources"]["wrapper"] == "shared_ctrl_mbist.v"
 
 
+@pytest.mark.parametrize("onchip", [True, False], ids=["self-repair", "tester-driven"])
+@pytest.mark.parametrize(("algo", "ports", "col_remaps"), [
+    ("march-2rw", P2RW, ("u_repair_remap_col0", "u_repair_remap_col1")),
+    ("march-1r1w", P1R1W, ("u_repair_remap_col",)),
+])
+def test_shared_bus_two_port_remaps_per_memory(tmp_path: Path, algo, ports, col_remaps, onchip) -> None:
+    extra = {"onchip_selfrepair": True, "onchip_col_repair": True} if onchip else {}
+    cfg = _config(num_spare_rows=1, num_spare_cols=1, **extra)
+    name = algo.replace("-", "_")
+    cfg.update(algo=algo, algo_dir=name, algo_top_module=f"{name}_top", normalized_ports=ports)
+    paths = _by_path(_manifest(_shared_bus(cfg, "bank0", "bank1"), tmp_path))
+    remaps = {p for p, i in paths.items() if i["category"] == "repair_remap"}
+    names = ("u_repair_remap0", "u_repair_remap1", *col_remaps)
+    if onchip:
+        assert remaps == {f"selfrepair_inst[{i}].{n}" for i in (0, 1) for n in names}
+    else:
+        assert remaps == {f"{n}_{m}" for m in ("bank0", "bank1") for n in names}
+
+
 def test_shared_bus_without_onchip_selfrepair(tmp_path: Path) -> None:
     paths = _by_path(_manifest(_shared_bus(_config(), "bank0"), tmp_path))
     assert set(paths) == {"u_mem_bank0", "u_algo_top"}

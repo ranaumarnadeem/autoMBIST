@@ -65,6 +65,21 @@ CASES = {
                       "csb": "csb1", "we": "web1"},
         },
     },
+    # Two-port self-repair on a shared bus: per-port remaps in each memory's
+    # generate block (the manifest check lists every one of them).
+    "shared-bus march-2rw 2d self-repair": {
+        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "sh2r_ctrl", "addr_width": 2,
+        "data_width": 4, "we_active_low": True, "topology": "shared-bus",
+        "memories": [{"name": "bank0"}, {"name": "bank1"}],
+        "ports": {
+            "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
+                      "csb": "csb0", "we": "web0", "spare_wen": "spare_wen0"},
+            "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1",
+                      "csb": "csb1", "we": "web1", "spare_wen": "spare_wen1"},
+        },
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1, "onchip_selfrepair": True,
+                       "onchip_col_repair": True},
+    },
     # Tester-driven: per-memory repair pins (<pin>_bank0, <pin>_bank1) and remaps.
     "shared-bus tester-driven row + column": {
         "memory_name": "sram_spares_col_tiny", "wrapper_module_name": "sht_ctrl", "addr_width": 2,

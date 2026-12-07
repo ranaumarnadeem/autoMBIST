@@ -7,6 +7,8 @@ Self-contained, like every testbench in this directory. Environment:
   MEMORY_NAMES   comma-separated memory names, in wrapper order.
   REPAIRS        "name:row;name:" -- the logical row each memory's pins send
                  to its spare row 0 (empty: no repair loaded).
+  COLUMNS        "name:bit;name:" -- the same for spare column 0, in place of
+                 REPAIRS.
   EXPECT_FAIL    comma-separated 0/1 per memory: that memory's own BIST pass.
 
 The per-memory pass result is what the controller reports at the end of that
@@ -76,7 +78,8 @@ async def _mission_mismatches(dut, names):
 @cocotb.test()
 async def test_shared_tester_repair(dut):
     names = os.environ["MEMORY_NAMES"].split(",")
-    repairs = dict(entry.split(":") for entry in os.environ["REPAIRS"].split(";"))
+    columns = "COLUMNS" in os.environ
+    repairs = dict(entry.split(":") for entry in os.environ["COLUMNS" if columns else "REPAIRS"].split(";"))
     expect_fail = [int(x) for x in os.environ["EXPECT_FAIL"].split(",")]
 
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
@@ -88,9 +91,13 @@ async def test_shared_tester_repair(dut):
         _port(dut, "func_we", name).value = 0
         _port(dut, "func_addr", name).value = 0
         _port(dut, "func_din", name).value = 0
-        row = repairs.get(name, "")
-        _port(dut, "row_repair_en", name).value = 1 if row else 0  # spare row 0 only
-        _port(dut, "faulty_row_addr", name).value = int(row) if row else 0
+        target = repairs.get(name, "")
+        if columns:
+            _port(dut, "row_repair_en", name).value = 0
+            _port(dut, "faulty_row_addr", name).value = 0
+        enable, address = ("col_repair_en", "faulty_bit") if columns else ("row_repair_en", "faulty_row_addr")
+        _port(dut, enable, name).value = 1 if target else 0  # spare 0 only
+        _port(dut, address, name).value = int(target) if target else 0
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)

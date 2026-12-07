@@ -335,7 +335,5 @@ own two-port model, check that both ports reach the same cells. See
   two ports.
 - In the generated `tb/` model, a spare-column bit reads X while the other
   port writes that row's spare cell in the same cycle.
-- Under `topology: shared-bus`, two-port memories support the BIST only; see
-  {doc}`shared-bus`.
 - The research shell's `VPORT` has no effect, and `DRF` is not available with
   `--ports 2`.

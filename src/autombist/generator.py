@@ -166,8 +166,7 @@ _SELFREPAIR_ALGOS = frozenset(RTL_ALGORITHMS)
 # member. march-1r1w's read port compares exactly like the four single-port
 # algos (only port 0 ever asserts a compare, see march_1r1w_fsm.sv); its real
 # new work was in wrapper_template.j2's multi-port branch gaining its first
-# repair_remap_col instance at all (no tester-driven multi-port path exists
-# to have built one for). march-2rw's fail_bitmask is OR-combined across both
+# repair_remap_col instance at all. march-2rw's fail_bitmask is OR-combined across both
 # ports (march_2rw_fsm.sv), resting on the same same-address-when-concurrent
 # invariant that already justifies its word-level fail_valid; its wrapper
 # needs TWO independent repair_remap_col instances (one per port, each with
@@ -1301,33 +1300,14 @@ def generate_from_config(
         )
 
     is_shared_bus = config.get("topology", "dedicated") == "shared-bus"
-    if is_shared_bus:
-        # Under shared-bus, memory_name names the shared macro TYPE, not one
-        # instance: wrapper_template.j2 instantiates it once per memory (the
-        # saboteur too, under --test) and wires redundancy per memory. What is
-        # not wired per memory is refused here, so it never renders broken RTL.
-        # Redundancy is wired per memory too: on-chip self-repair in the
-        # selfrepair_inst generate loop (docs/shared-hierarchical-mbist-plan.md
-        # §9b), each memory with its own analyzer, controller, remaps and, when
-        # set, diagnosis log, spare retry, deferred analyzer and persisted-
-        # signature load; tester-driven repair with one remap set and one set
-        # of repair pins (<pin>_<memory>) per memory.
-        # Multi-port memories share the bus for the BIST itself (march-1r1w,
-        # march-2rw); their redundancy and fault-injection paths are wired for
-        # one memory only, so those combinations are refused.
-        if len(config["normalized_ports"]) != 1:
-            if config.get("redundancy"):
-                raise ConfigError(
-                    "topology: shared-bus with multi-port memories does not support "
-                    "redundancy yet -- each memory's per-port repair remaps are not "
-                    "wired per memory; see docs/shared-hierarchical-mbist-plan.md §4a"
-                )
-            if use_saboteur:
-                raise ConfigError(
-                    "topology: shared-bus with multi-port memories does not support "
-                    "--test (fault injection) yet -- the multi-port saboteur is not "
-                    "instantiated per memory; see docs/shared-hierarchical-mbist-plan.md §4a"
-                )
+    # Under shared-bus, memory_name names the shared macro TYPE, not one
+    # instance: wrapper_template.j2 instantiates it once per memory (the
+    # saboteur too, under --test) and wires redundancy per memory, single- or
+    # two-port: on-chip self-repair in the selfrepair_inst generate loop
+    # (docs/shared-hierarchical-mbist-plan.md §9b), each memory with its own
+    # analyzer, controller, remaps and optional log, retry, deferred analyzer
+    # and persisted-signature load; tester-driven repair with its own remaps
+    # and repair pins (<pin>_<memory>).
 
     redundancy_cfg = config.get("redundancy")
     if redundancy_cfg and redundancy_cfg.get("onchip_selfrepair") and algo.strip().lower() not in _SELFREPAIR_ALGOS:

@@ -689,7 +689,9 @@ async def test_transition_faults(dut):
 
     observations: list[dict[str, int]] = []
     transition_stats: dict[str, object] = {}
-    await _run_mbist_once(dut, fault_type, observations, transition_stats)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, fault_type, observations, transition_stats, memory_passes=passes)
     detected_count, total_sites, _ = _report_fault_summary(
         observations=observations,
         fault_type=fault_type,
@@ -708,6 +710,8 @@ async def test_transition_faults(dut):
         assert int(dut.bist_fail.value) == 0, "MBIST reported fail with zero injected transition faults (false positive)"
     elif algo_name == "march-raw":
         assert int(dut.bist_fail.value) == 1, "MBIST did not detect transition faults in March RAW"
+        if passes is not None:
+            assert passes == {i: 1 for i in range(memories)}, f"per-memory pass results {passes}"
     elif total_sites > 0 and pulse_width_cycles > 1:
         assert detected_count < total_sites, "March C unexpectedly detected 100% transition-delay faults"
 
@@ -724,7 +728,9 @@ async def test_port_coupling_faults(dut):
         return
 
     observations: list[dict[str, int]] = []
-    await _run_mbist_once(dut, "port-coupling", observations)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, "port-coupling", observations, memory_passes=passes)
     _detected_count, total_sites, _coverage = _report_fault_summary(
         observations=observations,
         fault_type="port-coupling",
@@ -742,6 +748,9 @@ async def test_port_coupling_faults(dut):
         assert int(dut.bist_fail.value) == 1, "MBIST did not detect injected port-coupling faults"
     else:
         assert int(dut.bist_fail.value) == 0, "MBIST reported fail with zero injected port-coupling faults (false positive)"
+    if passes is not None:
+        # Every memory carries the same faults, as for stuck-at above.
+        assert passes == {i: int(total_sites > 0) for i in range(memories)}, f"per-memory pass results {passes}"
 
 
 #: The fail scan's clock period (ns), shared by the scan and its timeout.

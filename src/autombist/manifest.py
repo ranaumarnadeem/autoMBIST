@@ -334,16 +334,32 @@ def _dedicated_repair_remap_instances(config: dict[str, Any], flags: dict[str, b
     return instances
 
 
+def _shared_bus_remap_names(config: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(row, column) remap instance names of ONE shared-bus memory, before the
+    tester-driven ``_<memory>`` tail: one per port on a two-port memory, and
+    one column remap across the ports unless both ports are read/write."""
+    ports = _ports(config)
+    if len(ports) <= 1:
+        return ["u_repair_remap"], ["u_repair_remap_col"]
+    suffixes = list(_algo_port_suffixes(ports, str(config.get("algo", "march-c"))).values())
+    has_dual_rw = sorted(p.get("type") for p in ports.values()) == ["rw", "rw"]
+    return (
+        [f"u_repair_remap{s}" for s in suffixes],
+        [f"u_repair_remap_col{s}" for s in suffixes] if has_dual_rw else ["u_repair_remap_col"],
+    )
+
+
 def _shared_bus_instances(config: dict[str, Any], flags: dict[str, bool]) -> list[dict[str, Any]]:
     if not flags["has_redundancy"]:
         return []
     instances: list[dict[str, Any]] = []
+    rows, cols = _shared_bus_remap_names(config)
     if not flags["has_onchip_selfrepair"]:
         # Tester-driven: one remap set per memory, named after the memory.
         for name in (str(m["name"]) for m in config.get("memories") or []):
-            instances.append(_remap_row("", f"u_repair_remap_{name}", config, "redundancy.num_spare_rows"))
+            instances.extend(_remap_row("", f"{r}_{name}", config, "redundancy.num_spare_rows") for r in rows)
             if flags["has_col_repair"]:
-                instances.append(_remap_col("", f"u_repair_remap_col_{name}", config, "redundancy.num_spare_cols"))
+                instances.extend(_remap_col("", f"{c}_{name}", config, "redundancy.num_spare_cols") for c in cols)
         return instances
     for i in range(_num_memories(config)):
         prefix = f"selfrepair_inst[{i}]."
@@ -351,9 +367,9 @@ def _shared_bus_instances(config: dict[str, Any], flags: dict[str, bool]) -> lis
         instances.append(_selfrepair_ctrl(prefix, config, flags))
         if flags["has_onchip_diagnosis"]:
             instances.append(_diagnosis_log(prefix, config))
-        instances.append(_remap_row(prefix, "u_repair_remap", config, "redundancy.onchip_selfrepair"))
+        instances.extend(_remap_row(prefix, r, config, "redundancy.onchip_selfrepair") for r in rows)
         if flags["has_onchip_col_repair"]:
-            instances.append(_remap_col(prefix, "u_repair_remap_col", config, "redundancy.onchip_col_repair"))
+            instances.extend(_remap_col(prefix, c, config, "redundancy.onchip_col_repair") for c in cols)
     return instances
 
 

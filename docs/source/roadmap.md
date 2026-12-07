@@ -19,8 +19,8 @@ current limits are in {doc}`known-issues`.
 - Fault injection on the generated RTL (`--test`): stuck-at, transition and,
   for `march-1r1w`, port coupling.
 - One controller shared by several memories (`topology: shared-bus`), with
-  every redundancy option and `--test` wired per memory for single-port
-  memories, and two-port memories for the BIST. See {doc}`shared-bus`.
+  every redundancy option and `--test` wired per memory, for single-port and
+  two-port memories. See {doc}`shared-bus`.
 
 ### Redundancy and repair
 
@@ -76,7 +76,6 @@ All of it is described in {doc}`redundancy`.
 
 ## Open
 
-- Redundancy and fault injection for two-port memories on a shared bus.
 - A hierarchical controller of controllers on top of the shared bus.
 - March SS and March B on the RTL path: the controller's element and
   operation limits keep them algo-engine only.

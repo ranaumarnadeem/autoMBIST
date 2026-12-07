@@ -44,11 +44,13 @@ everything that predates the migration.
 - `--test` (fault injection) under `topology: shared-bus`: every memory is the
   saboteur with the same fault list, and the stuck-at test requires each
   memory's own pass to fail, not only the OR.
-- Two-port memories (`march-1r1w`, `march-2rw`) under `topology: shared-bus`,
-  for the BIST: one controller, each memory with its own functional port set.
-  Simulated clean, and with one memory's reads broken, which fails that
-  memory's pass only. Redundancy and `--test` with two-port memories on a
-  shared bus are refused, as not yet wired per memory.
+- Two-port memories (`march-1r1w`, `march-2rw`) under `topology: shared-bus`:
+  one controller, each memory with its own functional port set, every
+  redundancy option wired per memory (a row remap per port, column remaps per
+  port or across the read and write ports), and `--test` with one saboteur per
+  memory. Simulated clean, with one memory's reads broken (which fails that
+  memory's pass only), with different defects repaired in each memory, and
+  with stuck-at and port-coupling faults, which must fail every memory's pass.
 
 ### Fixed
 - `topology: shared-bus` with tester-driven column repair (`repair_ports:`

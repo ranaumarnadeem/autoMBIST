@@ -111,6 +111,11 @@ shared-bus-1r1w:
   bist_cycles: 566
   cells: 232
   flops: 26
+shared-bus-1r1w-selfrepair-2d:
+  bist_cycles: 566
+  cells: 1166
+  flops: 110
+  selfrepair_cycles: 1138
 shared-bus-2d-muxed:
   bist_cycles: 806
   cells: 2047
@@ -119,6 +124,10 @@ shared-bus-2d-muxed:
 shared-bus-2rw:
   bist_cycles: 490
   cells: 273
+  flops: 27
+shared-bus-2rw-tester-2d:
+  bist_cycles: 490
+  cells: 453
   flops: 27
 shared-bus-selfrepair-2d:
   bist_cycles: 806

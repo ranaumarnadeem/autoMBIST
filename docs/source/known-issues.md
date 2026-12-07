@@ -51,8 +51,6 @@ These combinations are refused by `generate` with a message naming them:
 - Spare columns with `onchip_selfrepair` but without `onchip_col_repair`.
 - `onchip_analyzer: deferred` without `onchip_col_repair`.
 - `num_spare_rows * words_per_row` greater than `2**addr_width`.
-- Under `topology: shared-bus`, redundancy or `--test` with two-port memories.
-  Two-port memories share the bus for the BIST only.
 - `--fault-type port-coupling` with any algorithm but `march-1r1w`.
 
 Other limits of the generated RTL:

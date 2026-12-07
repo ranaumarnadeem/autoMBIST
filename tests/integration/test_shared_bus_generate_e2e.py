@@ -337,14 +337,12 @@ def test_multi_port_memories_elaborate_under_shared_bus(tmp_path: Path, algo: st
         assert f"output logic [DATA_WIDTH-1:0] func_dout_{name}" in rendered
 
 
-@pytest.mark.parametrize("extra", [
-    {"redundancy": {"num_spare_rows": 1, "onchip_selfrepair": True}},
-    {"use_saboteur": True},
-], ids=["redundancy", "saboteur"])
-def test_multi_port_shared_bus_refuses_what_is_not_wired_per_memory(tmp_path: Path, extra: dict) -> None:
-    config = _multi_port_config("march-1r1w")
-    if "redundancy" in extra:
-        config["redundancy"] = extra["redundancy"]
-    with pytest.raises(ConfigError, match="multi-port memories does not support"):
-        generate_from_config(_write_config(tmp_path, config), tmp_path / "out", algo="march-1r1w",
-                             use_saboteur=extra.get("use_saboteur", False))
+@pytest.mark.parametrize("algo", ["march-1r1w", "march-2rw"])
+def test_multi_port_shared_bus_wires_redundancy_per_memory(tmp_path: Path, algo: str) -> None:
+    config = _multi_port_config(algo)
+    config["redundancy"] = {"num_spare_rows": 1, "onchip_selfrepair": True}
+    wrapper = generate_from_config(_write_config(tmp_path, config), tmp_path / "out", algo=algo)
+    rendered = wrapper.read_text(encoding="utf-8")
+    assert "begin : selfrepair_inst" in rendered
+    for suffix in ("0", "1"):
+        assert f") u_repair_remap{suffix} (" in rendered

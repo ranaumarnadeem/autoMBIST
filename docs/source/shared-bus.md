@@ -160,10 +160,12 @@ autombist simulate --out out/sram_bank_ctrl
 ## Two-port memories
 
 Two-port memories (`march-1r1w`, `march-2rw`, see {doc}`multi-port-guide`)
-can share the bus for the BIST. Each memory has one functional port set,
+can share the bus too. Each memory has one functional port set,
 `func_*_<name>`, which reaches every port of that memory as on a dedicated
-two-port wrapper. A `redundancy:` block and `--test` are refused with
-two-port memories on a shared bus.
+two-port wrapper. Redundancy and `--test` work as above, with the per-memory
+ports listed there. Inside, each memory gets a row remap per port, and column
+remaps per port (`march-2rw`) or one across the read and write ports
+(`march-1r1w`).
 
 ## Test access and handoff
 
@@ -176,5 +178,3 @@ and instances. See {doc}`test-access` and {doc}`reports`.
 - At least two memories are required.
 - `bist_fail` and `self_repair_fail` are combined over all memories; the
   wrapper has no per-memory pass/fail output.
-- With two-port memories, a `redundancy:` block is not supported.
-- With two-port memories, `--test` is not supported.

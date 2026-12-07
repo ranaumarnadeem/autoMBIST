@@ -165,7 +165,6 @@ and `run`, after the file loads:
 | Port shape | the ports do not fit `--algo` (see [ports](#ports)) |
 | Port coupling | `--fault-type port-coupling` without `--algo march-1r1w` and its `r` + `w` ports |
 | Fault injection | `--test` with a `redundancy:` block |
-| Shared-bus, two ports | a `redundancy:` block or `--test` with two-port memories under `topology: shared-bus` |
 | Run options in the file | `algo:` or `fault_type:` differs from `--algo` / `--fault-type` |
 
 ## Output naming
