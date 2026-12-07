@@ -67,7 +67,7 @@ Verilator is a warning there, not a failure (see [Tool versions](#tool-versions)
 | Tier | Needs |
 |---|---|
 | `tests/software` | Python only. Fast; run it on every iteration |
-| `tests/integration` | Icarus, Verilator, Yosys and make; warptap for test access; UrJTAG and Semi-ATE-STIL for the BSDL and STIL checks. Each test skips when its tool is missing |
+| `tests/integration` | Icarus, Verilator, Yosys and make; warptap for test access; UrJTAG and Semi-ATE-STIL for the BSDL and STIL checks. Each test skips when its tool is missing; the UrJTAG ones also skip when the `jtag` on PATH crashes, as Ubuntu's 0.10 package does |
 | `tests/hardware` | cocotb and Icarus. Run by the integration tests, not collected by pytest |
 
 The integration tier is the slow one. The `test_shared_bus_*` and

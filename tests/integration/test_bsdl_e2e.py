@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -237,7 +238,25 @@ def test_the_tck_limit_needs_emit_icl(tmp_path: Path) -> None:
 # Linux only), so CI runs these there.
 # ---------------------------------------------------------------------------
 
-needs_urjtag = pytest.mark.skipif(shutil.which("jtag") is None, reason="needs UrJTAG's jtag (the Nix dev shell has it on Linux)")
+def _urjtag_problem() -> str | None:
+    """Why these tests cannot use the `jtag` on PATH, or None when they can.
+
+    Ubuntu's UrJTAG 0.10 reports a VHDL-stage error for every file without reading it
+    and then segfaults, so its verdict means nothing. A working build exits 0 even for
+    a file it refuses, so an empty one tells the two apart without depending on
+    anything warptap writes."""
+    if shutil.which("jtag") is None:
+        return "needs UrJTAG's jtag (the Nix dev shell has it on Linux)"
+    probe = subprocess.run(["jtag", "-q"], input=f"bsdl test {os.devnull}\n", capture_output=True, text=True,
+                           timeout=60)
+    if probe.returncode != 0:
+        return (f"the jtag on PATH crashes on `bsdl test` (exit {probe.returncode}); "
+                "use the Nix dev shell's UrJTAG")
+    return None
+
+
+_URJTAG_PROBLEM = _urjtag_problem()
+needs_urjtag = pytest.mark.skipif(_URJTAG_PROBLEM is not None, reason=str(_URJTAG_PROBLEM))
 
 
 def _urjtag(command: str, bsdl_path: Path) -> str:
