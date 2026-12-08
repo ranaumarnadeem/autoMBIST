@@ -199,7 +199,7 @@ they pass, add it to the file by hand, quoted (`'5.050'`).
 
 | Workflow | Triggers | What it does |
 |---|---|---|
-| `.github/workflows/test.yml` | push to `main`, pull requests to `main`, manual dispatch | Linux: checks `nix develop --command autombist --help`, then the suite with the 90% coverage gate and `AUTOMBIST_GOLDEN_STRICT=1`. macOS (Apple Silicon): the same suite without the gate. The Linux job caches `~/.cache/ccache` and the engine build cache |
+| `.github/workflows/test.yml` | push to `main`, pull requests to `main` or `dev`, manual dispatch | Linux: checks `nix develop --command autombist --help`, then the suite with the 90% coverage gate and `AUTOMBIST_GOLDEN_STRICT=1`. macOS (Apple Silicon): the same suite without the gate. The Linux job caches `~/.cache/ccache` and the engine build cache |
 | `.github/workflows/docs.yml` | the same | Builds this site with `sphinx -W --keep-going` (warnings fail); deploys to GitHub Pages from `main` |
 
 Pushes to `dev` run nothing. To check a branch before opening a pull request,
