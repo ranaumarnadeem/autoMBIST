@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from autombist import testaccess
 from autombist.cli import app
 from autombist.jtag_bist import (
     NetlistPort,
@@ -22,7 +23,6 @@ from autombist.jtag_bist import (
     render_stil,
     run_mbist_steps,
     stil_pins,
-    stil_support_problem,
 )
 
 runner = CliRunner()
@@ -50,23 +50,6 @@ def test_stil_pins_declare_every_non_tap_pin_with_its_idle_value() -> None:
                       "func_addr[0]": 0, "func_addr[1]": 0, "func_addr[2]": 0, "trst_n": 1}
     assert outputs == ["bist_done", "bist_fail", "func_dout[0]", "func_dout[1]", "func_dout[2]", "func_dout[3]"]
     assert not {"tck", "tms", "tdi", "tdo"} & {*inputs, *outputs}  # to_stil declares the TAP's own
-
-
-@pytest.mark.parametrize(("version", "ok"), [("0.0.2", False), ("0.0.3", False), ("0.0.4", True), ("0.1.0", True)])
-def test_the_stil_needs_warptap_0_0_4(monkeypatch, version: str, ok: bool) -> None:
-    monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__=version))
-
-    problem = stil_support_problem()
-
-    assert (problem is None) is ok
-    if not ok:
-        assert "0.0.4" in problem and "after the rising TCK edge" in problem
-
-
-def test_without_warptap_the_support_check_leaves_the_message_to_wrapping(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "warptap", None)  # `import warptap` raises ImportError
-
-    assert stil_support_problem() is None
 
 
 # --- the CLI's checks, before anything is wrapped or written -------------------
@@ -108,21 +91,28 @@ def test_cli_tck_limit_is_accepted_with_emit_stil_alone(tmp_path: Path, monkeypa
     assert "needs the BIST's run length" in result.output  # the next check, not the TCK one
 
 
-def test_cli_refuses_stil_with_a_warptap_that_compares_after_the_edge(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__="0.0.3"))
+@pytest.mark.parametrize("options", [(), ("--emit-icl",), ("--emit-stil", "--bist-cycles", "100")],
+                         ids=["plain", "icl", "stil"])
+def test_cli_refuses_an_old_warptap_before_inserting_or_writing(tmp_path: Path, monkeypatch, options) -> None:
+    def inserted(*_args, **_kwargs):
+        raise AssertionError("an old warptap must not be asked to insert anything")
 
-    result = _cli(tmp_path, "--emit-stil", "--bist-cycles", "100")
+    monkeypatch.setattr(testaccess, "_warptap_insert_test_access", inserted, raising=False)
+    monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__="0.0.5"))
 
-    assert result.exit_code == 1 and "0.0.4" in result.output
+    result = _cli(tmp_path, *options)
+
+    assert result.exit_code == 1
+    assert "needs warptap 0.0.7 or later (installed: 0.0.5)" in " ".join(result.output.split())
     assert not (tmp_path / "out").exists()
 
 
 # --- what render_stil writes (real warptap) ------------------------------------
 
 def _network():
-    if stil_support_problem() is not None:
-        pytest.skip("needs warptap 0.0.4 or later")
-    pytest.importorskip("warptap.tap_ir_stil", reason="needs warptap 0.0.4 or later")
+    if testaccess.warptap_version_problem() is not None:
+        pytest.skip("needs warptap 0.0.7 or later")
+    pytest.importorskip("warptap.tap_ir_stil", reason="needs warptap 0.0.7 or later")
     from warptap.sib_plan import build_sib_plan
 
     from autombist.testaccess import build_instrument_specs, classify_test_access_ports

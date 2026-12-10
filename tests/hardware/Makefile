@@ -77,6 +77,13 @@ endif
 # every existing caller's VERILOG_SOURCES stays byte-identical.
 EXTRA_SOURCES ?=
 
+# Extra elaboration roots for modules in EXTRA_SOURCES. Icarus elaborates only
+# its -s roots and what they instantiate, so a defparam-override module that
+# nothing instantiates does nothing unless it is named here (cocotb adds its
+# own cocotb_iverilog_dump root the same way).
+EXTRA_TOPLEVELS ?=
+COMPILE_ARGS += $(addprefix -s ,$(EXTRA_TOPLEVELS))
+
 ifeq ($(ALGO_TEST),1)
 VERILOG_SOURCES := $(SRAM_SOURCE) \
                    $(ALGO_PROBE_SOURCE) \

@@ -6,7 +6,9 @@ The checks that give it teeth:
     vectors actually play -- two outputs built from different warptap sources;
   * `--idcode` is read back from the wrapped RTL through TDO, by the same testbench
     that plays the BIST vectors, and the BSDL and the manifest state that value;
-  * the same read-back fails when it expects the wrong IDCODE.
+  * the same read-back fails when it expects the wrong IDCODE;
+  * UrJTAG, a BSDL parser independent of warptap, reads the file as the manifest states
+    it, and refuses a damaged copy.
 
 Skips without a warptap that has BSDL and IDCODE support, Yosys or Icarus Verilog.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -122,6 +125,8 @@ def test_emit_icl_writes_a_bsdl_the_icl_the_pdl_and_the_manifest_point_at(tmp_pa
     assert f"BSDL:             {bsdl_path}" in result.output and "assumed" in result.output
     assert f"entity {top} is" in bsdl and f"BSDLEntity {top};" in icl
     assert "IJTAG_ACCESS { ScanInterface {" in icl
+    # the AccessLink lists one client interface per wrapped port's top-level SIB
+    assert len(re.findall(r"^\s*\w+\.client;$", icl, re.MULTILINE)) == len(block["instruments"])
     assert f"# BSDL: {bsdl_path.name}" in pdl and f"# ICL: {top}_test_access.icl" in pdl
     assert Path(block["bsdl_path"]) == bsdl_path
     assert Path(block["icl_path"]).name == f"{top}_test_access.icl"
@@ -225,3 +230,89 @@ def test_the_tck_limit_needs_emit_icl(tmp_path: Path) -> None:
                                  "--tck-max-freq-mhz", "25"])
 
     assert result.exit_code == 1 and "needs --emit-icl" in result.output
+
+
+# ---------------------------------------------------------------------------
+# An independent reader: UrJTAG's BSDL parser (`bsdl test`, `bsdl dump`), a separate
+# code base from warptap. The Nix dev shell has it on Linux (nixpkgs builds it for
+# Linux only), so CI runs these there.
+# ---------------------------------------------------------------------------
+
+def _urjtag_problem() -> str | None:
+    """Why these tests cannot use the `jtag` on PATH, or None when they can.
+
+    Ubuntu's UrJTAG 0.10 reports a VHDL-stage error for every file without reading it
+    and then segfaults, so its verdict means nothing. A working build exits 0 even for
+    a file it refuses, so an empty one tells the two apart without depending on
+    anything warptap writes."""
+    if shutil.which("jtag") is None:
+        return "needs UrJTAG's jtag (the Nix dev shell has it on Linux)"
+    probe = subprocess.run(["jtag", "-q"], input=f"bsdl test {os.devnull}\n", capture_output=True, text=True,
+                           timeout=60)
+    if probe.returncode != 0:
+        return (f"the jtag on PATH crashes on `bsdl test` (exit {probe.returncode}); "
+                "use the Nix dev shell's UrJTAG")
+    return None
+
+
+_URJTAG_PROBLEM = _urjtag_problem()
+needs_urjtag = pytest.mark.skipif(_URJTAG_PROBLEM is not None, reason=str(_URJTAG_PROBLEM))
+
+
+def _urjtag(command: str, bsdl_path: Path) -> str:
+    """Run one UrJTAG `bsdl` command on a file. The jtag shell exits 0 even when the
+    parse fails, so callers read its messages instead of the exit code."""
+    run = subprocess.run(["jtag", "-q"], input=f"bsdl {command} {bsdl_path}\n", capture_output=True, text=True,
+                         timeout=60)
+    return run.stdout + run.stderr
+
+
+@needs_urjtag
+@pytest.mark.parametrize("extra", [(), ("--access-instruction", "extest"), ("--idcode", hex(CUSTOM_IDCODE))],
+                         ids=["ijtag-access", "extest", "custom-idcode"])
+def test_urjtag_reads_the_bsdl_as_the_manifest_states_it(tmp_path: Path, extra) -> None:
+    _, access, manifest = _wrap(tmp_path, *extra)
+    bsdl_path = access / "bd_ctrl_test_access.bsd"
+    bsdl = bsdl_path.read_text(encoding="utf-8")
+    tap = manifest["test_access"]["tap"]
+
+    checked = _urjtag("test", bsdl_path)
+    assert "passed BSDL stage correctly" in checked and "-E-" not in checked, checked
+    assert f"Got IDCODE: {int(tap['idcode'], 16):032b}" in checked
+
+    dump = _urjtag("dump", bsdl_path)
+    assert f"instruction length {tap['instruction_length']}" in dump, dump
+    assert "register DIR 32" in dump and "register BYPASS 1" in dump
+    instructions = {name: (opcode, register)
+                    for name, opcode, register in re.findall(r"^instruction (\S+) ([01]+) (\S+)$", dump, re.MULTILINE)}
+    assert instructions["IDCODE"] == (_opcode(bsdl, "IDCODE"), "DIR")
+    assert instructions["BYPASS"] == ("1" * int(tap["instruction_length"]), "BYPASS")
+    # Under IJTAG_ACCESS, REGISTER_ACCESS puts EXTEST, SAMPLE and PRELOAD on BYPASS. Behind
+    # EXTEST (0.2.0's network) it does not, so 1149.1's default applies and UrJTAG maps
+    # them to the boundary register, which this TAP-only file does not declare (its
+    # DESIGN_WARNING says the network's tail is on TDO there instead).
+    selected = "BYPASS" if tap["network_access_instruction"] == "IJTAG_ACCESS" else "BSR"
+    # UrJTAG files SAMPLE under its 1149.1-2001 name, SAMPLE/PRELOAD
+    for name, urjtag_name in (("EXTEST", "EXTEST"), ("SAMPLE", "SAMPLE/PRELOAD"), ("PRELOAD", "PRELOAD")):
+        assert instructions[urjtag_name] == (_opcode(bsdl, name), selected), (name, dump)
+
+    # Known gap, not a pass condition to keep: the BSDL names no register for
+    # IJTAG_ACCESS (REGISTER_ACCESS lists only DEVICE_ID and BYPASS), so UrJTAG drops the
+    # instruction. Board tools reach the network through the ICL and PDL instead. When
+    # warptap declares the network's register, this assert fails and should be flipped.
+    if tap["network_access_instruction"] == "IJTAG_ACCESS":
+        assert "IJTAG_ACCESS" not in instructions
+
+
+@needs_urjtag
+def test_urjtag_rejects_a_damaged_bsdl(tmp_path: Path) -> None:
+    """Control: the parse above can fail. A misspelled attribute is refused."""
+    _, access, _ = _wrap(tmp_path)
+    bsdl_path = access / "bd_ctrl_test_access.bsd"
+    damaged = tmp_path / "damaged.bsd"
+    damaged.write_text(bsdl_path.read_text(encoding="utf-8").replace("IDCODE_REGISTER", "IDCODE_REGISTR"),
+                       encoding="utf-8")
+
+    checked = _urjtag("test", damaged)
+
+    assert "-E-" in checked and "passed BSDL stage correctly" not in checked, checked

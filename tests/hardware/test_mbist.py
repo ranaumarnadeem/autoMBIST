@@ -29,6 +29,34 @@ def _idle_functional_ports(dut) -> None:
                 handle.value = idle
 
 
+class _WrapperTaps:
+    """A shared-bus wrapper's sram_dbg_* signals, which follow the memory the
+    controller has selected, read under the saboteur's own dbg_* names."""
+
+    def __init__(self, dut) -> None:
+        self._dut = dut
+
+    def __getattr__(self, name: str):
+        return getattr(self._dut, f"sram_{name}")
+
+
+_SHARED_MEMORIES: dict[str, int] = {}
+
+
+def _shared_memories(dut) -> int:
+    """How many memories a shared-bus wrapper drives (0 for a dedicated one).
+    Counted once per toplevel: the observation loop asks every cycle."""
+    if dut._name not in _SHARED_MEMORIES:
+        _SHARED_MEMORIES[dut._name] = sum(1 for h in dut if h._name.startswith("func_csb_"))
+    return _SHARED_MEMORIES[dut._name]
+
+
+def _saboteur_taps(dut):
+    """The fault-injection saboteur's debug taps: u_sram's own in a dedicated
+    wrapper, the selected memory's (muxed in the wrapper) under shared-bus."""
+    return dut.u_sram if _shared_memories(dut) == 0 else _WrapperTaps(dut)
+
+
 def _safe_int(handle) -> int | None:
     try:
         return int(handle.value)
@@ -355,6 +383,7 @@ async def _run_mbist_once(
     fault_type: str = "stuck-at",
     observations: list[dict[str, int]] | None = None,
     transition_stats: dict[str, object] | None = None,
+    memory_passes: dict[int, int] | None = None,
 ) -> None:
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     seen_reads: set[tuple[int, ...]] = set()
@@ -403,6 +432,10 @@ async def _run_mbist_once(
     while True:
         await RisingEdge(dut.clk)
         await Timer(1, unit="ns")
+        # Shared-bus: each memory's own pass result, as the controller reports
+        # it at the end of that memory's pass (the wrapper's bist_fail is the OR).
+        if memory_passes is not None and int(dut.algo_bist_done.value) == 1:
+            memory_passes[int(dut.mem_sel_q.value)] = int(dut.algo_bist_fail.value)
 
         if observations is None:
             if int(dut.bist_done.value) == 1:
@@ -418,7 +451,7 @@ async def _run_mbist_once(
                     next_checks.append(check)
                     continue
 
-                read_word = _safe_int(dut.u_sram.dbg_actual_read)
+                read_word = _safe_int(_saboteur_taps(dut).dbg_actual_read)
                 if read_word is None:
                     continue
                 addr = check["addr"]
@@ -461,8 +494,8 @@ async def _run_mbist_once(
                 if check["cycles_left"] > 0:
                     next_sa_checks.append(check)
                     continue
-                actual_word = _safe_int(dut.u_sram.dbg_actual_word)
-                fault_word = _safe_int(dut.u_sram.dbg_fault_word)
+                actual_word = _safe_int(_saboteur_taps(dut).dbg_actual_word)
+                fault_word = _safe_int(_saboteur_taps(dut).dbg_fault_word)
                 if actual_word is None or fault_word is None:
                     continue
                 sa_addr = check["addr"]
@@ -557,9 +590,9 @@ async def _run_mbist_once(
                     )
             elif use_saboteur:
                 if mem_en == 1 and mem_we == 1:
-                    prior_word = _safe_int(dut.u_sram.dbg_prior_value)
-                    attempted_word = _safe_int(dut.u_sram.dbg_attempted_write)
-                    dbg_blocked_bits = _safe_int(dut.u_sram.dbg_blocked_bits)
+                    prior_word = _safe_int(_saboteur_taps(dut).dbg_prior_value)
+                    attempted_word = _safe_int(_saboteur_taps(dut).dbg_attempted_write)
+                    dbg_blocked_bits = _safe_int(_saboteur_taps(dut).dbg_blocked_bits)
                     if addr in pending_transitions and transition_stats is not None:
                         transition_stats["pending_overwrites"] = int(transition_stats["pending_overwrites"]) + 1
                     if prior_word is not None and attempted_word is not None:
@@ -611,8 +644,12 @@ async def test_clean(dut):
     if os.getenv("FAULT_MODE", "clean").strip().lower() != "clean":
         return
 
-    await _run_mbist_once(dut)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, memory_passes=passes)
     assert int(dut.bist_fail.value) == 0, "MBIST reported fail in clean mode"
+    if passes is not None:
+        assert passes == {i: 0 for i in range(memories)}, f"per-memory pass results {passes}"
 
 
 @cocotb.test()
@@ -623,7 +660,9 @@ async def test_faults(dut):
         return
 
     observations: list[dict[str, int]] = []
-    await _run_mbist_once(dut, "stuck-at", observations)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, "stuck-at", observations, memory_passes=passes)
     _report_fault_summary(
         observations=observations,
         fault_type="stuck-at",
@@ -633,6 +672,10 @@ async def test_faults(dut):
         fault_count=int(os.getenv("FAULTS", "0")),
     )
     assert int(dut.bist_fail.value) == 1, "MBIST did not detect injected faults"
+    if passes is not None:
+        # Every memory carries the same faults, so every memory's own pass must
+        # fail: a controller that skipped a memory would still fail the OR.
+        assert passes == {i: 1 for i in range(memories)}, f"per-memory pass results {passes}"
 
 
 @cocotb.test()
@@ -646,7 +689,9 @@ async def test_transition_faults(dut):
 
     observations: list[dict[str, int]] = []
     transition_stats: dict[str, object] = {}
-    await _run_mbist_once(dut, fault_type, observations, transition_stats)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, fault_type, observations, transition_stats, memory_passes=passes)
     detected_count, total_sites, _ = _report_fault_summary(
         observations=observations,
         fault_type=fault_type,
@@ -665,6 +710,8 @@ async def test_transition_faults(dut):
         assert int(dut.bist_fail.value) == 0, "MBIST reported fail with zero injected transition faults (false positive)"
     elif algo_name == "march-raw":
         assert int(dut.bist_fail.value) == 1, "MBIST did not detect transition faults in March RAW"
+        if passes is not None:
+            assert passes == {i: 1 for i in range(memories)}, f"per-memory pass results {passes}"
     elif total_sites > 0 and pulse_width_cycles > 1:
         assert detected_count < total_sites, "March C unexpectedly detected 100% transition-delay faults"
 
@@ -681,7 +728,9 @@ async def test_port_coupling_faults(dut):
         return
 
     observations: list[dict[str, int]] = []
-    await _run_mbist_once(dut, "port-coupling", observations)
+    memories = _shared_memories(dut)
+    passes: dict[int, int] | None = {} if memories else None
+    await _run_mbist_once(dut, "port-coupling", observations, memory_passes=passes)
     _detected_count, total_sites, _coverage = _report_fault_summary(
         observations=observations,
         fault_type="port-coupling",
@@ -699,6 +748,9 @@ async def test_port_coupling_faults(dut):
         assert int(dut.bist_fail.value) == 1, "MBIST did not detect injected port-coupling faults"
     else:
         assert int(dut.bist_fail.value) == 0, "MBIST reported fail with zero injected port-coupling faults (false positive)"
+    if passes is not None:
+        # Every memory carries the same faults, as for stuck-at above.
+        assert passes == {i: int(total_sites > 0) for i in range(memories)}, f"per-memory pass results {passes}"
 
 
 #: The fail scan's clock period (ns), shared by the scan and its timeout.

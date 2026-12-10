@@ -130,15 +130,8 @@
 //     scenario configures NUM_SPARE_COLS=0 and asserts the resulting
 //     repair signature matches what onchip_row_repair_analyzer.sv alone
 //     would have produced for the identical fault set.
-//   * repair_load (persisted-repair-signature restore) stays ROW-ONLY,
-//     byte-identical contract to onchip_row_repair_analyzer.sv -- there is
-//     no fuse_col_repair_en/fuse_faulty_bit input. Naively restoring a
-//     row-only persisted signature into this module would silently forget
-//     any previously-computed COLUMN claims on every reset. Config
-//     validation rejects onchip_col_repair combined with
-//     onchip_repair_persistence outright (generator.py) rather than
-//     allowing that silent gap -- this module does not need to guard
-//     against it itself.
+//   * repair_load (persisted-repair-signature restore) loads the whole
+//     signature, rows and columns.
 //   * Same accumulate-for-the-chip's-lifetime semantics as
 //     onchip_row_repair_analyzer.sv, extended to the column state too:
 //     live_col_valid/live_col_bit/seen_once are cleared only by rst_n,
@@ -179,12 +172,13 @@ module onchip_2d_repair_analyzer_seq #(
     input  logic [DATA_WIDTH-1:0] fail_bitmask, // valid whenever fail_valid is
     input  logic                  latch_result, // pulse: publishes accumulated state to outputs
 
-    // Row-only persistence, byte-identical contract to
-    // onchip_row_repair_analyzer.sv -- see header for why this stays row-only.
-    input  logic                                 repair_load,
-    input  logic [NUM_SPARE_ROWS-1:0]            fuse_row_repair_en,
-    input  logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0] fuse_faulty_row_addr,
-    output logic                                 repair_load_done,  // sticky, cleared only by rst_n
+    // Persisted repair signature: rows and columns.
+    input  logic                                    repair_load,
+    input  logic [NUM_SPARE_ROWS-1:0]               fuse_row_repair_en,
+    input  logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0]    fuse_faulty_row_addr,
+    input  logic [NUM_SPARE_COLS-1:0]               fuse_col_repair_en,
+    input  logic [NUM_SPARE_COLS*BIT_IDX_WIDTH-1:0] fuse_faulty_bit,
+    output logic                                    repair_load_done,  // sticky, cleared only by rst_n
 
     output logic [NUM_SPARE_ROWS-1:0]               row_repair_en,
     output logic [NUM_SPARE_ROWS*ADDR_WIDTH-1:0]    faulty_row_addr,
@@ -432,14 +426,20 @@ module onchip_2d_repair_analyzer_seq #(
             // Placed after the live-fail blocks above, same last-write-wins
             // precedence and the same documented repair_load contract as
             // onchip_row_repair_analyzer.sv (see that module's port-list
-            // comment for the full timing argument, which applies unchanged
-            // here since persistence stays row-only).
+            // comment for the full timing argument, which applies to the
+            // column half unchanged).
             if (repair_load) begin
                 for (int i = 0; i < NUM_SPARE_ROWS; i++) begin
                     live_row_valid[i] <= fuse_row_repair_en[i];
                     live_row_addr[i]  <= fuse_faulty_row_addr[i*ADDR_WIDTH +: ADDR_WIDTH];
                     row_repair_en[i]  <= fuse_row_repair_en[i];
                     faulty_row_addr[i*ADDR_WIDTH +: ADDR_WIDTH] <= fuse_faulty_row_addr[i*ADDR_WIDTH +: ADDR_WIDTH];
+                end
+                for (int k = 0; k < NUM_SPARE_COLS; k++) begin
+                    live_col_valid[k] <= fuse_col_repair_en[k];
+                    live_col_bit[k]   <= fuse_faulty_bit[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH];
+                    col_repair_en[k]  <= fuse_col_repair_en[k];
+                    faulty_bit[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH] <= fuse_faulty_bit[k*BIT_IDX_WIDTH +: BIT_IDX_WIDTH];
                 end
                 repair_load_done <= 1'b1;
             end

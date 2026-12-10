@@ -144,13 +144,41 @@ def network_access(choice: str = DEFAULT_ACCESS_INSTRUCTION) -> NetworkAccess:
     return NetworkAccess("IJTAG_ACCESS", OPCODE_IJTAG_ACCESS, DEFAULT_IR_WIDTH)
 
 
+#: The oldest warptap autoMBIST works with. An older one can accept every keyword used
+#: here and write other output (0.0.5's ICL ``AccessLink`` names only the first SIB), or
+#: wrong output (``to_stil`` up to 0.0.3 compared TDO after the rising TCK edge), so
+#: nothing else would stop the run.
+MIN_WARPTAP = (0, 0, 7)
+_MIN_WARPTAP_TEXT = ".".join(map(str, MIN_WARPTAP))
+
+
+def warptap_version_problem() -> str | None:
+    """Why the installed warptap is too old, or ``None`` if it is not (or if warptap
+    isn't installed at all, which :func:`_require_warptap` reports by itself)."""
+    try:
+        import warptap
+    except ImportError:
+        return None
+    found = getattr(warptap, "__version__", "")
+    version = tuple(int(n) for n in re.findall(r"\d+", found)[:3])
+    if version and version < MIN_WARPTAP:
+        return (
+            f"test access needs warptap {_MIN_WARPTAP_TEXT} or later (installed: {found}) -- "
+            "upgrade warptap, or use the Nix package or dev shell, which pin one"
+        )
+    return None
+
+
 def _require_warptap() -> None:
     if _warptap_insert_test_access is None:
         raise TestAccessUnavailable(
             "warptap is not installed. Test-access wrapping (JTAG/TAP/IJTAG/ICL/PDL) is "
-            "an optional capability: run it in the Nix dev shell (`nix develop`), which "
-            f"pins it. Import error was: {_WARPTAP_IMPORT_ERROR}"
+            "an optional capability: the Nix package (`nix run`) and dev shell (`nix develop`) "
+            f"both include it. Import error was: {_WARPTAP_IMPORT_ERROR}"
         )
+    problem = warptap_version_problem()
+    if problem is not None:
+        raise TestAccessUnavailable(problem)
 
 
 def classify_test_access_ports(
@@ -161,7 +189,10 @@ def classify_test_access_ports(
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
+    num_spare_cols: int = 0,
+    bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
+    memories: Sequence[str] = (),
 ) -> list[TestAccessPort]:
     """The control/status ports a generated wrapper exposes, for this redundancy
     configuration -- mirrors wrapper_template.j2's own has_onchip_selfrepair /
@@ -171,7 +202,8 @@ def classify_test_access_ports(
     function does not re-validate either, it assumes a config that already passed
     generate_from_config's own validation).
 
-    The wide ports (fuse_row_repair_en/fuse_faulty_row_addr, diag_valid/diag_addr) are
+    The wide ports (fuse_row_repair_en/fuse_faulty_row_addr, fuse_col_repair_en/
+    fuse_faulty_bit under on-chip column repair, diag_valid/diag_addr) are
     only added when BOTH their flag and their geometry are given -- e.g.
     onchip_repair_persistence=True with num_spare_rows=0 (the default) produces exactly
     the always-1-bit ports this function has always returned, byte-identical to before
@@ -192,9 +224,13 @@ def classify_test_access_ports(
         TestAccessPort("bist_done", "status"),
         TestAccessPort("bist_fail", "status"),
     ]
-    for rp in repair_ports:
-        role = "control" if rp["dir"] == "input" else "status"
-        ports.append(TestAccessPort(rp["name"], role, width=rp["width"]))
+    # A shared-bus wrapper has one repair, fuse and diagnosis port set per
+    # memory, named <port>_<memory>, in memory order (wrapper_template.j2).
+    suffixes = [f"_{name}" for name in memories] or [""]
+    for s in suffixes:
+        for rp in repair_ports:
+            role = "control" if rp["dir"] == "input" else "status"
+            ports.append(TestAccessPort(f"{rp['name']}{s}", role, width=rp["width"]))
     if onchip_selfrepair:
         ports += [
             TestAccessPort("self_repair_start", "control"),
@@ -204,19 +240,26 @@ def classify_test_access_ports(
         ]
     if onchip_repair_persistence:
         ports.append(TestAccessPort("repair_load", "control"))
-        if num_spare_rows > 0 and addr_width > 0:
-            ports.append(TestAccessPort("fuse_row_repair_en", "control", width=num_spare_rows))
-            ports.append(
-                TestAccessPort("fuse_faulty_row_addr", "control", width=num_spare_rows * addr_width)
-            )
+        for s in suffixes:
+            if num_spare_rows > 0 and addr_width > 0:
+                ports.append(TestAccessPort(f"fuse_row_repair_en{s}", "control", width=num_spare_rows))
+                ports.append(
+                    TestAccessPort(f"fuse_faulty_row_addr{s}", "control", width=num_spare_rows * addr_width)
+                )
+            if num_spare_cols > 0 and bit_index_width > 0:
+                ports.append(TestAccessPort(f"fuse_col_repair_en{s}", "control", width=num_spare_cols))
+                ports.append(
+                    TestAccessPort(f"fuse_faulty_bit{s}", "control", width=num_spare_cols * bit_index_width)
+                )
         ports.append(TestAccessPort("repair_load_done", "status"))
     if onchip_diagnosis:
-        if num_diagnosis_entries > 0 and addr_width > 0:
-            ports.append(TestAccessPort("diag_valid", "status", width=num_diagnosis_entries))
-            ports.append(
-                TestAccessPort("diag_addr", "status", width=num_diagnosis_entries * addr_width)
-            )
-        ports.append(TestAccessPort("diag_overflow", "status"))
+        for s in suffixes:
+            if num_diagnosis_entries > 0 and addr_width > 0:
+                ports.append(TestAccessPort(f"diag_valid{s}", "status", width=num_diagnosis_entries))
+                ports.append(
+                    TestAccessPort(f"diag_addr{s}", "status", width=num_diagnosis_entries * addr_width)
+                )
+            ports.append(TestAccessPort(f"diag_overflow{s}", "status"))
     return ports
 
 
@@ -267,7 +310,10 @@ def wrap_test_access(
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
     addr_width: int = 0,
+    num_spare_cols: int = 0,
+    bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
+    memories: Sequence[str] = (),
     idcode_value: int | None = None,
     capture_sync: bool = True,
     chip_reset: str | None = CHIP_RESET,
@@ -316,7 +362,10 @@ def wrap_test_access(
         num_spare_rows=num_spare_rows,
         num_diagnosis_entries=num_diagnosis_entries,
         addr_width=addr_width,
+        num_spare_cols=num_spare_cols,
+        bit_index_width=bit_index_width,
         repair_ports=repair_ports,
+        memories=memories,
     )
     specs = build_instrument_specs(ports, capture_sync=capture_sync)
     # Only what was asked for, so an older warptap fails on the option it lacks, by name.
@@ -325,8 +374,8 @@ def wrap_test_access(
         extra["idcode_value"] = idcode_value
     if chip_reset is not None:
         extra["chip_reset"] = chip_reset
-    if access.dedicated:
-        extra["ijtag_access_opcode"] = access.opcode
+    # Always passed: warptap's own default is IJTAG_ACCESS, so EXTEST has to say None.
+    extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
     try:
         return _warptap_insert_test_access(
             sources, top_module, specs, yosys_command=yosys_command, use_sv=True, **extra,
@@ -355,15 +404,12 @@ SYSTEM_CLOCK = "clk"
 """The clock the MBIST runs on: the run_mbist PDL's ``iRunLoop -sck`` names it, so the
 ICL's top module declares it as a ClockPort."""
 
-_TRST_PORT_LINE = re.compile(r"^(?P<indent>[ \t]+)TRSTPort [^;\n]+;[ \t]*\n", re.MULTILINE)
-
-
 def declare_system_clock(icl: str, module: str, clock: str = SYSTEM_CLOCK) -> str:
-    """``icl`` with ``ClockPort <clock>;`` added to ``module``'s port declarations, after
-    its TRSTPort. warptap's ICL declares only the TAP's ports, while the PDL's run loop
-    counts ``clock``; IEEE 1687 needs an ``iRunLoop -sck`` port to be a clock port of the
-    module the procedures are for. Raises ValueError when ``module`` is missing or has
-    no TRSTPort, and leaves an ICL that already declares the clock unchanged."""
+    """``icl`` with ``ClockPort <clock>;`` added as the first declaration of ``module``.
+    warptap's ICL declares no system clock, while the PDL's run loop counts ``clock``;
+    IEEE 1687 needs an ``iRunLoop -sck`` port to be a clock port of the module the
+    procedures are for. Raises ValueError when ``module`` is missing, and leaves an ICL
+    that already declares the clock unchanged."""
     start = icl.find(f"Module {module} {{")
     if start < 0:
         raise ValueError(f"the ICL has no module {module!r} to declare {clock!r} in")
@@ -371,10 +417,9 @@ def declare_system_clock(icl: str, module: str, clock: str = SYSTEM_CLOCK) -> st
     stop = end + 1 if end >= 0 else len(icl)  # through the newline before the closing brace
     if re.search(rf"\bClockPort\s+{re.escape(clock)}\s*;", icl[start:stop]):
         return icl
-    trst = _TRST_PORT_LINE.search(icl, start, stop)
-    if trst is None:
-        raise ValueError(f"the ICL's module {module!r} has no TRSTPort to place ClockPort {clock} after")
-    return f"{icl[:trst.end()]}{trst.group('indent')}ClockPort {clock};\n{icl[trst.end():]}"
+    # With an AccessLink the module has no TAP ports to follow, so it goes first.
+    brace = start + len(f"Module {module} {{")
+    return f"{icl[:brace]}\n    ClockPort {clock};{icl[brace:]}"
 
 
 _NO_IDCODE_SUPPORT = (
@@ -388,7 +433,7 @@ _NO_BSDL_SUPPORT = (
 _NO_HARDENING_SUPPORT = (
     "the installed warptap cannot harden the inserted network (TCK synchronizers on the "
     "status reads, the chip-reset clear on the control writes, the IJTAG_ACCESS "
-    "instruction) -- it needs warptap 0.0.4 or later, like the one the Nix dev shell pins"
+    f"instruction) -- it needs warptap {_MIN_WARPTAP_TEXT} or later, like the one the Nix dev shell pins"
 )
 
 
@@ -478,10 +523,9 @@ def describe_test_access_tap(
         raise TestAccessUnavailable(_NO_BSDL_SUPPORT) from exc
 
     extra: dict[str, Any] = {} if idcode_value is None else {"idcode_value": idcode_value}
-    icl_extra: dict[str, Any] = {}
-    if access.dedicated:
-        extra["ijtag_access_opcode"] = access.opcode
-        icl_extra["ijtag_access"] = True
+    # Both stated either way: warptap's defaults are the dedicated instruction.
+    extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
+    icl_extra: dict[str, Any] = {"ijtag_access": access.dedicated}
     failure: Exception | None = None
     for entity in bsdl_entity_candidates(root.name):
         try:
@@ -614,7 +658,22 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
         missing = [key for key in ("name", "width", "dir") if key not in port]
         if missing:
             raise ValueError(f"config repair_ports[{index}] is missing {', '.join(missing)}")
+    memories: list[str] = []
+    if config.get("topology") == "shared-bus":
+        entries = config.get("memories")
+        if not isinstance(entries, list) or not all(isinstance(m, dict) and "name" in m for m in entries):
+            raise ValueError(f"config memories must be a list of mappings with a name, got {entries!r}")
+        memories = [str(m["name"]) for m in entries]
+    # The column fuse ports exist only with on-chip column repair.
+    columns: dict[str, int] = {}
+    if _config_bool(redundancy, "onchip_col_repair", "redundancy."):
+        columns = {
+            key: _config_int(redundancy, key, "redundancy.", default=0)
+            for key in ("num_spare_cols", "bit_index_width")
+        }
     return {
+        **columns,
+        "memories": memories,
         "onchip_selfrepair": _config_bool(redundancy, "onchip_selfrepair", "redundancy."),
         "onchip_repair_persistence": _config_bool(redundancy, "onchip_repair_persistence", "redundancy."),
         "onchip_diagnosis": _config_bool(redundancy, "onchip_diagnosis", "redundancy."),

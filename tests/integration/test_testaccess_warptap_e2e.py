@@ -42,6 +42,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _tdo(value: str) -> int | str:
+    """A traced TDO. The TAP floats it ("z") outside Shift-IR and Shift-DR; kept
+    as is, so a floating bit inside a shift still fails its comparison."""
+    return value if value.strip() == "z" else int(value)
 _BASE_PORTS = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "web0", "csb": "csb0"}
 _WRAPPERS = [
     ("sram_wrap_a", "selfrepair_a", 8, 32, "gen_a"),
@@ -496,7 +502,7 @@ def test_self_repair_start_write_and_busy_read_through_real_jtag(tmp_path: Path)
         )
 
     tdo_by_cycle = [
-        int(line.split(",")[6]) for line in stdout.splitlines() if line.startswith("TRACE,")
+        _tdo(line.split(",")[6]) for line in stdout.splitlines() if line.startswith("TRACE,")
     ]
     tdo_by_cycle = tdo_by_cycle[len(_RESET_LEAD_IN):]
 

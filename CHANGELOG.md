@@ -12,6 +12,93 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
+**Upgrading from 0.7.0:** `wrap-test-access` now needs warptap 0.0.7 (the Nix
+package and dev shell pin it) and refuses an older one. The inserted TAP drives `tdo` only in Shift-IR
+and Shift-DR and floats it otherwise, as IEEE 1149.1 requires; a testbench of
+your own that samples `tdo` outside the shift states now reads `z`.
+Configurations that 0.7.0 accepted keep their wrapper ports. The 2D analyzer
+RTL gained two inputs, so regenerate a whole output directory rather than
+copying a new RTL file into an old one.
+
+### Added
+- Tester-driven repair (`repair_ports:`) on two-port memories (`march-1r1w`,
+  `march-2rw`): a row remap per port, and column remaps per port
+  (`march-2rw`) or across the read and write ports (`march-1r1w`), including
+  column-muxed memories. `manifest.json` lists the remaps. It was refused
+  before.
+- `onchip_repair_persistence` now works with `onchip_col_repair`: the stored
+  signature holds the spare columns too (`fuse_col_repair_en`,
+  `fuse_faulty_bit`, per memory under shared-bus), one `repair_load` restores
+  rows and columns, and `wrap-test-access --config` wraps the new ports. The
+  combination was refused before.
+- `topology: shared-bus` takes every redundancy option, each wired per memory:
+  - the on-chip diagnosis log (`onchip_diagnosis`): one log per memory,
+    `diag_valid_<name>`, `diag_addr_<name>`, `diag_overflow_<name>`, which
+    records only that memory's fails;
+  - spare retry (`onchip_spare_retry`) and the deferred analyzer
+    (`onchip_analyzer: deferred`), inside each memory's own controller;
+  - the persisted signature (`onchip_repair_persistence`): per-memory
+    `fuse_row_repair_en_<name>` and `fuse_faulty_row_addr_<name>`, one
+    `repair_load` for all, and `repair_load_done` once every memory loaded;
+  - tester-driven repair (`repair_ports:`): declared once, and every memory
+    gets its own pins, `<pin>_<name>`, driving its own row and column remaps.
+
+  `wrap-test-access` and `manifest.json` list the per-memory ports and
+  instances. Each is simulated with different defects in different memories:
+  each memory's log holds its own rows, a faulty spare is retired in its own
+  memory only, each memory restores its own burned signature, and a repair
+  loaded through one memory's pins clears that memory's BIST pass and no
+  other's.
+- `--test` (fault injection) under `topology: shared-bus`: every memory is the
+  saboteur with the same fault list, and the stuck-at test requires each
+  memory's own pass to fail, not only the OR.
+- Two-port memories (`march-1r1w`, `march-2rw`) under `topology: shared-bus`:
+  one controller, each memory with its own functional port set, every
+  redundancy option wired per memory (a row remap per port, column remaps per
+  port or across the read and write ports), and `--test` with one saboteur per
+  memory. Simulated clean, with one memory's reads broken (which fails that
+  memory's pass only), with different defects repaired in each memory, and
+  with stuck-at and port-coupling faults, which must fail every memory's pass.
+
+### Fixed
+- The shared-bus self-repair simulations gave each memory its own defects
+  through a defparam module that Icarus never elaborated, so every memory
+  kept the fixture's default defect and the "one memory defective, the other
+  clean" scenarios were not testing what they said. The test Makefile now
+  takes `EXTRA_TOPLEVELS` (extra `-s` roots) and those tests pass the override
+  module; they still pass, now with the defects they describe.
+- `wrap-test-access` works in the packaged CLI (`nix run`). The package now
+  builds warptap from the source `flake.lock` pins, as the dev shell already
+  used; before, it reported warptap as not installed. `autombist doctor` lists
+  warptap and its version, and warns when it is too old.
+
+### Changed
+- `wrap-test-access` refuses a warptap older than 0.0.7. An older one could run
+  and write other output: 0.0.5's `AccessLink` names only the first SIB.
+- The ICL `AccessLink` lists every top-level SIB, not only the first, and the
+  top module around it declares no TAP ports (warptap 0.0.7).
+- CI now checks the STIL `wrap-test-access --emit-stil` writes with an
+  independent IEEE 1450 parser. The Nix dev shell pins Semi-ATE-STIL 0.3.2
+  (GPLv2, test-only, not in the autombist package) and lark, so
+  `test_the_stil_is_valid_to_an_independent_parser` runs instead of skipping.
+- CI checks the BSDL `wrap-test-access --emit-icl` writes with UrJTAG's BSDL
+  parser, independent of warptap: it must accept the file and read its
+  instruction length, opcodes, IDCODE and registers as the manifest states
+  them, and must refuse a damaged copy. The Nix dev shell has UrJTAG on Linux
+  (nixpkgs has no macOS build), so on macOS those tests skip. UrJTAG drops
+  `IJTAG_ACCESS`, which the file names no register for; the network is
+  reached through the ICL and PDL.
+
+### Documentation
+- The documentation site is rewritten in four sections: getting started, user
+  guide, reference and developer guide. A tutorial builds the three-memory
+  self-repairing sky130 subsystem, and a new reference page describes the
+  report formats. The introduction, flow, demo, challenges, advanced-guide and
+  OpenROAD macro-integration pages are gone; their current content is merged
+  into the others.
+
 ## [0.7.0] - 2026-11-28
 
 **Upgrading from 0.6.0:** a `topology: shared-bus` wrapper now has one

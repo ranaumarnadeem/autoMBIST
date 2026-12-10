@@ -166,8 +166,7 @@ _SELFREPAIR_ALGOS = frozenset(RTL_ALGORITHMS)
 # member. march-1r1w's read port compares exactly like the four single-port
 # algos (only port 0 ever asserts a compare, see march_1r1w_fsm.sv); its real
 # new work was in wrapper_template.j2's multi-port branch gaining its first
-# repair_remap_col instance at all (no tester-driven multi-port path exists
-# to have built one for). march-2rw's fail_bitmask is OR-combined across both
+# repair_remap_col instance at all. march-2rw's fail_bitmask is OR-combined across both
 # ports (march_2rw_fsm.sv), resting on the same same-address-when-concurrent
 # invariant that already justifies its word-level fail_valid; its wrapper
 # needs TWO independent repair_remap_col instances (one per port, each with
@@ -785,14 +784,6 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
             "it decides between spare rows and spare columns; the row-only "
             "analyzer has no such choice (every faulty row takes a spare row)"
         )
-    if onchip_col_repair and onchip_repair_persistence:
-        raise ConfigError(
-            "redundancy.onchip_col_repair is not supported with "
-            "onchip_repair_persistence: true -- the persisted-repair-signature "
-            "load path (fuse_row_repair_en/fuse_faulty_row_addr) is row-only; "
-            "restoring it into the 2D analyzer would silently forget any "
-            "previously-computed column claims on every reset"
-        )
 
     num_spare_rows = block.get("num_spare_rows", 0)
     num_spare_cols = block.get("num_spare_cols", 0)
@@ -883,19 +874,16 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
                 "for the on-chip 2D analyzer"
             )
     if len(loaded["normalized_ports"]) != 1:
-        # The only multi-port shapes redundancy tolerates are march-1r1w's
-        # r+w pair and march-2rw's rw+rw pair, and only when onchip_selfrepair
-        # drives it -- there is no tester-driven (repair_ports) multi-port
-        # path, and no algo is passed down to this function to check more
-        # precisely than "the port roles match one of these two shapes"
-        # (generate_from_config's later _validate_port_topology call is what
-        # actually confirms algo agrees).
-        if not (onchip_selfrepair and (is_1r1w_shape or is_2rw_shape)):
+        # The multi-port shapes redundancy wires are march-1r1w's r+w pair and
+        # march-2rw's rw+rw pair. No algo is passed down to this function to
+        # check more precisely than "the port roles match one of these two
+        # shapes" (generate_from_config's later _validate_port_topology call is
+        # what actually confirms algo agrees).
+        if not (is_1r1w_shape or is_2rw_shape):
             raise ConfigError(
-                "redundancy is only supported for single-port memories, or "
-                "(when combined with onchip_selfrepair) the 1-read+1-write "
-                "port shape (algo=march-1r1w) or the 2-read/write port shape "
-                "(algo=march-2rw)"
+                "redundancy is only supported for single-port memories, the "
+                "1-read+1-write port shape (algo=march-1r1w) or the "
+                "2-read/write port shape (algo=march-2rw)"
             )
 
     if onchip_selfrepair:
@@ -1312,59 +1300,14 @@ def generate_from_config(
         )
 
     is_shared_bus = config.get("topology", "dedicated") == "shared-bus"
-    if is_shared_bus:
-        # wrapper_template.j2's shared-bus memory-select mux (step 1 of
-        # docs/shared-hierarchical-mbist-plan.md's implementation order) is
-        # only implemented for the plain single-port, non-redundant,
-        # non-saboteur path -- these three combinations would otherwise
-        # silently render broken RTL (the redundancy/saboteur branches still
-        # reference memory_name as a single physical instance, which under
-        # shared-bus names a shared macro TYPE instead, not one instance to
-        # bind a repair remap or saboteur model to).
-        if use_saboteur:
-            raise ConfigError(
-                "topology: shared-bus cannot be combined with use_saboteur=True -- "
-                "the shared-bus controller-select mux is only implemented for the "
-                "plain (non-saboteur) memory path; see "
-                "docs/shared-hierarchical-mbist-plan.md §4a"
-            )
-        redundancy_block = config.get("redundancy")
-        if redundancy_block:
-            # On-chip row self-repair, with or without on-chip column repair,
-            # is wired into the shared-bus sequencer today
-            # (wrapper_template.j2's selfrepair_inst generate loop -- one
-            # analyzer/ctrl/remap (+ a repair_remap_col per memory when
-            # onchip_col_repair is set) per memory, see
-            # docs/shared-hierarchical-mbist-plan.md §9b). Tester-driven
-            # redundancy (repair_ports pins bind to a single physical remap,
-            # meaningless when N memories share the bus) and the remaining
-            # extended on-chip features (persisted-repair load, diagnosis
-            # log) aren't wired per-memory yet -- each would silently render
-            # broken/incomplete RTL if allowed through here.
-            unsupported_shared_bus_redundancy = (
-                not redundancy_block.get("onchip_selfrepair")
-                or redundancy_block.get("onchip_repair_persistence")
-                or redundancy_block.get("onchip_diagnosis")
-                or redundancy_block.get("onchip_spare_retry")
-                or redundancy_block.get("onchip_analyzer", "greedy") != "greedy"
-            )
-            if unsupported_shared_bus_redundancy:
-                raise ConfigError(
-                    "topology: shared-bus supports on-chip row self-repair "
-                    "and on-chip 2D (row+column) self-repair redundancy today "
-                    "(redundancy.onchip_selfrepair: true, with "
-                    "onchip_repair_persistence/onchip_diagnosis/"
-                    "onchip_spare_retry all false, onchip_analyzer greedy) -- "
-                    "tester-driven redundancy and the remaining extended "
-                    "on-chip features are not yet wired for the shared-bus "
-                    "controller-select mux; see "
-                    "docs/shared-hierarchical-mbist-plan.md §9b"
-                )
-        if len(config["normalized_ports"]) != 1:
-            raise ConfigError(
-                "topology: shared-bus is only implemented for a single "
-                "physical port today; see docs/shared-hierarchical-mbist-plan.md §4a"
-            )
+    # Under shared-bus, memory_name names the shared macro TYPE, not one
+    # instance: wrapper_template.j2 instantiates it once per memory (the
+    # saboteur too, under --test) and wires redundancy per memory, single- or
+    # two-port: on-chip self-repair in the selfrepair_inst generate loop
+    # (docs/shared-hierarchical-mbist-plan.md §9b), each memory with its own
+    # analyzer, controller, remaps and optional log, retry, deferred analyzer
+    # and persisted-signature load; tester-driven repair with its own remaps
+    # and repair pins (<pin>_<memory>).
 
     redundancy_cfg = config.get("redundancy")
     if redundancy_cfg and redundancy_cfg.get("onchip_selfrepair") and algo.strip().lower() not in _SELFREPAIR_ALGOS:

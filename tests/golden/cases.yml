@@ -137,6 +137,42 @@ tester-row-repair:
       - {name: row_repair_en, width: 2, dir: input}
       - {name: faulty_row_addr, width: 8, dir: input}
 
+tester-1r1w-2d:
+  generate: {algo: march-1r1w}
+  config:
+    memory_name: sram_t1r1w
+    wrapper_module_name: sram_t1r1w_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 1, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 1, dir: input}
+      - {name: faulty_row_addr, width: 4, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
+tester-2rw-2d:
+  generate: {algo: march-2rw}
+  config:
+    memory_name: sram_t2rw
+    wrapper_module_name: sram_t2rw_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0, spare_wen: spare_wen0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 1, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 1, dir: input}
+      - {name: faulty_row_addr, width: 4, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
 tester-row-col-repair:
   generate: {algo: march-c}
   config:
@@ -202,6 +238,17 @@ selfrepair-2d:
     we_active_low: true
     ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0, spare_wen: spare_wen0}
     redundancy: {num_spare_rows: 2, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true}
+
+selfrepair-2d-persistence:
+  generate: {algo: march-c}
+  config:
+    memory_name: sram_s2dp
+    wrapper_module_name: sram_s2dp_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0, spare_wen: spare_wen0}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true, onchip_repair_persistence: true}
 
 selfrepair-2d-deferred-retry-diagnosis:
   generate: {algo: march-c}
@@ -433,6 +480,38 @@ shared-bus-selfrepair-2d:
     ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0, spare_wen: spare_wen0}
     redundancy: {num_spare_rows: 2, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true}
 
+shared-bus-selfrepair-2d-deferred-retry-diagnosis:
+  generate: {algo: march-c}
+  config:
+    topology: shared-bus
+    memory_name: sram_bank_spares
+    wrapper_module_name: shared_ext_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0, spare_wen: spare_wen0}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true,
+                 onchip_analyzer: deferred, onchip_spare_retry: true, onchip_diagnosis: true,
+                 num_diagnosis_entries: 2}
+
+shared-bus-selfrepair-row-persistence:
+  generate: {algo: march-c}
+  config:
+    topology: shared-bus
+    memory_name: sram_bank_spares
+    wrapper_module_name: shared_persist_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 0, onchip_selfrepair: true, onchip_repair_persistence: true}
+
 saboteur-stuck-at:
   generate: {algo: march-c, use_saboteur: true, faults: 2, fault_seed: 7, fault_type: stuck-at}
   config:
@@ -464,3 +543,140 @@ saboteur-port-coupling-1r1w:
     ports:
       rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
       wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1}
+
+shared-bus-1r1w-selfrepair-2d:
+  generate: {algo: march-1r1w}
+  config:
+    topology: shared-bus
+    memory_name: sram_sh1r1w_sr
+    wrapper_module_name: sh1r1w_sr_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true}
+
+shared-bus-2rw-tester-2d:
+  generate: {algo: march-2rw}
+  config:
+    topology: shared-bus
+    memory_name: sram_sh2rw_tst
+    wrapper_module_name: sh2rw_tst_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0, spare_wen: spare_wen0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy: {num_spare_rows: 1, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 1, dir: input}
+      - {name: faulty_row_addr, width: 4, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
+shared-bus-1r1w-saboteur-port-coupling:
+  generate: {algo: march-1r1w, use_saboteur: true, faults: 4, fault_seed: 1, fault_type: port-coupling}
+  config:
+    topology: shared-bus
+    memory_name: sram_sh1r1w_pc
+    wrapper_module_name: sh1r1w_pc_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1}
+
+shared-bus-2rw-saboteur-stuck-at:
+  generate: {algo: march-2rw, use_saboteur: true, faults: 4, fault_seed: 1, fault_type: stuck-at}
+  config:
+    topology: shared-bus
+    memory_name: sram_sh2rw_sa
+    wrapper_module_name: sh2rw_sa_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1}
+
+shared-bus-tester-driven-2d:
+  generate: {algo: march-c}
+  config:
+    topology: shared-bus
+    memory_name: sram_bank_spares
+    wrapper_module_name: shared_tester_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0, spare_wen: spare_wen0}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 1}
+    repair_ports:
+      - {name: row_repair_en, width: 2, dir: input}
+      - {name: faulty_row_addr, width: 8, dir: input}
+      - {name: col_repair_en, width: 1, dir: input}
+      - {name: faulty_bit, width: 3, dir: input}
+
+shared-bus-saboteur-stuck-at:
+  generate: {algo: march-c, use_saboteur: true, faults: 2, fault_seed: 7, fault_type: stuck-at}
+  config:
+    topology: shared-bus
+    memory_name: sram_sab
+    wrapper_module_name: shared_sab_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+
+shared-bus-1r1w:
+  generate: {algo: march-1r1w}
+  config:
+    topology: shared-bus
+    memory_name: sram_bank_1r1w
+    wrapper_module_name: shared_1r1w_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1}
+
+shared-bus-2rw:
+  generate: {algo: march-2rw}
+  config:
+    topology: shared-bus
+    memory_name: sram_bank_2rw
+    wrapper_module_name: shared_2rw_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1}

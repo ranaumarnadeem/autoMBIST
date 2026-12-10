@@ -36,9 +36,7 @@ testbench and the memory model are not measured.
 What the record leaves uncovered is unreachable here: the default arm of every
 case statement; the branches an algorithm's element order cannot take (each
 march FSM is one template, and march-c, say, never steps from a down element to
-an up one); and onchip_2d_repair_analyzer's repair_load branch, which no valid
-config drives, since onchip_repair_persistence is rejected with
-onchip_col_repair and the wrapper ties the 2D analyzer's repair_load low.
+an up one).
 """
 from __future__ import annotations
 
@@ -146,8 +144,7 @@ SELFREPAIR_MODE = """\
 
 LOAD_MODE = """\
         if ($test$plusargs("load")) begin
-            fuse_row_repair_en = '1;
-            fuse_faulty_row_addr = '1;
+{fuse}
             repair_load = 1'b1;
             while (repair_load_done !== 1'b1 && cycles < 1000) begin @(negedge clk); cycles = cycles + 1; end
             repair_load = 1'b0;
@@ -171,14 +168,16 @@ def _testbench(wrapper: Path, snapshot: dict) -> str:
     declarations, connections = [], []
     for port in ports:
         if port.direction == "input" and port.name not in ("clk", "rst_n"):
-            idle = "'1" if port.name == "func_csb" else "'0"
+            idle = "'1" if port.name == "func_csb" or port.name.startswith("func_csb_") else "'0"
             declarations.append(f"    logic {port.range}{port.name} = {idle};")
         elif port.direction == "output":
             declarations.append(f"    wire  {port.range}{port.name};")
         connections.append(f"        .{port.name}({port.name})")
     names = {port.name for port in ports}
     max_cycles = 6 * bist_cycle_bound(snapshot)
-    modes = (LOAD_MODE if "repair_load" in names else "") + (
+    # every fuse port, the dedicated pair or a shared-bus memory's own (fuse_*_<memory>)
+    fuse = "\n".join(f"            {name} = '1;" for name in sorted(names) if name.startswith("fuse_"))
+    modes = (LOAD_MODE.format(fuse=fuse) if "repair_load" in names else "") + (
         SELFREPAIR_MODE.format(max_cycles=max_cycles) if "self_repair_start" in names else ""
     )
     return TB.format(

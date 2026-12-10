@@ -89,7 +89,7 @@ def test_describe_renders_the_icl_and_bsdl_under_one_entity(fake_warptap) -> Non
     assert described == TapDescription(
         # the PDL's run loop clocks clk, so the top module declares it
         icl=("// link=True entity=x_ctrl\n"
-             "Module x_ctrl {\n    TCKPort tck;\n    TRSTPort trst_n;\n    ClockPort clk;\n}\n"),
+             "Module x_ctrl {\n    ClockPort clk;\n    TCKPort tck;\n    TRSTPort trst_n;\n}\n"),
         bsdl=f"BSDL x_ctrl {DEFAULT_TCK_MAX_FREQ_HZ} {{'ijtag_access_opcode': 12}}",
         entity="x_ctrl",
         tck_max_freq_hz=DEFAULT_TCK_MAX_FREQ_HZ,
@@ -111,23 +111,25 @@ def test_the_icl_top_module_declares_the_clock_the_pdl_runs_on() -> None:
     icl = testaccess.declare_system_clock(_ICL, "x_ctrl")
 
     top = icl[icl.index("Module x_ctrl {"):]
-    assert "    TRSTPort trst_n;\n    ClockPort clk;\n    ScanInterface" in top
-    assert icl.count("ClockPort") == 1  # only the top module, not another module's TRSTPort
+    assert top.startswith("Module x_ctrl {\n    ClockPort clk;\n    ScanInPort tdi;\n")
+    assert icl.count("ClockPort") == 1  # only the top module
     assert testaccess.declare_system_clock(icl, "x_ctrl") == icl  # already declared: unchanged
 
 
 def test_declaring_the_clock_refuses_an_icl_it_cannot_place_it_in() -> None:
     with pytest.raises(ValueError, match="no module 'y_ctrl'"):
         testaccess.declare_system_clock(_ICL, "y_ctrl")
-    with pytest.raises(ValueError, match="no TRSTPort"):
-        testaccess.declare_system_clock("Module x_ctrl {\n    TCKPort tck;\n}\n", "x_ctrl")
+    # warptap's AccessLink form has no TAP ports in the top module at all
+    assert testaccess.declare_system_clock("Module x_ctrl {\n}\n", "x_ctrl") == (
+        "Module x_ctrl {\n    ClockPort clk;\n}\n")
 
 
-def test_describe_behind_extest_asks_nothing_extra(fake_warptap) -> None:
+def test_describe_behind_extest_says_so_to_warptap(fake_warptap) -> None:
     describe_test_access_tap(object(), _root("x_ctrl"), access_instruction="extest")
 
-    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {})]
-    assert fake_warptap.to_icl == [("x_ctrl", True, "x_ctrl", {})]
+    # warptap's defaults are IJTAG_ACCESS, so EXTEST has to be stated
+    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {"ijtag_access_opcode": None})]
+    assert fake_warptap.to_icl == [("x_ctrl", True, "x_ctrl", {"ijtag_access": False})]
 
 
 def test_describe_passes_the_tck_limit_and_idcode_through(fake_warptap) -> None:
@@ -187,14 +189,15 @@ def test_describe_maps_a_typeerror_to_the_missing_feature(fake_warptap, monkeypa
     monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", old_to_bsdl)
     with pytest.raises(TestAccessUnavailable, match="IDCODE"):
         describe_test_access_tap(object(), _root(), idcode_value=CUSTOM, access_instruction="extest")
-    with pytest.raises(TestAccessUnavailable, match="IJTAG_ACCESS.*0.0.4"):  # no ijtag_access_opcode
+    with pytest.raises(TestAccessUnavailable, match="IJTAG_ACCESS.*0.0.7"):  # no ijtag_access_opcode
         describe_test_access_tap(object(), _root())
 
     def old_to_icl(graph, root, *, include_access_link):  # an older to_icl: no bsdl_entity_name
         return "ICL"
 
     monkeypatch.setattr(sys.modules["warptap.icl_emit"], "to_icl", old_to_icl)
-    with pytest.raises(TestAccessUnavailable, match="BSDL"):
+    monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", lambda entity, **kwargs: "BSDL")
+    with pytest.raises(TestAccessUnavailable, match="BSDL|0.0.7"):
         describe_test_access_tap(object(), _root(), access_instruction="extest")
 
 
@@ -203,14 +206,14 @@ def test_describe_maps_an_icl_without_ijtag_access_to_the_version_it_needs(fake_
         return "ICL"
 
     monkeypatch.setattr(sys.modules["warptap.icl_emit"], "to_icl", to_icl_0_0_3)
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         describe_test_access_tap(object(), _root())
 
 
 def test_a_warptap_without_the_ijtag_access_opcode_is_refused(fake_warptap) -> None:
     del sys.modules["warptap.tap_model"].OPCODE_IJTAG_ACCESS
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         testaccess.network_access()
     assert testaccess.network_access("extest") == testaccess.NetworkAccess("EXTEST", 0, 4)
 
@@ -220,6 +223,25 @@ def test_describe_needs_warptap_installed(monkeypatch) -> None:
 
     with pytest.raises(TestAccessUnavailable, match="warptap is not installed"):
         describe_test_access_tap(object(), _root())
+
+
+@pytest.mark.parametrize(("version", "ok"), [("0.0.3", False), ("0.0.5", False), ("0.0.6", False),
+                                             ("0.0.7", True), ("0.0.10", True), ("0.1.0", True)])
+def test_warptap_older_than_0_0_7_is_refused(fake_warptap, version: str, ok: bool) -> None:
+    sys.modules["warptap"].__version__ = version
+
+    if ok:
+        assert testaccess.warptap_version_problem() is None
+        tap_facts()
+    else:
+        with pytest.raises(TestAccessUnavailable, match=f"0.0.7 or later .installed: {version}"):
+            tap_facts()
+
+
+def test_without_warptap_the_version_check_leaves_the_message_to_wrapping(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "warptap", None)  # `import warptap` raises ImportError
+
+    assert testaccess.warptap_version_problem() is None
 
 
 # --- tap_facts -----------------------------------------------------------------
@@ -276,7 +298,7 @@ def test_wrap_gives_the_network_its_own_instruction_unless_told_to_use_extest(fa
 
     fake_insert.clear()
     wrap_test_access(["a.v"], "x", access_instruction="extest")
-    assert "ijtag_access_opcode" not in fake_insert
+    assert fake_insert["ijtag_access_opcode"] is None  # warptap's default is IJTAG_ACCESS
 
 
 def test_wrap_refuses_an_unknown_access_instruction_before_inserting(fake_insert) -> None:
@@ -301,7 +323,7 @@ def test_wrap_maps_a_chip_reset_typeerror_to_the_version_it_needs(fake_warptap, 
     monkeypatch.setattr(testaccess, "_warptap_insert_test_access", insert, raising=False)
     monkeypatch.setattr(testaccess, "build_instrument_specs", lambda ports, **kw: [])
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         wrap_test_access(["a.v"], "x")
 
 
@@ -391,7 +413,7 @@ def test_every_status_read_and_no_control_write_is_synchronized(fake_specs) -> N
 def test_a_warptap_without_capture_sync_is_refused_with_the_version_it_needs(fake_specs, monkeypatch) -> None:
     monkeypatch.setattr(testaccess, "InstrumentSpec", _OldSpec)
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         testaccess.build_instrument_specs(PORTS)
     # without the synchronizers it asks nothing an older warptap lacks
     assert len(testaccess.build_instrument_specs(PORTS, capture_sync=False)) == 2

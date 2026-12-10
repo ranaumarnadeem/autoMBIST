@@ -22,12 +22,19 @@
     # wrap-test-access, BSDL and IDCODE code instead of skipping it. Move it with
     # `nix flake lock --update-input warptap`.
     warptap = {
-      url = "github:ranaumarnadeem/warptap/v0.0.5";
+      url = "github:ranaumarnadeem/warptap/v0.0.7";
+      flake = false;
+    };
+
+    # Semi-ATE-STIL, the independent IEEE 1450 parser the STIL test checks
+    # `--emit-stil`'s output with. Dev shell only (see semiAteStil below).
+    semi-ate-stil = {
+      url = "github:Semi-ATE/STIL/0.3.2";
       flake = false;
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, warptap }:
+  outputs = { self, nixpkgs, flake-utils, warptap, semi-ate-stil }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -78,6 +85,35 @@
           else
             pkgs.verilator;
 
+        # warptap, built from the pinned source above, so the packaged CLI has
+        # `wrap-test-access` too and not only the dev shell. It has no Python
+        # dependencies; its RTL templates ship as package data. `version` is
+        # metadata only: the code reads warptap.__version__ from the source.
+        warptapPkg = python.pkgs.buildPythonPackage {
+          pname = "warptap";
+          version = "0.0.7";
+          src = warptap;
+          format = "pyproject";
+          nativeBuildInputs = [ python.pkgs.setuptools ];
+          doCheck = false;
+          pythonImportsCheck = [ "warptap" ];
+        };
+
+        # Semi-ATE-STIL, an IEEE 1450 parser independent of warptap, so the
+        # dev shell (and so CI) checks the STIL `wrap-test-access --emit-stil`
+        # writes instead of skipping that test. Test-only: it is GPLv2 and is
+        # not part of the autombist package. Its own tests need data outside
+        # the package, so they are skipped here.
+        semiAteStil = python.pkgs.buildPythonPackage {
+          pname = "semi-ate-stil";
+          version = "0.3.2";
+          src = semi-ate-stil;
+          format = "setuptools";
+          propagatedBuildInputs = [ python.pkgs.lark ];
+          doCheck = false;
+          pythonImportsCheck = [ "Semi_ATE.STIL.parsers.STILParser" ];
+        };
+
         pythonEnv = python.withPackages (ps: with ps; [
           cocotb        # 2.x -- provides cocotb_tools/cocotb-config in the same wheel
           pytest
@@ -85,6 +121,7 @@
           typer
           jinja2
           pyyaml
+          semiAteStil   # the independent STIL parse in tests/integration/test_stil_e2e.py
           tkinter       # stdlib Tcl binding for `autombist shell` (Workstream C-D);
                          # import-guarded everywhere else, so its absence never
                          # breaks the rest of the CLI (see src/autombist/tcl_shell.py)
@@ -96,9 +133,10 @@
         # `autombist test`/`simulate`/`run` shell out to verilator, iverilog,
         # yosys and make, so an unwrapped binary would install cleanly and then
         # fail at the first real command.
+
         autombist = python.pkgs.buildPythonApplication {
           pname = "autombist";
-          version = "0.7.0";
+          version = "0.8.0";
           src = ./.;
           format = "pyproject";
 
@@ -108,6 +146,7 @@
             pyyaml
             typer
             cocotb        # 2.x bundles cocotb_tools in the same wheel
+            warptapPkg    # `autombist wrap-test-access` (JTAG/IJTAG, ICL, BSDL, STIL)
             tkinter       # `autombist shell`; import-guarded in tcl_shell.py,
                           # so omitting it only silently disables that one
                           # command -- which `doctor` reported as MISSING under
@@ -157,6 +196,9 @@
             pkgs.gnumake   # runner.py drives cocotb's Makefile.sim via `make`
             cxx            # verilator emits C++ that must be compiled
             pkgs.ccache    # verilated.mk reads $OBJCACHE, empty by default (see below)
+            # UrJTAG: an independent BSDL parser for tests/integration/test_bsdl_e2e.py.
+            # nixpkgs builds it for Linux only; on macOS those tests skip.
+          ] ++ pkgs.lib.optionals (!isDarwin) [ pkgs.urjtag ] ++ [
             # The `autombist` command the docs use, run from this checkout's
             # src/ (on PYTHONPATH, below) so edits take effect without a rebuild.
             (pkgs.writeShellScriptBin "autombist" ''exec python -m autombist "$@"'')

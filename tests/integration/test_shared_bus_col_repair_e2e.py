@@ -107,6 +107,7 @@ def _run(module_outdir: Path, override_path: Path):
         extra_make_vars={
             "COCOTB_TEST_MODULES": "test_shared_selfrepair",
             "EXTRA_SOURCES": str(override_path),
+            "EXTRA_TOPLEVELS": f"{WRAPPER_MODULE_NAME}_defect_overrides",
             "NUM_MEMORIES": "2",
         },
     )

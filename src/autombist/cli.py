@@ -1090,12 +1090,6 @@ def _wrap_test_access(
             _fail("--stil-clk-period-ns sets the STIL's clock period and needs --emit-stil")
         if not math.isfinite(stil_clk_period_ns) or stil_clk_period_ns <= 0:
             _fail(f"--stil-clk-period-ns must be a finite number > 0, got {stil_clk_period_ns}")
-    if emit_stil:
-        from autombist.jtag_bist import stil_support_problem
-
-        problem = stil_support_problem()
-        if problem is not None:
-            _fail(problem)
 
     legacy_flags = onchip_selfrepair or onchip_repair_persistence or onchip_diagnosis
     base_manifest = None
@@ -1352,7 +1346,7 @@ def wrap_test_access_cmd(
     onchip_selfrepair: bool = typer.Option(False, "--onchip-selfrepair", help="Also wrap self_repair_start/done/fail/busy -- must match the redundancy config the sources were generated with. Omit when passing --config"),
     onchip_repair_persistence: bool = typer.Option(False, "--onchip-repair-persistence", help="Also wrap repair_load/repair_load_done -- must match the redundancy config the sources were generated with. Omit when passing --config"),
     onchip_diagnosis: bool = typer.Option(False, "--onchip-diagnosis", help="Also wrap diag_overflow -- must match the redundancy config the sources were generated with. Omit when passing --config"),
-    config: Path | None = typer.Option(None, "--config", help="Path to the config.yml snapshot `generate` wrote alongside these sources -- derives the flags above PLUS the wide-port geometry (diag_valid/diag_addr/fuse_row_repair_en/fuse_faulty_row_addr/repair_ports) needed to wrap them. Without it, only the always-1-bit ports are wrapped, exactly as before wide-port support"),
+    config: Path | None = typer.Option(None, "--config", help="Path to the config.yml snapshot `generate` wrote alongside these sources -- derives the flags above PLUS the wide-port geometry (diag_valid/diag_addr/fuse_row_repair_en/fuse_faulty_row_addr/fuse_col_repair_en/fuse_faulty_bit/repair_ports) needed to wrap them. Without it, only the always-1-bit ports are wrapped, exactly as before wide-port support"),
     emit_icl: bool = typer.Option(False, "--emit-icl", help="Also emit an ICL description of the inserted network, and the BSDL its AccessLink points at (the TAP's instruction set: which instruction selects the network)"),
     manifest: Path | None = typer.Option(None, "--manifest", help="A `generate --emit-manifest` output directory. Records every inserted TAP/SIB/TDR instance in its manifest.json's test_access block, and on its own supplies --source (with the memory's blackbox stub in place of a model), --top, --config and --out"),
     bist_cycles: int | None = typer.Option(None, "--bist-cycles", min=1, help="Length, in clk cycles, of the BIST run loop in the emitted PDL and JTAG testbench. Default: autoMBIST's bound on the BIST's length for the config's algorithm and size (needs --config or --manifest)"),
@@ -1409,13 +1403,13 @@ def wrap_test_access_cmd(
     ones -- test_mode, bist_start, bist_done, bist_fail, and (with the matching flags)
     self_repair_start/done/fail/busy, repair_load/repair_load_done, diag_overflow --
     and, when --config is given, the wide ones too: diag_valid/diag_addr (the rest of
-    diagnosis readback), fuse_row_repair_en/fuse_faulty_row_addr (repair persistence
-    load-in), and any repair_ports: tester-driven passthrough pins. fail_valid/fail_addr
+    diagnosis readback), fuse_row_repair_en/fuse_faulty_row_addr and, with on-chip
+    column repair, fuse_col_repair_en/fuse_faulty_bit (repair persistence load-in), and any repair_ports: tester-driven passthrough pins. fail_valid/fail_addr
     and unrepairable are never wrapped -- not ports at all on the generated wrapper,
     internal wires never promoted to the boundary; see
     src/autombist/testaccess.py's own module docstring.
 
-    Requirements (Linux/WSL): warptap 0.0.4 or later (the Nix dev shell pins one), plus Yosys
+    Requirements (Linux/WSL): warptap 0.0.7 or later (the Nix package and dev shell pin one), plus Yosys
     and Icarus Verilog on PATH (warptap shells out to both; neither is bundled).
 
     Examples:
@@ -1423,7 +1417,7 @@ def wrap_test_access_cmd(
           --source out/sram_1rw/march_c/march_c_algo.sv \\
           --source out/sram_1rw/march_c/march_c_fsm.sv \\
           --source out/sram_1rw/march_c/march_c_top.sv \\
-          --source out/sram_1rw/sram_model.sv \\
+          --source out/sram_1rw/sram_1rw_bbox.v \\
           --top sram_1rw_mbist --emit-icl
 
       autombist wrap-test-access --source out/sram_1rw/sram_1rw_mbist.v ... \\
@@ -2246,11 +2240,25 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
         "importable" if cocotb_ok else "not importable",
     ))
     which_row("verilator", "test (fault-model research engine)")
-    which_row("yosys", "grade-controller")
+    which_row("yosys", "wrap-test-access, grade-controller")
     which_row("nix", "harden --run")
     which_row("bash", "macro-signoff")
     which_row("magic", "macro-signoff")
     which_row("netgen", "macro-signoff")
+
+    from .testaccess import MIN_WARPTAP, warptap_version_problem
+
+    try:
+        import warptap
+    except ImportError:
+        rows.append(("warptap (python)", "MISSING", "wrap-test-access", "not importable -- in the Nix shell or package"))
+    else:
+        too_old = warptap_version_problem() is not None
+        floor = ".".join(map(str, MIN_WARPTAP))
+        rows.append((
+            "warptap (python)", "WARN" if too_old else "OK", "wrap-test-access",
+            f"{warptap.__version__}" + (f" -- wrap-test-access needs {floor} or later" if too_old else ""),
+        ))
 
     tcl_ok = _tcl_available()
     rows.append((

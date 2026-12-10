@@ -751,10 +751,7 @@ names, separate session state from `set_memory`/`add_fault` --
 
 **v1 scope cuts** (not limitations of the underlying mechanism -- see
 `docs/shared-hierarchical-mbist-plan.md`'s own open questions for what a
-follow-up would need): no `redundancy:`/`use_saboteur`/multi-port support
-combined with `topology: shared-bus` yet (the generation-shell rejects
-these combinations outright, with a clear error, rather than silently
-producing broken RTL); no `+ALG_FILE` support in `shared_engine.sv`, only
+follow-up would need): no `+ALG_FILE` support in `shared_engine.sv`, only
 the three built-ins; no controller-of-controllers (hierarchical)
 orchestration -- this is the flat "one controller, N memories" pattern
 only, deliberately built first since a hierarchical orchestrator needs

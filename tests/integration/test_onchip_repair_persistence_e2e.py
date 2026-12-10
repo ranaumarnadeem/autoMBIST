@@ -75,6 +75,19 @@ def test_repair_load_before_any_access_reads_immediately_clean(tmp_path: Path) -
     assert result.returncode == 0, result.stdout
 
 
+def test_a_loaded_column_signature_repairs_and_survives_a_reload(tmp_path: Path) -> None:
+    config = _config("sram_spares_col_tiny", "sram_spares_col_tiny_mbist", 1)
+    config["ports"] = {**BASE_PORTS, "spare_wen": "spare_wen0"}
+    config["redundancy"].update(num_spare_cols=1, onchip_col_repair=True)
+    wrapper = _generate(tmp_path, config, "col_load")
+    result = run_simulation(
+        wrapper.parent,
+        memory_model=fixture_model(wrapper.parent),
+        extra_make_vars={"COCOTB_TEST_MODULES": "test_onchip_col_persistence"},
+    )
+    assert result.returncode == 0, result.stdout
+
+
 def test_repair_load_generation_requires_onchip_selfrepair_flag(tmp_path: Path) -> None:
     """Config-level guardrail, exercised end-to-end (not just the unit-level
     ConfigError test): onchip_repair_persistence alone, without

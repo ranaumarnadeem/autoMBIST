@@ -519,7 +519,7 @@ def run_simulation(
                 " A clean (fault-free) run should never fail MBIST; a mismatched "
                 "read_latency is the first thing to check -- it makes the "
                 "controller sample dout at the wrong moment and report failures "
-                "on a perfectly good memory (see docs/source/configuration.md#read-latency)."
+                "on a perfectly good memory (see docs/source/configuring.md#read-latency)."
             )
         elif _looks_like_missing_tool(backend_log_contents) or _looks_like_missing_tool(completed.stderr):
             failure_hint = (

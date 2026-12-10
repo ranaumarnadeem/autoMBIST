@@ -1,113 +1,173 @@
 # Installation
 
-## Platform
+autoMBIST is a Python package (Python 3.10 or later) that drives external EDA
+tools. Generating RTL needs only Python. Simulating it, grading algorithms and
+inserting test access need the simulation toolchain:
 
-autoMBIST's Python package runs anywhere Python 3.10+ runs. The RTL simulation
-toolchain it drives (Icarus Verilog, Verilator, cocotb, Yosys, warptap) runs on
-Linux and on Apple Silicon macOS; on Windows, run inside **WSL**. A
-[Nix flake](https://github.com/ranaumarnadeem/autoMBIST/blob/main/flake.nix)
-is provided that pins the entire simulation toolchain (Icarus 13.0, Verilator
-5.048, Yosys 0.62, Python 3.11, cocotb 2.x) for reproducible builds; this is
-also what CI uses, and CI runs the full test suite on both Linux and Apple
-Silicon macOS.
+| Tool | Used by |
+|---|---|
+| Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` |
+| Verilator 5.020 or later | `test`, `algo` (the research engine) |
+| Yosys | `wrap-test-access`, `grade-controller` |
+| warptap 0.0.7 or later (the Nix package pins 0.0.7) | `wrap-test-access` (`--emit-stil` included) |
+| tkinter | `shell` |
 
-- **macOS:** Apple Silicon only, through the Nix flake. Intel macOS is not
-  supported: nixpkgs' Icarus Verilog does not build for `x86_64-darwin`.
-- **Physical design** (LibreLane, magic, OpenRAM) and FaultFlow are tested on
-  Linux only.
+The Nix flake pins all of these. It is the supported install and the one CI
+uses.
 
-## Install (Nix — recommended, matches CI exactly)
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Linux (x86_64) | Supported. CI runs the full test suite here. |
+| macOS on Apple Silicon | Supported through Nix. CI runs the full test suite here. |
+| Windows | Use WSL 2 with a Linux distribution, and follow the Linux instructions inside it. |
+| macOS on Intel | Not supported: nixpkgs' Icarus Verilog does not build for `x86_64-darwin`. |
+
+The physical-design tools (LibreLane, OpenRAM, magic, netgen) are used on Linux
+only.
+
+## Nix (recommended)
+
+Install [Nix](https://nixos.org/download) with flakes enabled. Two ways to use
+autoMBIST:
+
+### Run the packaged CLI
 
 ```bash
+nix run github:ranaumarnadeem/autoMBIST -- --help
+```
+
+The package wraps Verilator, Icarus Verilog, Yosys and make onto the CLI's
+`PATH`, and includes cocotb, warptap and tkinter, so every command works
+without a separate install. To keep it on your `PATH`:
+
+```bash
+nix profile install github:ranaumarnadeem/autoMBIST
+autombist --version
+```
+
+### Work from a checkout (dev shell)
+
+```bash
+git clone https://github.com/ranaumarnadeem/autoMBIST.git
+cd autoMBIST
 nix develop
 ```
 
-This is the whole install: the flake pins the exact simulation toolchain
-(Icarus 13.0, Verilator 5.048, Yosys 0.62, Python 3.11, cocotb 2.x) and puts
-`src/` on `PYTHONPATH`, so the `autombist` CLI works immediately inside the
-shell — no separate `pip install` step.
+The shell prints the tool versions it provides. It pins Icarus Verilog 13.0,
+Verilator 5.048, Yosys 0.62, Python 3.11, cocotb 2.0.1 and warptap 0.0.7, puts
+`src/` on `PYTHONPATH`, and provides an `autombist` command that runs the
+checkout's source, so edits take effect without reinstalling. This is the
+environment the examples in these docs and the test suite use.
+
+To run one command without entering the shell:
 
 ```bash
 nix develop --command autombist --help
 ```
 
-## Manual install (without Nix)
+## Manual install
+
+From a checkout, on Debian or Ubuntu:
 
 ```bash
-sudo apt-get install iverilog verilator yosys
+sudo apt-get install iverilog verilator yosys make python3-tk
 python -m pip install -e .
+python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"
 ```
 
-This installs the CLI from your local checkout (editable). You're
-responsible for keeping `iverilog`/`verilator`/`yosys` versions compatible
-yourself — Nix is what pins the tested combination.
+The first `pip install` installs autoMBIST and its Python dependencies
+(Jinja2, PyYAML, Typer, cocotb) from the checkout in editable mode. The second
+installs warptap, which only `wrap-test-access` needs.
 
-The optional `autombist shell` command (an interactive Tcl shell) needs
-`tkinter`, the stdlib's Tcl binding, which `pip` can't install — on
-Debian/Ubuntu run `apt install python3-tk`. Nix users get this for free;
-`tkinter` is already in the flake's Python environment.
+You are responsible for tool versions on this path:
 
-## Physical/signoff toolchain (optional)
+- `march-1r1w` and `march-2rw` need Icarus Verilog 13.x; many distributions
+  ship an older one.
+- The research engine needs Verilator 5.020 or later.
+- `python3-tk` provides `tkinter` for `autombist shell`; `pip` cannot install
+  it.
 
-Only needed for the `harden` / `fix-lef-units` / `macro-signoff` commands and
-OpenRAM macro generation (`ram-synth`) — not for the classic
-generate/simulate/`test`/`algo` workflow.
-
-The LibreLane side (LibreLane, magic, netgen, klayout, OpenSTA) is
-provisioned via nix — all reachable through
-`nix run github:librelane/librelane` — plus
-[ciel](https://github.com/fossi-foundation/ciel) for the sky130 PDK;
-`harden --run` pins a tested LibreLane release by default (`--librelane-ref`,
-currently `3.0.5`) rather than floating on `main`. See {doc}`librelane` for
-the full recipe.
-
-`ram-synth` is separate, and this repo's flake doesn't provision it: it drives a
-locally-checked-out [OpenRAM](https://github.com/VLSIDA/OpenRAM) compiler
-(`--openram-dir`, default `./OpenRAM`). Clone OpenRAM yourself at the tested
-release and apply this repo's local patches (spare-column workarounds):
-
-```bash
-git clone https://github.com/VLSIDA/OpenRAM.git && cd OpenRAM
-git checkout v1.2.50
-git apply ../scripts/openram-local.patch
-nix develop        # OpenRAM's own shell: magic, netgen, ngspice, klayout
-```
-
-Run `ram-synth` from that shell. Its sky130 PDK bootstrap (`make sky130-pdk` /
-`make sky130-install` inside the checkout) runs when the OpenRAM config sets
-`setup_sky130: true`.
-
-## Verify the install
+## Check the install
 
 ```bash
 autombist doctor
 ```
 
-Checks which external tools are on `PATH` (make, iverilog, verilator, yosys,
-nix, bash, magic, netgen), whether cocotb and tkinter/Tcl are importable, and
-whether `FAULTFLOW_HOME` is set, then prints a table of what each one
-unblocks (simulate/run, test, grade-controller, harden --run, macro-signoff,
-shell). Purely diagnostic — a quick way to see what's missing before running
-anything else.
+`doctor` reports, for each tool, whether it was found and which commands need
+it. It runs nothing else. Example from a Linux machine without magic, netgen or
+FaultFlow:
+
+```text
+autombist doctor
+Tool                  Status   Needed for                          Detail
+--------------------  -------  ----------------------------------  ----------------------------------
+make                  OK       simulate, run                       /usr/bin/make
+iverilog              OK       simulate, run                       /usr/local/bin/iverilog
+cocotb (python)       OK       simulate, run                       importable
+verilator             OK       test (fault-model research engine)  /usr/local/bin/verilator
+yosys                 OK       wrap-test-access, grade-controller  /usr/local/bin/yosys
+nix                   OK       harden --run                        /nix/var/nix/profiles/default/bin/nix
+bash                  OK       macro-signoff                       /usr/bin/bash
+magic                 MISSING  macro-signoff                       not found on PATH
+netgen                MISSING  macro-signoff                       not found on PATH
+warptap (python)      OK       wrap-test-access                    0.0.7
+tkinter/Tcl (python)  OK       shell                               importable
+FAULTFLOW_HOME (env)  MISSING  grade-controller                    not set (or pass --faultflow-repo explicitly)
+```
+
+A `MISSING` row only matters for the commands in its "Needed for" column.
 
 ```bash
 autombist smoke
 ```
 
-Runs generation, an OpenRAM config parse, and a couple of small fault
-simulations end-to-end — the fastest way to confirm your environment is wired
-correctly before a real run.
+`smoke` generates wrappers in every fault mode with `march-c` and `march-raw`,
+checks the generated files, and runs small fault-injection simulations. Use
+`--no-sim` to skip the simulations.
 
-## Legacy PyPI release
+## Optional: physical design tools
 
-A pre-BIRA/BISR snapshot (MBIST generation and fault injection only — none of
-the redundancy/repair work), last tagged `v1.1.2`, remains published on PyPI
-from before this project moved to Nix as its packaging path. It isn't kept
-up to date and isn't the recommended way to install autoMBIST. Versioning
-restarted from `0.0.1` when Nix became the packaging path, so
-`autombist --version` on a Nix checkout (`0.1.0` and up) is always lower
-than the legacy PyPI release's `1.1.2` — go by installation method (Nix vs.
-`pip install autombist`) if you need to be certain which one you have, and
-see the
-[GitHub Releases](https://github.com/ranaumarnadeem/autoMBIST/releases) page
-for version history.
+Only `harden --run`, `macro-signoff` and `ram-synth` need these. Generating,
+simulating and wrapping test access do not.
+
+### LibreLane and the sky130 PDK
+
+`autombist harden --run` runs LibreLane through
+`nix run github:librelane/librelane/3.0.5` (change it with `--librelane-ref`),
+so LibreLane itself needs no install beyond Nix. It needs the sky130 PDK,
+installed with [ciel](https://github.com/fossi-foundation/ciel); `--pdk-root`
+defaults to `~/.ciel`. {doc}`librelane` covers the configuration.
+
+### OpenRAM, for `ram-synth`
+
+`ram-synth` drives an [OpenRAM](https://github.com/VLSIDA/OpenRAM) checkout.
+The flake does not provide it. Clone it into the autoMBIST checkout, where
+`ram-synth` looks by default (`openram_dir` in the OpenRAM config changes
+this), at the tested release, and apply the local patch:
+
+```bash
+cd autoMBIST
+git clone https://github.com/VLSIDA/OpenRAM.git
+cd OpenRAM
+git checkout v1.2.50
+git apply ../scripts/openram-local.patch
+nix develop
+```
+
+The last command enters OpenRAM's own dev shell, which provides magic, netgen,
+ngspice and klayout. Run `ram-synth` from the autoMBIST checkout root, since it
+calls `scripts/synthesize_sram.py`. With `setup_sky130: true` in the OpenRAM
+config, it installs OpenRAM's sky130 PDK on first use.
+
+## WSL and path notes
+
+- Keep the checkout and output directories on the Linux file system (for
+  example under `~/`). Under `/mnt/c`, every file access crosses into Windows
+  and simulation builds are slower.
+- Simulation paths cannot contain whitespace. `simulate` refuses a model or
+  output directory whose path has a space, because make splits source lists on
+  whitespace.
+- Run everything, including `nix develop`, inside WSL. A Windows Python cannot
+  see the WSL toolchain.

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "autombist"
-version = "0.7.0"
+version = "0.8.0"
 description = "Open-source MBIST, BIRA and BISR generator for OpenRAM memories, with a march-algorithm research platform"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -48,7 +48,7 @@ test-access = [
   # 0.0.4: the hardened network (status synchronizers, chip-reset clear, IJTAG_ACCESS), the
   # BSDL, --idcode and --emit-stil. The Nix devShell (so CI) pins it in flake.lock, and an
   # older warptap is refused with the version it needs.
-  "warptap>=0.0.4",
+  "warptap>=0.0.7",
 ]
 
 [project.scripts]

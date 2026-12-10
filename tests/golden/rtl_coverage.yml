@@ -89,12 +89,10 @@ files:
     - 197:38 branch else
     - 223:17 line case
   rtl/onchip_2d_repair_analyzer.sv:
-    covered: 85
-    points: 88
+    covered: 88
+    points: 89
     uncovered:
-    - 419:69 branch cond_then
-    - 582:13 branch if
-    - 583:17 line block
+    - 423:69 branch cond_then
   rtl/onchip_diagnosis_log.sv:
     covered: 20
     points: 20
@@ -117,5 +115,5 @@ files:
     points: 4
     uncovered: []
 total:
-  covered: 500
-  points: 532
+  covered: 503
+  points: 533

@@ -43,6 +43,70 @@ CASES = {
         "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "redundancy": {"num_spare_rows": 1, "num_spare_cols": 0, "onchip_selfrepair": True},
     },
+    # Per-memory fuse and diagnosis ports (<port>_bank0, <port>_bank1), each
+    # memory's own diagnosis log and retry-capable controller.
+    "shared-bus persistence + diagnosis + retry": {
+        "memory_name": "sram_spares_tiny", "wrapper_module_name": "shx_ctrl", "addr_width": 3,
+        "data_width": 4, "we_active_low": True, "ports": PORTS, "topology": "shared-bus",
+        "memories": [{"name": "bank0"}, {"name": "bank1"}],
+        "redundancy": {"num_spare_rows": 2, "num_spare_cols": 0, "onchip_selfrepair": True,
+                       "onchip_repair_persistence": True, "onchip_spare_retry": True,
+                       "onchip_diagnosis": True, "num_diagnosis_entries": 2},
+    },
+    # Two-port memories on a shared bus.
+    "shared-bus march-2rw": {
+        "memory_name": "sram_2rw_dut", "wrapper_module_name": "sh2_ctrl", "addr_width": 3,
+        "data_width": 4, "we_active_low": True, "topology": "shared-bus",
+        "memories": [{"name": "bank0"}, {"name": "bank1"}],
+        "ports": {
+            "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
+                      "csb": "csb0", "we": "web0"},
+            "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1",
+                      "csb": "csb1", "we": "web1"},
+        },
+    },
+    # Two-port self-repair on a shared bus: per-port remaps in each memory's
+    # generate block (the manifest check lists every one of them).
+    "shared-bus march-2rw 2d self-repair": {
+        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "sh2r_ctrl", "addr_width": 2,
+        "data_width": 4, "we_active_low": True, "topology": "shared-bus",
+        "memories": [{"name": "bank0"}, {"name": "bank1"}],
+        "ports": {
+            "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
+                      "csb": "csb0", "we": "web0", "spare_wen": "spare_wen0"},
+            "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1",
+                      "csb": "csb1", "we": "web1", "spare_wen": "spare_wen1"},
+        },
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1, "onchip_selfrepair": True,
+                       "onchip_col_repair": True},
+    },
+    # Tester-driven: per-memory repair pins (<pin>_bank0, <pin>_bank1) and remaps.
+    "shared-bus tester-driven row + column": {
+        "memory_name": "sram_spares_col_tiny", "wrapper_module_name": "sht_ctrl", "addr_width": 2,
+        "data_width": 4, "we_active_low": True, "ports": {**PORTS, "spare_wen": "spare_wen0"},
+        "topology": "shared-bus", "memories": [{"name": "bank0"}, {"name": "bank1"}],
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1},
+        "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_row_addr", "width": 2, "dir": "input"},
+                         {"name": "col_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_bit", "width": 2, "dir": "input"}],
+    },
+    # Tester-driven repair of a two-port memory: per-port remaps, one pin set.
+    "two-port tester-driven row + column": {
+        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "tp_ctrl", "addr_width": 2,
+        "data_width": 4, "we_active_low": True,
+        "ports": {
+            "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
+                      "csb": "csb0", "we": "web0", "spare_wen": "spare_wen0"},
+            "portb": {"type": "rw", "clk": "clk1", "addr": "addr1", "din": "din1", "dout": "dout1",
+                      "csb": "csb1", "we": "web1", "spare_wen": "spare_wen1"},
+        },
+        "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1},
+        "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_row_addr", "width": 2, "dir": "input"},
+                         {"name": "col_repair_en", "width": 1, "dir": "input"},
+                         {"name": "faulty_bit", "width": 2, "dir": "input"}],
+    },
 }
 
 
@@ -50,7 +114,8 @@ def _wrap(tmp_path: Path, config: dict) -> tuple[Path, dict]:
     config_path = tmp_path / "c.yml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest"])
+                                 str(tmp_path / "out"), "--emit-manifest",
+                                 "--algo", "march-2rw" if "porta" in config["ports"] else "march-c"])
     assert result.exit_code == 0, result.output
     module_outdir = tmp_path / "out" / config["wrapper_module_name" if "topology" in config else "memory_name"]
     result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl"])

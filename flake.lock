@@ -38,7 +38,25 @@
       "inputs": {
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs",
+        "semi-ate-stil": "semi-ate-stil",
         "warptap": "warptap"
+      }
+    },
+    "semi-ate-stil": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1669553890,
+        "narHash": "sha256-xof6jzoIZ96pAr1BI0bPMIw0UKVeBV7P3786iIpDWGo=",
+        "owner": "Semi-ATE",
+        "repo": "STIL",
+        "rev": "61ea7497ce1d037eca7a72a244e957653d9459c2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Semi-ATE",
+        "ref": "0.3.2",
+        "repo": "STIL",
+        "type": "github"
       }
     },
     "systems": {
@@ -59,16 +77,16 @@
     "warptap": {
       "flake": false,
       "locked": {
-        "lastModified": 1792071161,
-        "narHash": "sha256-rI6kN/Dpql+vLfn6b4xqlmbptEb9Z46IyG+p3pUPzgg=",
+        "lastModified": 1795336049,
+        "narHash": "sha256-DS2CkZuDqLV2EC4dbzyqglfyEVDhB5rt8X9oIIsAAxc=",
         "owner": "ranaumarnadeem",
         "repo": "warptap",
-        "rev": "7853bfe199ea66de1583173c147a8ddf758635bc",
+        "rev": "1f455e7d8734788339e1ef9cd47cad80f116ce7c",
         "type": "github"
       },
       "original": {
         "owner": "ranaumarnadeem",
-        "ref": "v0.0.5",
+        "ref": "v0.0.7",
         "repo": "warptap",
         "type": "github"
       }

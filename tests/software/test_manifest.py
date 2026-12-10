@@ -129,11 +129,18 @@ def test_multi_port_non_dual_rw_col_repair_gets_single_col_remap(tmp_path: Path)
         "u_repair_remap0", "u_repair_remap1", "u_repair_remap_col"}
 
 
-def test_multi_port_tester_driven_redundancy_is_left_unenumerated(tmp_path: Path) -> None:
-    # No template branch exists for this combination -- report no remap rather than guess.
-    cfg = _config(num_spare_rows=1, num_spare_cols=0)
-    cfg.update(algo="march-2rw", algo_dir="march_2rw", algo_top_module="march_2rw_top", normalized_ports=P2RW)
-    assert set(_by_path(_manifest(cfg, tmp_path))) == {"u_sram", "u_algo_top"}
+@pytest.mark.parametrize(("algo", "ports", "col_remaps"), [
+    ("march-2rw", P2RW, {"u_repair_remap_col0", "u_repair_remap_col1"}),
+    ("march-1r1w", P1R1W, {"u_repair_remap_col"}),
+])
+def test_multi_port_tester_driven_remaps_are_listed(tmp_path: Path, algo, ports, col_remaps) -> None:
+    cfg = _config(num_spare_rows=1, num_spare_cols=1)
+    name = algo.replace("-", "_")
+    cfg.update(algo=algo, algo_dir=name, algo_top_module=f"{name}_top", normalized_ports=ports)
+    paths = _by_path(_manifest(cfg, tmp_path))
+    assert set(paths) == {"u_sram", "u_algo_top", "u_repair_remap0", "u_repair_remap1"} | col_remaps
+    assert paths["u_repair_remap0"]["present_because"] == "redundancy.num_spare_rows"
+    assert paths["u_sram"]["geometry"]["connected_data_width"] == 9
 
 
 def test_shared_bus_generate_loop_instances_per_memory(tmp_path: Path) -> None:
@@ -152,9 +159,37 @@ def test_shared_bus_generate_loop_instances_per_memory(tmp_path: Path) -> None:
     assert manifest["sources"]["wrapper"] == "shared_ctrl_mbist.v"
 
 
+@pytest.mark.parametrize("onchip", [True, False], ids=["self-repair", "tester-driven"])
+@pytest.mark.parametrize(("algo", "ports", "col_remaps"), [
+    ("march-2rw", P2RW, ("u_repair_remap_col0", "u_repair_remap_col1")),
+    ("march-1r1w", P1R1W, ("u_repair_remap_col",)),
+])
+def test_shared_bus_two_port_remaps_per_memory(tmp_path: Path, algo, ports, col_remaps, onchip) -> None:
+    extra = {"onchip_selfrepair": True, "onchip_col_repair": True} if onchip else {}
+    cfg = _config(num_spare_rows=1, num_spare_cols=1, **extra)
+    name = algo.replace("-", "_")
+    cfg.update(algo=algo, algo_dir=name, algo_top_module=f"{name}_top", normalized_ports=ports)
+    paths = _by_path(_manifest(_shared_bus(cfg, "bank0", "bank1"), tmp_path))
+    remaps = {p for p, i in paths.items() if i["category"] == "repair_remap"}
+    names = ("u_repair_remap0", "u_repair_remap1", *col_remaps)
+    if onchip:
+        assert remaps == {f"selfrepair_inst[{i}].{n}" for i in (0, 1) for n in names}
+    else:
+        assert remaps == {f"{n}_{m}" for m in ("bank0", "bank1") for n in names}
+
+
 def test_shared_bus_without_onchip_selfrepair(tmp_path: Path) -> None:
     paths = _by_path(_manifest(_shared_bus(_config(), "bank0"), tmp_path))
     assert set(paths) == {"u_mem_bank0", "u_algo_top"}
+
+
+def test_shared_bus_tester_driven_column_repair_widens_the_data() -> None:
+    # The wrapper wires din_phys to the memory under tester-driven column
+    # repair too, so the stub (and the tb/ model) need the spare lane.
+    cfg = _shared_bus(_config(num_spare_rows=2, num_spare_cols=1), "bank0", "bank1")
+    stub = render_memory_stub(cfg)
+    assert "[8:0] din0" in stub
+    assert "[8:0] dout0" in stub
 
 
 def test_saboteur_output_dir_is_rejected(tmp_path: Path) -> None:

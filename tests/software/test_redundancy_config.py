@@ -461,8 +461,17 @@ def test_redundancy_must_be_a_mapping(tmp_path: Path) -> None:
         _load(tmp_path, {**BASE, "redundancy": [1, 2], "repair_ports": REPAIR_PORTS})
 
 
-def test_redundancy_rejected_for_multi_port(tmp_path: Path) -> None:
+def test_tester_driven_redundancy_is_allowed_on_a_two_port_memory(tmp_path: Path) -> None:
     config = {**BASE, "ports": MULTI_PORTS, "redundancy": {"num_spare_rows": 2}, "repair_ports": REPAIR_PORTS}
+    assert _load(tmp_path, config)["redundancy"]["num_spare_rows"] == 2
+
+
+def test_redundancy_rejected_for_other_port_shapes(tmp_path: Path) -> None:
+    two_readers = {"r0": MULTI_PORTS["r0"], "r1": {**MULTI_PORTS["r0"], "clk": "clk1", "addr": "addr1",
+                                                     "dout": "dout1", "csb": "csb1"},
+                   "w0": {**MULTI_PORTS["w0"], "clk": "clk2", "addr": "addr2", "din": "din2",
+                          "csb": "csb2", "we": "we2"}}
+    config = {**BASE, "ports": two_readers, "redundancy": {"num_spare_rows": 2}, "repair_ports": REPAIR_PORTS}
     with pytest.raises(ConfigError, match="single-port"):
         _load(tmp_path, config)
 
