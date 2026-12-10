@@ -12,10 +12,15 @@ everything that predates the migration.
 
 ## [Unreleased]
 
-**Upgrading:** `wrap-test-access` now needs warptap 0.0.7 (the Nix package and
-dev shell pin it). The inserted TAP drives `tdo` only in Shift-IR and
-Shift-DR and floats it otherwise, as IEEE 1149.1 requires; a testbench of your
-own that samples `tdo` outside the shift states now reads `z`.
+## [0.8.0] - 2026-12-10
+
+**Upgrading from 0.7.0:** `wrap-test-access` now needs warptap 0.0.7 (the Nix
+package and dev shell pin it). The inserted TAP drives `tdo` only in Shift-IR
+and Shift-DR and floats it otherwise, as IEEE 1149.1 requires; a testbench of
+your own that samples `tdo` outside the shift states now reads `z`.
+Configurations that 0.7.0 accepted keep their wrapper ports. The 2D analyzer
+RTL gained two inputs, so regenerate a whole output directory rather than
+copying a new RTL file into an old one.
 
 ### Added
 - Tester-driven repair (`repair_ports:`) on two-port memories (`march-1r1w`,
@@ -58,10 +63,6 @@ own that samples `tdo` outside the shift states now reads `z`.
   with stuck-at and port-coupling faults, which must fail every memory's pass.
 
 ### Fixed
-- `topology: shared-bus` with tester-driven column repair (`repair_ports:`
-  with spare columns): the blackbox stub and the `tb/` memory model now have
-  the spare data lane the wrapper connects. Synthesis against that stub no
-  longer drops the spare-column logic.
 - The shared-bus self-repair simulations gave each memory its own defects
   through a defparam module that Icarus never elaborated, so every memory
   kept the fixture's default defect and the "one memory defective, the other
@@ -87,6 +88,14 @@ own that samples `tdo` outside the shift states now reads `z`.
   (nixpkgs has no macOS build), so on macOS those tests skip. UrJTAG drops
   `IJTAG_ACCESS`, which the file names no register for; the network is
   reached through the ICL and PDL.
+
+### Documentation
+- The documentation site is rewritten in four sections: getting started, user
+  guide, reference and developer guide. A tutorial builds the three-memory
+  self-repairing sky130 subsystem, and a new reference page describes the
+  report formats. The introduction, flow, demo, challenges, advanced-guide and
+  OpenROAD macro-integration pages are gone; their current content is merged
+  into the others.
 
 ## [0.7.0] - 2026-11-28
 

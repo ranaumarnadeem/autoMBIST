@@ -7,7 +7,7 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-Nothing: everything on `main` is in 0.7.0.
+Nothing: everything on `main` is in 0.8.0.
 
 ## Diagnosis & yield analysis (milestone 4, released in 0.4.0) — still open
 
