@@ -15,7 +15,10 @@ they do.
 ## Requirements
 
 - warptap 0.0.7 or later. The Nix package (`nix run`) and the dev shell build the
-  release `flake.lock` pins. An older warptap is refused with the version it needs.
+  release `flake.lock` pins. autoMBIST does not check the version when it runs,
+  so an older warptap that has every option it uses is not refused: 0.0.5, for
+  one, runs and writes an `AccessLink` that names only the first SIB.
+  `autombist doctor` prints the installed version.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
   shell provide them.
 

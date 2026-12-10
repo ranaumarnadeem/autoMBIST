@@ -120,8 +120,8 @@ Rules across keys:
   on the `w` port.
 - `num_spare_cols` above 0 with `onchip_selfrepair: true` needs
   `onchip_col_repair: true`.
-- A two-port memory takes a `redundancy:` block only with
-  `onchip_selfrepair: true`.
+- A two-port memory takes a `redundancy:` block only with the port shape of
+  `march-1r1w` (`r` + `w`) or `march-2rw` (two `rw` ports).
 
 ## repair_ports
 

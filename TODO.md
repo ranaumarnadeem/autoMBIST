@@ -27,13 +27,8 @@ Documented in `docs/source/yield-analysis.md`.
 
 Every redundancy feature (on-chip self-repair with its diagnosis log, spare
 retry, deferred analyzer and persisted signature; tester-driven repair) and
-`--test` are wired per memory under `topology: shared-bus`, and two-port
-memories share the bus for the BIST. Still refused, each its own
-separately-scoped follow-up:
-- Redundancy with two-port memories on a shared bus (the per-port remaps of
-  the multi-port body are not instantiated per memory).
-- `--test` with two-port memories on a shared bus (the multi-port saboteur
-  is not instantiated per memory).
+`--test` are wired per memory under `topology: shared-bus`, for single-port and
+two-port memories. Not built:
 - A hierarchical controller-of-controllers orchestrator built on top of
   the shared-bus controller (the "pattern 2" case from the original
   shared/hierarchical scoping doc — deliberately not started before the

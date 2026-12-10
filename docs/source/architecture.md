@@ -72,8 +72,8 @@ flowchart LR
    validated here. Every rule is in {doc}`configuration`.
 2. `generate_from_config` checks what depends on the run's options: the port
    shape against `--algo`, `--fault-type port-coupling` against the port
-   shape, and the combinations it refuses (redundancy with `--test`; two-port
-   memories with redundancy or `--test` on a shared bus).
+   shape, and the combinations it refuses (redundancy with `--test`, and
+   on-chip repair options with an algorithm that does not support them).
 3. With `--test`, `fault_gen.py` writes random fault masks under `faults/`, and
    the saboteur template renders `<memory_name>_saboteur.v`, a stand-in for the
    memory that applies them, plus a `Makefile` for the fault simulation.
@@ -111,7 +111,9 @@ Both bodies instantiate the algorithm's top module as `u_algo_top` and put a
 `test_mode` mux between the functional ports and the controller. Code both
 bodies need is in macros at the top of the file: `selfrepair_instances()` (the
 on-chip analyzer, diagnosis log and self-repair controller),
-`shb_state_decls()` and `shb_sequencer_ff()` (the shared-bus sequencer). The
+`shb_state_decls()` and `shb_sequencer_ff()` (the shared-bus sequencer), the
+`shb_selfrepair_*` macros (per-memory self-repair under shared-bus) and
+`shb_two_port_remaps()` (a two-port memory's remaps under shared-bus). The
 `has_*` flags at the top of the file derive every feature gate from the
 configuration once.
 
