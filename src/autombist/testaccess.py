@@ -144,6 +144,31 @@ def network_access(choice: str = DEFAULT_ACCESS_INSTRUCTION) -> NetworkAccess:
     return NetworkAccess("IJTAG_ACCESS", OPCODE_IJTAG_ACCESS, DEFAULT_IR_WIDTH)
 
 
+#: The oldest warptap autoMBIST works with. An older one can accept every keyword used
+#: here and write other output (0.0.5's ICL ``AccessLink`` names only the first SIB), or
+#: wrong output (``to_stil`` up to 0.0.3 compared TDO after the rising TCK edge), so
+#: nothing else would stop the run.
+MIN_WARPTAP = (0, 0, 7)
+_MIN_WARPTAP_TEXT = ".".join(map(str, MIN_WARPTAP))
+
+
+def warptap_version_problem() -> str | None:
+    """Why the installed warptap is too old, or ``None`` if it is not (or if warptap
+    isn't installed at all, which :func:`_require_warptap` reports by itself)."""
+    try:
+        import warptap
+    except ImportError:
+        return None
+    found = getattr(warptap, "__version__", "")
+    version = tuple(int(n) for n in re.findall(r"\d+", found)[:3])
+    if version and version < MIN_WARPTAP:
+        return (
+            f"test access needs warptap {_MIN_WARPTAP_TEXT} or later (installed: {found}) -- "
+            "upgrade warptap, or use the Nix package or dev shell, which pin one"
+        )
+    return None
+
+
 def _require_warptap() -> None:
     if _warptap_insert_test_access is None:
         raise TestAccessUnavailable(
@@ -151,6 +176,9 @@ def _require_warptap() -> None:
             "an optional capability: the Nix package (`nix run`) and dev shell (`nix develop`) "
             f"both include it. Import error was: {_WARPTAP_IMPORT_ERROR}"
         )
+    problem = warptap_version_problem()
+    if problem is not None:
+        raise TestAccessUnavailable(problem)
 
 
 def classify_test_access_ports(
@@ -405,7 +433,7 @@ _NO_BSDL_SUPPORT = (
 _NO_HARDENING_SUPPORT = (
     "the installed warptap cannot harden the inserted network (TCK synchronizers on the "
     "status reads, the chip-reset clear on the control writes, the IJTAG_ACCESS "
-    "instruction) -- it needs warptap 0.0.4 or later, like the one the Nix dev shell pins"
+    f"instruction) -- it needs warptap {_MIN_WARPTAP_TEXT} or later, like the one the Nix dev shell pins"
 )
 
 

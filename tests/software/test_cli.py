@@ -474,12 +474,12 @@ def _warptap_row(monkeypatch, version: str | None) -> tuple[str, ...]:
 
 
 def test_doctor_reports_warptap_and_its_version(monkeypatch) -> None:
-    assert _warptap_row(monkeypatch, "0.0.5") == ("warptap (python)", "OK", "wrap-test-access", "0.0.5")
+    assert _warptap_row(monkeypatch, "0.0.7") == ("warptap (python)", "OK", "wrap-test-access", "0.0.7")
 
 
-def test_doctor_warns_on_a_warptap_too_old_for_stil(monkeypatch) -> None:
-    status, detail = _warptap_row(monkeypatch, "0.0.3")[1::2]
-    assert status == "WARN" and "0.0.4 or later" in detail
+def test_doctor_warns_on_a_warptap_too_old_for_test_access(monkeypatch) -> None:
+    status, detail = _warptap_row(monkeypatch, "0.0.6")[1::2]
+    assert status == "WARN" and "needs 0.0.7 or later" in detail
 
 
 def test_doctor_reports_warptap_missing(monkeypatch) -> None:

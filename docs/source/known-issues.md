@@ -69,10 +69,6 @@ Other limits of the generated RTL:
 
 ## Test access
 
-- `wrap-test-access` does not check warptap's version. An older release that
-  has every option it uses, such as 0.0.5, runs and writes an `AccessLink` that
-  names only the first SIB. Use 0.0.7 or later; `autombist doctor` shows the
-  installed one.
 - No tool available elaborates an ICL `AccessLink`, so the one written is
   checked against the grammar and published examples only.
 - The BSDL describes a TAP with no boundary register. `IJTAG_ACCESS` has no

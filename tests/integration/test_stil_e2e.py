@@ -10,7 +10,7 @@ The checks that give it teeth:
     than the BIST fails the bist_done compare;
   * it declares every pin of the wrapped top, outputs as Out.
 
-Skips without warptap 0.0.4 (earlier to_stil compares TDO after the edge), Yosys or
+Skips without warptap 0.0.7, Yosys or
 Icarus Verilog; the Semi-ATE-STIL check also needs that parser, which the Nix dev shell (and so CI) includes.
 """
 from __future__ import annotations
@@ -25,7 +25,8 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
-from autombist.jtag_bist import _bit_names, parse_netlist_ports, stil_support_problem
+from autombist.jtag_bist import _bit_names, parse_netlist_ports
+from autombist.testaccess import warptap_version_problem
 
 from stil_replay import replay_stil
 
@@ -35,12 +36,12 @@ def _stil_ready() -> bool:
         import warptap  # noqa: F401
     except ImportError:
         return False
-    return stil_support_problem() is None
+    return warptap_version_problem() is None
 
 
 pytestmark = pytest.mark.skipif(
     not _stil_ready() or any(shutil.which(t) is None for t in ("yosys", "iverilog", "vvp")),
-    reason="needs warptap 0.0.4 or later plus yosys and Icarus Verilog on PATH (Linux/WSL only)",
+    reason="needs warptap 0.0.7 or later plus yosys and Icarus Verilog on PATH (Linux/WSL only)",
 )
 
 runner = CliRunner()

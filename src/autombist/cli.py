@@ -1090,12 +1090,6 @@ def _wrap_test_access(
             _fail("--stil-clk-period-ns sets the STIL's clock period and needs --emit-stil")
         if not math.isfinite(stil_clk_period_ns) or stil_clk_period_ns <= 0:
             _fail(f"--stil-clk-period-ns must be a finite number > 0, got {stil_clk_period_ns}")
-    if emit_stil:
-        from autombist.jtag_bist import stil_support_problem
-
-        problem = stil_support_problem()
-        if problem is not None:
-            _fail(problem)
 
     legacy_flags = onchip_selfrepair or onchip_repair_persistence or onchip_diagnosis
     base_manifest = None
@@ -2252,17 +2246,18 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
     which_row("magic", "macro-signoff")
     which_row("netgen", "macro-signoff")
 
-    from .jtag_bist import stil_support_problem
+    from .testaccess import MIN_WARPTAP, warptap_version_problem
 
     try:
         import warptap
     except ImportError:
         rows.append(("warptap (python)", "MISSING", "wrap-test-access", "not importable -- in the Nix shell or package"))
     else:
-        stil_problem = stil_support_problem()
+        too_old = warptap_version_problem() is not None
+        floor = ".".join(map(str, MIN_WARPTAP))
         rows.append((
-            "warptap (python)", "WARN" if stil_problem else "OK", "wrap-test-access",
-            f"{warptap.__version__}" + (" -- --emit-stil needs 0.0.4 or later" if stil_problem else ""),
+            "warptap (python)", "WARN" if too_old else "OK", "wrap-test-access",
+            f"{warptap.__version__}" + (f" -- wrap-test-access needs {floor} or later" if too_old else ""),
         ))
 
     tcl_ok = _tcl_available()

@@ -292,11 +292,6 @@ def render_jtag_testbench(
 
 # --- STIL (IEEE 1450) -----------------------------------------------------------
 
-#: warptap's ``to_stil`` up to 0.0.3 compared TDO after the rising TCK edge, so on
-#: warptap's own TAP every compare checked the next bit (shown by replaying such a
-#: file against the RTL); 0.0.4 fixed it and added the pin declarations and the
-#: ``SetPins`` reset lead-in used here.
-STIL_MIN_WARPTAP = (0, 0, 4)
 #: The functional clock's period when none is given. Nothing in the RTL says what it
 #: may be, so this is an assumption, and the CLI says so when it applies it.
 DEFAULT_STIL_CLK_PERIOD_NS = 100.0
@@ -313,23 +308,6 @@ class StilTiming:
 
     tck_period_ns: float
     clk_period_ns: float
-
-
-def stil_support_problem() -> str | None:
-    """Why the installed warptap can't write the STIL, or ``None`` if it can (or if
-    warptap isn't installed at all, which ``wrap-test-access`` reports by itself)."""
-    try:
-        import warptap
-    except ImportError:
-        return None
-    version = tuple(int(n) for n in re.findall(r"\d+", warptap.__version__)[:3])
-    if version < STIL_MIN_WARPTAP:
-        return (
-            f"the STIL needs warptap 0.0.4 or later (installed: {warptap.__version__}): up to "
-            "0.0.3 its to_stil compares TDO after the rising TCK edge, so every compare checks "
-            "the next bit"
-        )
-    return None
 
 
 def _bit_names(port: NetlistPort) -> list[str]:
@@ -367,9 +345,6 @@ def render_stil(
     TRST is low, which a TRST that is low from the start needs), then released, then
     Run-Test/Idle. Every pin of the wrapped top is declared. ``access``, the instruction
     ``ops`` load to select the network, is named in the header."""
-    problem = stil_support_problem()
-    if problem is not None:
-        raise TestbenchError(problem)
     import warptap
     from warptap.tap_fsm import TapState
     from warptap.tap_ir import GotoState, PulsePin, SetPins

@@ -15,7 +15,7 @@ everything that predates the migration.
 ## [0.8.0] - 2026-12-10
 
 **Upgrading from 0.7.0:** `wrap-test-access` now needs warptap 0.0.7 (the Nix
-package and dev shell pin it). The inserted TAP drives `tdo` only in Shift-IR
+package and dev shell pin it) and refuses an older one. The inserted TAP drives `tdo` only in Shift-IR
 and Shift-DR and floats it otherwise, as IEEE 1149.1 requires; a testbench of
 your own that samples `tdo` outside the shift states now reads `z`.
 Configurations that 0.7.0 accepted keep their wrapper ports. The 2D analyzer
@@ -72,9 +72,11 @@ copying a new RTL file into an old one.
 - `wrap-test-access` works in the packaged CLI (`nix run`). The package now
   builds warptap from the source `flake.lock` pins, as the dev shell already
   used; before, it reported warptap as not installed. `autombist doctor` lists
-  warptap and its version, and warns when it is too old for `--emit-stil`.
+  warptap and its version, and warns when it is too old.
 
 ### Changed
+- `wrap-test-access` refuses a warptap older than 0.0.7. An older one could run
+  and write other output: 0.0.5's `AccessLink` names only the first SIB.
 - The ICL `AccessLink` lists every top-level SIB, not only the first, and the
   top module around it declares no TAP ports (warptap 0.0.7).
 - CI now checks the STIL `wrap-test-access --emit-stil` writes with an

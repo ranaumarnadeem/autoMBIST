@@ -15,10 +15,8 @@ they do.
 ## Requirements
 
 - warptap 0.0.7 or later. The Nix package (`nix run`) and the dev shell build the
-  release `flake.lock` pins. autoMBIST does not check the version when it runs,
-  so an older warptap that has every option it uses is not refused: 0.0.5, for
-  one, runs and writes an `AccessLink` that names only the first SIB.
-  `autombist doctor` prints the installed version.
+  release `flake.lock` pins. An older warptap is refused with the version it
+  needs; `autombist doctor` prints the installed one.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
   shell provide them.
 
@@ -381,6 +379,5 @@ tools:
 - The STIL has not been run on a tester. The replay simulates what a tester
   would apply.
 - The IDCODE and the TCK limit are placeholders until you set them.
-- `--emit-stil` needs warptap 0.0.4 or later and is refused with an older one.
 - A PDL, vector file or STIL made for a netlist wrapped with the other
   `--access-instruction` does not reach the network. Regenerate them together.

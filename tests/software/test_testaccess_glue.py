@@ -189,7 +189,7 @@ def test_describe_maps_a_typeerror_to_the_missing_feature(fake_warptap, monkeypa
     monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", old_to_bsdl)
     with pytest.raises(TestAccessUnavailable, match="IDCODE"):
         describe_test_access_tap(object(), _root(), idcode_value=CUSTOM, access_instruction="extest")
-    with pytest.raises(TestAccessUnavailable, match="IJTAG_ACCESS.*0.0.4"):  # no ijtag_access_opcode
+    with pytest.raises(TestAccessUnavailable, match="IJTAG_ACCESS.*0.0.7"):  # no ijtag_access_opcode
         describe_test_access_tap(object(), _root())
 
     def old_to_icl(graph, root, *, include_access_link):  # an older to_icl: no bsdl_entity_name
@@ -197,7 +197,7 @@ def test_describe_maps_a_typeerror_to_the_missing_feature(fake_warptap, monkeypa
 
     monkeypatch.setattr(sys.modules["warptap.icl_emit"], "to_icl", old_to_icl)
     monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", lambda entity, **kwargs: "BSDL")
-    with pytest.raises(TestAccessUnavailable, match="BSDL|0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="BSDL|0.0.7"):
         describe_test_access_tap(object(), _root(), access_instruction="extest")
 
 
@@ -206,14 +206,14 @@ def test_describe_maps_an_icl_without_ijtag_access_to_the_version_it_needs(fake_
         return "ICL"
 
     monkeypatch.setattr(sys.modules["warptap.icl_emit"], "to_icl", to_icl_0_0_3)
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         describe_test_access_tap(object(), _root())
 
 
 def test_a_warptap_without_the_ijtag_access_opcode_is_refused(fake_warptap) -> None:
     del sys.modules["warptap.tap_model"].OPCODE_IJTAG_ACCESS
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         testaccess.network_access()
     assert testaccess.network_access("extest") == testaccess.NetworkAccess("EXTEST", 0, 4)
 
@@ -223,6 +223,25 @@ def test_describe_needs_warptap_installed(monkeypatch) -> None:
 
     with pytest.raises(TestAccessUnavailable, match="warptap is not installed"):
         describe_test_access_tap(object(), _root())
+
+
+@pytest.mark.parametrize(("version", "ok"), [("0.0.3", False), ("0.0.5", False), ("0.0.6", False),
+                                             ("0.0.7", True), ("0.0.10", True), ("0.1.0", True)])
+def test_warptap_older_than_0_0_7_is_refused(fake_warptap, version: str, ok: bool) -> None:
+    sys.modules["warptap"].__version__ = version
+
+    if ok:
+        assert testaccess.warptap_version_problem() is None
+        tap_facts()
+    else:
+        with pytest.raises(TestAccessUnavailable, match=f"0.0.7 or later .installed: {version}"):
+            tap_facts()
+
+
+def test_without_warptap_the_version_check_leaves_the_message_to_wrapping(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "warptap", None)  # `import warptap` raises ImportError
+
+    assert testaccess.warptap_version_problem() is None
 
 
 # --- tap_facts -----------------------------------------------------------------
@@ -304,7 +323,7 @@ def test_wrap_maps_a_chip_reset_typeerror_to_the_version_it_needs(fake_warptap, 
     monkeypatch.setattr(testaccess, "_warptap_insert_test_access", insert, raising=False)
     monkeypatch.setattr(testaccess, "build_instrument_specs", lambda ports, **kw: [])
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         wrap_test_access(["a.v"], "x")
 
 
@@ -394,7 +413,7 @@ def test_every_status_read_and_no_control_write_is_synchronized(fake_specs) -> N
 def test_a_warptap_without_capture_sync_is_refused_with_the_version_it_needs(fake_specs, monkeypatch) -> None:
     monkeypatch.setattr(testaccess, "InstrumentSpec", _OldSpec)
 
-    with pytest.raises(TestAccessUnavailable, match="0.0.4"):
+    with pytest.raises(TestAccessUnavailable, match="0.0.7"):
         testaccess.build_instrument_specs(PORTS)
     # without the synchronizers it asks nothing an older warptap lacks
     assert len(testaccess.build_instrument_specs(PORTS, capture_sync=False)) == 2

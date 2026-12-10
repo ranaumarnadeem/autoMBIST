@@ -14,7 +14,7 @@ is for, shown in simulation of the wrapped RTL against the same netlist wrapped 
 Each pattern is written as STIL and replayed literally (stil_replay.py), so it can pulse
 rst_n part-way through and switch instructions, which the .vec format cannot.
 
-Skips without warptap 0.0.4, Yosys or Icarus Verilog.
+Skips without warptap 0.0.7, Yosys or Icarus Verilog.
 """
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
-from autombist.jtag_bist import SYSTEM_CLOCK, PdlStep, StilTiming, parse_netlist_ports, render_stil, stil_support_problem
+from autombist.jtag_bist import SYSTEM_CLOCK, PdlStep, StilTiming, parse_netlist_ports, render_stil
 from autombist.manifest import synthesis_sources
-from autombist.testaccess import network_access, test_access_kwargs_from_config, wrap_test_access
+from autombist.testaccess import network_access, test_access_kwargs_from_config, warptap_version_problem, wrap_test_access
 from autombist.testbench import bist_cycle_bound
 
 from stil_replay import replay_stil
@@ -40,12 +40,12 @@ def _ready() -> bool:
         import warptap  # noqa: F401
     except ImportError:
         return False
-    return stil_support_problem() is None
+    return warptap_version_problem() is None
 
 
 pytestmark = pytest.mark.skipif(
     not _ready() or any(shutil.which(t) is None for t in ("yosys", "iverilog", "vvp")),
-    reason="needs warptap 0.0.4 or later plus yosys and Icarus Verilog on PATH (Linux/WSL only)",
+    reason="needs warptap 0.0.7 or later plus yosys and Icarus Verilog on PATH (Linux/WSL only)",
 )
 
 runner = CliRunner()

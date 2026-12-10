@@ -330,7 +330,7 @@ autombist wrap-test-access --source FILE ... --top MODULE [OPTIONS]
 | `--onchip-repair-persistence` | off | Without `--config`: also wrap `repair_load`/`repair_load_done`. Refused with `--config` |
 | `--onchip-diagnosis` | off | Without `--config`: also wrap `diag_overflow`. Refused with `--config` |
 | `--emit-icl` | off | Also write the ICL and the BSDL |
-| `--emit-stil` | off | Also write the `run_mbist` pattern as IEEE 1450 STIL. Needs `--config`, `--manifest` or `--bist-cycles`, and warptap 0.0.4 or later |
+| `--emit-stil` | off | Also write the `run_mbist` pattern as IEEE 1450 STIL. Needs `--config`, `--manifest` or `--bist-cycles` |
 | `--bist-cycles INTEGER` | autoMBIST's bound for the config | Length in clk cycles of the BIST run loop in the PDL, vectors and testbench |
 | `--tck-max-freq-mhz FLOAT` | `10` (an assumption) | Maximum TCK frequency, written in the BSDL and used for the STIL's TCK period |
 | `--stil-clk-period-ns FLOAT` | `100` (an assumption) | Functional clock period in the STIL |
@@ -475,7 +475,7 @@ autombist macro-signoff sky130_sram_32b256w --show-command
 
 List the external tools autoMBIST uses and whether each is found: make,
 iverilog, cocotb, verilator, yosys, nix, bash, magic, netgen, tkinter/Tcl,
-warptap (with its version; WARN below 0.0.4) and `FAULTFLOW_HOME`. Each row
+warptap (with its version; WARN below 0.0.7) and `FAULTFLOW_HOME`. Each row
 names the commands the tool is needed for. Takes no options and always exits 0.
 
 ```bash
