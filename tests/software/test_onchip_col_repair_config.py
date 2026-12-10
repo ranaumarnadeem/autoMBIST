@@ -145,6 +145,8 @@ def test_onchip_col_repair_works_for_all_five_algos(tmp_path: Path) -> None:
         ("march-x", "march_x_top"),
         ("mats-plus", "mats_plus_top"),
         ("checkerboard", "checkerboard_top"),
+        ("march-ss", "march_ss_top"),
+        ("march-c-plus", "march_c_plus_top"),
     ):
         text = _render(tmp_path, _onchip_col_repair(), f"col_repair_{algo}", algo=algo)
         assert "onchip_2d_repair_analyzer #(" in text

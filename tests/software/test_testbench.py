@@ -125,6 +125,8 @@ def test_a_test_build_compiles_its_saboteur_too(tmp_path: Path) -> None:
         ({**BASE, "algo": "march-c", "read_latency": 2}, 16 * 30 + 3),
         ({**BASE, "algo": "march-raw"}, 16 * 36 + 3),
         ({**BASE, "algo": "mats-plus", "read_latency": 0}, 16 * 10 + 3),
+        ({**BASE, "algo": "march-ss"}, 16 * 57 + 3),
+        ({**BASE, "algo": "march-c-plus"}, 16 * 37 + 3),
         ({**SHARED_BUS, "algo": "march-c"}, 2 * (16 * 25 + 3)),
         # spare rows aren't in the BIST's address space
         ({**SELF_REPAIR, "algo": "march-c"}, 16 * 25 + 3),

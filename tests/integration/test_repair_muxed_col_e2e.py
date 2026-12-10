@@ -64,7 +64,7 @@ PORTS = {
 
 # sram_spares_muxed_col.v's defect: bit 1 of word column 2, both physical rows.
 BITLINE = {(2, 1), (6, 1)}
-COL_SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard"]
+COL_SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"]
 
 
 def _config(memory_name: str, redundancy: dict, *, read_latency: int = 1,

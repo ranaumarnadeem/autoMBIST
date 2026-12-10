@@ -78,7 +78,7 @@ Keys other than `type` and the type's roles are ignored.
 
 | `--algo` | Ports |
 |---|---|
-| `march-c`, `march-raw`, `march-x`, `mats-plus`, `checkerboard` | exactly 1, any type |
+| `march-c`, `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard` | exactly 1, any type |
 | `march-1r1w` | one `r` and one `w` |
 | `march-2rw` | two `rw`; the first is port 0 |
 

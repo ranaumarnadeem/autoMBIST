@@ -39,10 +39,10 @@ from autombist.algo_rtl_gen import render_algo_table  # noqa: E402
 
 PROBE_SV = REPO_ROOT / "tests" / "hardware" / "algo_table_equiv_probe.sv"
 
-# Every algorithm present in BOTH subsystems: a .alg spec and a hand-written
-# RTL table. march_raw/march_1r1w/march_2rw have RTL but no .alg; march_ss and
-# march_b have .alg but exceed the FSM's op_step width (see algo_rtl_gen's
-# MAX_RTL_OPS), so neither set can be compared here.
+# Every algorithm with a .alg spec and a hand-written RTL table.
+# march_raw/march_1r1w/march_2rw have RTL but no .alg; march_ss's and
+# march_c_plus's tables are rendered from their .alg (checked in
+# tests/software/test_sp_controller_gen.py), so there is nothing to compare.
 BOTH = ["march_c", "march_x", "mats_plus"]
 
 

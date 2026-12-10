@@ -131,6 +131,8 @@ RTL_ALGORITHMS: dict[str, str] = {
     "march-x": "march_x",
     "mats-plus": "mats_plus",
     "checkerboard": "checkerboard",
+    "march-ss": "march_ss",
+    "march-c-plus": "march_c_plus",
 }
 RTL_ALGORITHM_LIST = ", ".join(RTL_ALGORITHMS)
 

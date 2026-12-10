@@ -4,8 +4,8 @@ This is the bridge between the project's two subsystems. Research mode parses
 ``.alg`` files (:mod:`autombist.alg_spec`) and drives a simulation engine; the
 classic MBIST path uses hand-written SystemVerilog, one directory per algorithm.
 Every algorithm added to the classic self-repair path so far has needed a fresh
-hand-written FSM -- which is why ``march_ss``/``march_b`` exist only as ``.alg``
-and ``march_raw``/``march_1r1w``/``march_2rw`` only as RTL.
+hand-written FSM -- which is why ``march_raw``/``march_1r1w``/``march_2rw`` exist
+only as RTL.
 
 What makes the bridge possible: ``<algo>_algo.sv`` is a PURE COMBINATIONAL
 LOOKUP, ``(phase, op_step) -> (phase_dir_up, do_read, do_write, expected_data,
@@ -23,8 +23,8 @@ dependency -- this imports ``alg_spec`` and nothing imports it back.
 Scope: this module renders the algorithm TABLE only. It deliberately does not
 touch ``_fsm.sv``, ``_top.sv``, ``copy_mbist_rtl``, or the CLI, so no table it renders
 is wired into any build and every hardened design keeps its checked-in
-RTL. The FSM constraints in :data:`MAX_RTL_ELEMENTS`/:data:`MAX_RTL_OPS` are
-what currently keep March SS and March B off the classic path.
+RTL. :data:`MAX_RTL_ELEMENTS`/:data:`MAX_RTL_OPS` bound what the single-port
+FSM can address.
 """
 from __future__ import annotations
 
@@ -40,13 +40,13 @@ __all__ = [
     "resolve_directions",
 ]
 
-# Limits imposed by the EXISTING single-port FSM's port widths, not by the .alg
-# grammar (which allows MAX_ELEMENTS=16 / MAX_OPS=8): `_fsm.sv` declares
-# `phase` as [2:0] and drives `op_step` from a register at most 2 bits wide.
-# Rendering past these would produce a table the FSM cannot address, so
-# render_algo_table refuses rather than emit silently-unreachable arms.
+# Limits of the single-port FSM's port widths, not of the .alg grammar (which
+# allows MAX_ELEMENTS=16 / MAX_OPS=8): `_fsm.sv` declares `phase` as [2:0] and
+# drives `op_step` from a register at most 3 bits wide. Rendering past these
+# would produce a table the FSM cannot address, so render_algo_table refuses
+# rather than emit silently-unreachable arms.
 MAX_RTL_ELEMENTS = 8    # phase is [2:0]
-MAX_RTL_OPS = 4         # op_step is [1:0]
+MAX_RTL_OPS = 8         # op_step is at most [2:0]
 
 _OP_R0, _OP_R1, _OP_W0, _OP_W1 = 0, 1, 2, 3
 
@@ -97,7 +97,7 @@ def _validate(spec: AlgSpec) -> None:
             raise AlgoRtlError(
                 f"'{spec.name}' element {index} has {len(element.ops)} ops, but the "
                 f"classic-path FSM addresses at most {MAX_RTL_OPS} (its `op_step` "
-                "register is 2 bits). Widening that is an FSM-side change, not a "
+                "register is at most 3 bits). Widening that is an FSM-side change, not a "
                 "table-side one"
             )
 
@@ -124,7 +124,13 @@ def _op_body(op: int, is_last: bool, indent: str) -> str:
     return "\n".join(indent + line for line in lines)
 
 
-def _element_arm(index: int, element, direction: int, comment: str) -> str:
+def _op_step_bits(spec: AlgSpec) -> int:
+    """The table's ``op_step`` port width: 2, as every table with elements of at
+    most four ops has always had, and 3 for a longer element."""
+    return 3 if max(len(element.ops) for element in spec.elements) > 4 else 2
+
+
+def _element_arm(index: int, element, direction: int, comment: str, op_step_bits: int) -> str:
     """One `case (phase)` arm. Single-op elements assign flat; multi-op elements
     nest a `case (op_step)`, the shape march_raw_algo.sv already uses -- emitted
     uniformly for every multi-op element rather than matching each hand-written
@@ -146,7 +152,7 @@ def _element_arm(index: int, element, direction: int, comment: str) -> str:
     last_index = len(element.ops) - 1
     for op_index, op in enumerate(element.ops):
         is_last = op_index == last_index
-        label = "default" if is_last else f"2'd{op_index}"
+        label = "default" if is_last else f"{op_step_bits}'d{op_index}"
         arms.append(f"                    {label}: begin")
         arms.append(_op_body(op, is_last=is_last, indent=" " * 24))
         arms.append("                    end")
@@ -164,9 +170,10 @@ def render_algo_table(spec: AlgSpec, module_name: str | None = None) -> str:
     _validate(spec)
     module_name = module_name or f"{spec.name}_algo"
     directions = resolve_directions(spec)
+    op_step_bits = _op_step_bits(spec)
 
     arms = [
-        _element_arm(index, element, directions[index], element.human())
+        _element_arm(index, element, directions[index], element.human(), op_step_bits)
         for index, element in enumerate(spec.elements)
     ]
     return _render_template(
@@ -175,6 +182,7 @@ def render_algo_table(spec: AlgSpec, module_name: str | None = None) -> str:
             "algo_name": spec.name,
             "length_n": spec.length_n,
             "element_count": len(spec.elements),
+            "op_step_msb": op_step_bits - 1,
             "arms": arms,
         },
         "algo_table_template.sv.j2",

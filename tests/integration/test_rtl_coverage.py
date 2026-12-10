@@ -86,7 +86,8 @@ RECORD_HEADER = """\
 #: Read-latency variants of each algorithm's plain golden case: unit -> (case, overrides).
 LATENCY_VARIANTS: dict[str, tuple[str, dict]] = {
     f"{case}-rl{latency}": (case, {"read_latency": latency})
-    for case in ("march-raw", "march-x", "mats-plus", "checkerboard", "march-1r1w", "march-2rw")
+    for case in ("march-raw", "march-x", "mats-plus", "checkerboard", "march-1r1w", "march-2rw",
+                 "march-ss", "march-c-plus")
     for latency in (0, 2)
 }
 UNITS: dict[str, tuple[str, dict]] = {

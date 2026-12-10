@@ -40,6 +40,8 @@ ALGOS = {
     "march-x": (BASE, "sram_1rw.v"),
     "mats-plus": (BASE, "sram_1rw.v"),
     "checkerboard": (BASE, "sram_1rw.v"),
+    "march-ss": (BASE, "sram_1rw.v"),
+    "march-c-plus": (BASE, "sram_1rw.v"),
     "march-1r1w": ({**BASE, "memory_name": "sram_1r1w_dut", "ports": P1R1W}, "sram_1r1w_dut.v"),
     "march-2rw": ({**BASE, "memory_name": "sram_2rw_dut", "ports": P2RW}, "sram_2rw_dut.v"),
 }
@@ -98,7 +100,8 @@ def test_the_length_model_holds_across_latency_and_topology(tmp_path: Path, extr
 
 @pytest.mark.parametrize(
     ("algo", "stuck_model"),
-    [("march-c", "sram_1rw_stuck_bit.v"), ("march-2rw", "sram_2rw_dut_stuck_bit.v")],
+    [("march-c", "sram_1rw_stuck_bit.v"), ("march-2rw", "sram_2rw_dut_stuck_bit.v"),
+     ("march-ss", "sram_1rw_stuck_bit.v"), ("march-c-plus", "sram_1rw_stuck_bit.v")],
 )
 def test_testbench_fails_a_stuck_bit_memory(tmp_path: Path, algo: str, stuck_model: str) -> None:
     config, _good = ALGOS[algo]
@@ -109,6 +112,22 @@ def test_testbench_fails_a_stuck_bit_memory(tmp_path: Path, algo: str, stuck_mod
 
     assert run.returncode != 0
     assert "MBIST RESULT: FAIL -- bist_fail=1" in run.stdout + run.stderr
+
+
+@pytest.mark.parametrize("read_latency", [0, 2])
+@pytest.mark.parametrize("algo", ["march-ss", "march-c-plus"])
+def test_the_length_model_of_the_long_marches_holds_at_other_latencies(
+    tmp_path: Path, algo: str, read_latency: int,
+) -> None:
+    """Latency 1 is checked above, for every algorithm."""
+    config = {**BASE, "addr_width": 4, "read_latency": read_latency}
+    module_outdir, snapshot = _generate(tmp_path, config, algo)
+
+    run = _run_tb(module_outdir)  # the generated model follows read_latency
+
+    result = RESULT.search(run.stdout)
+    assert run.returncode == 0 and result and result.group(1) == "PASS", run.stdout + run.stderr
+    assert int(result.group(2)) <= bist_cycles(snapshot) <= int(result.group(2)) + 2
 
 
 def test_testbench_times_out(tmp_path: Path) -> None:

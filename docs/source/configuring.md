@@ -139,6 +139,8 @@ The algorithm is a command option, not a config key: pass
 |---|---|---|---|
 | `march-c` (default) | 1 | March C-: ⇕(w0); ⇑(r0,w1); ⇑(r1,w0); ⇓(r0,w1); ⇓(r1,w0); ⇕(r0) | 10n |
 | `march-raw` | 1 | ⇑(w0); ⇑(r0,w1,r1); ⇑(r1,w0,r0); ⇓(w0); ⇓(r0,w1,r1); ⇓(r1,w0,r0): every write read back at once | 14n |
+| `march-c-plus` | 1 | March C+: ⇕(w0); ⇑(r0,w1,r1); ⇑(r1,w0,r0); ⇓(r0,w1,r1); ⇓(r1,w0,r0); ⇕(r0) | 14n |
+| `march-ss` | 1 | March SS: ⇕(w0); ⇑(r0,r0,w0,r0,w1); ⇑(r1,r1,w1,r1,w0); ⇓(r0,r0,w0,r0,w1); ⇓(r1,r1,w1,r1,w0); ⇕(r0) | 22n |
 | `march-x` | 1 | ⇕(w0); ⇑(r0,w1); ⇓(r1,w0); ⇕(r0) | 6n |
 | `mats-plus` | 1 | MATS+: ⇕(w0); ⇑(r0,w1); ⇓(r1,w0) | 5n |
 | `checkerboard` | 1 | ⇕(wc); ⇑(rc,wcb); ⇓(rcb,wc); ⇕(rc), where `c` sets every bit of a word to its address's lowest bit and `cb` is its complement | 6n |
@@ -147,6 +149,12 @@ The algorithm is a command option, not a config key: pass
 
 Data backgrounds are all-zero and all-one words (`checkerboard` excepted).
 Every algorithm supports on-chip self-repair.
+
+`march-c` is the default. `march-ss` is for memories where an escape costs more
+than test time: it adds write disturb and deceptive read faults. Of the 41
+faults in the algo engine's example list, `march-c` detects 20, `march-raw` 28,
+`march-c-plus` 31 and `march-ss` 32. A higher count is not a superset: for
+example `march-c-plus` detects stuck-open cells, which `march-ss` misses.
 
 To compare the fault coverage of algorithms on your memory size before you
 pick one, use the research shell ({doc}`algo-shell-guide`).

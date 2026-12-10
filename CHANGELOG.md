@@ -12,6 +12,14 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+### Added
+- `generate --algo march-ss` (22n) and `--algo march-c-plus` (14n), for
+  single-port memories, with every option the other single-port algorithms
+  take: on-chip self-repair, tester-driven repair, `topology: shared-bus`,
+  `--test` and test access. March SS adds write disturb and deceptive read
+  faults over `march-c`. The controller now runs elements of up to 8
+  operations (it was 4); the RTL of the existing algorithms is unchanged.
+
 ## [0.8.0] - 2026-12-10
 
 **Upgrading from 0.7.0:** `wrap-test-access` now needs warptap 0.0.7 (the Nix

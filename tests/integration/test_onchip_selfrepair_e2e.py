@@ -66,7 +66,7 @@ def _config(memory_name: str, wrapper_module_name: str, num_spare_rows: int) -> 
 # checkerboard_top all stream fail_valid/fail_addr, and the single-port
 # wrapper branch consumes that stream generically -- so every scenario below
 # runs against all five, proving self-repair isn't a march-c-only accident.
-SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard"]
+SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"]
 
 
 def _generate(tmp_path: Path, config: dict, subdir: str, algo: str = "march-c") -> Path:

@@ -103,7 +103,8 @@ The file format is in {doc}`reports`.
 `wrapper_template.j2` is one template with two bodies, chosen by port count:
 
 - the single-port body (`normalized_ports|length == 1`), for `march-c`,
-  `march-raw`, `march-x`, `mats-plus` and `checkerboard`;
+  `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus` and
+  `checkerboard`;
 - the multi-port body, for `march-1r1w` and `march-2rw`, with per-port remaps
   where repair needs them.
 
@@ -127,10 +128,12 @@ Each RTL algorithm is a directory under `rtl/` with three modules:
 | `<algo>_fsm.sv` | Walks the table over every address; issues memory operations, compares reads, streams `fail_valid`, `fail_addr`, `fail_bitmask` |
 | `<algo>_top.sv` | Renames the FSM's memory bus to OpenRAM-style pins |
 
-For the five single-port algorithms, `_fsm.sv` and `_top.sv` are rendered by
+For the single-port algorithms, `_fsm.sv` and `_top.sv` are rendered by
 `sp_controller_gen.py` from `templates/sp_controller_fsm.sv.j2` and
 `templates/sp_controller_top.sv.j2`, reading the phase count, phase directions
 and use of `addr_lsb` from the table. The rendered files are checked in. The
+tables of `march_ss` and `march_c_plus` are themselves rendered from their
+`.alg` files by `algo_rtl_gen.py`. The
 two-port controllers (`march_1r1w`, `march_2rw`) are hand-written.
 
 The repair modules beside them are shared by every algorithm:

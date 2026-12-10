@@ -307,6 +307,11 @@ redundancy:
   onchip_analyzer: deferred
 ```
 
+The repair found depends on the order of the failing reads. In the Python model
+of the analyzer, `march-ss` repairs the same stuck-at fail maps as `march-c`,
+while `march-raw` and `march-c-plus` repair somewhat fewer in `greedy` mode when
+spares are tight.
+
 Share of repairable fail maps each mode repairs, from the Python model of
 the analyzer (`autombist.yieldsim.onchip_model`), march-c, defects drawn from
 Ohler et al.'s mix d2:

@@ -46,6 +46,8 @@ _CYCLES_PER_ADDRESS: dict[str, tuple[int, int]] = {
     "march-x": (12, 3),
     "mats-plus": (10, 2),
     "checkerboard": (12, 3),
+    "march-ss": (44, 13),
+    "march-c-plus": (28, 9),
     "march-1r1w": (12, 5),
     "march-2rw": (12, 3),
 }

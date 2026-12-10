@@ -55,7 +55,8 @@ def test_plain_shared_bus_wrapper_actually_simulates(tmp_path: Path) -> None:
     assert "test_mbist.test_clean" in result.stdout
 
 
-@pytest.mark.parametrize(("fault_type", "algo"), [("stuck-at", "march-c"), ("transition-up", "march-raw")])
+@pytest.mark.parametrize(("fault_type", "algo"), [("stuck-at", "march-c"), ("transition-up", "march-raw"),
+                                                  ("stuck-at", "march-ss"), ("transition-up", "march-c-plus")])
 def test_fault_injection_runs_every_memory_as_a_saboteur(tmp_path: Path, fault_type: str, algo: str) -> None:
     """--test under shared-bus: every memory is a saboteur with the same faults.
     For stuck-at the testbench also requires each memory's own pass to fail, so a
@@ -74,6 +75,17 @@ def test_fault_injection_runs_every_memory_as_a_saboteur(tmp_path: Path, fault_t
     metrics = result.report["fault_metrics"]
     assert metrics["injected_faults"] == 4
     assert metrics["detected_faults"] is not None and metrics["detected_faults"] > 0
+
+
+@pytest.mark.parametrize("algo", ["march-ss", "march-c-plus"])
+def test_the_long_marches_simulate_under_shared_bus(tmp_path: Path, algo: str) -> None:
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
+    wrapper_path = generate_from_config(config_path, tmp_path / "out", algo=algo)
+
+    result = run_simulation(wrapper_path.parent, memory_model=fixture_model(wrapper_path.parent))
+    assert result.returncode == 0, result.stdout
+    assert "test_mbist.test_clean" in result.stdout
 
 
 MULTI_PORT = {

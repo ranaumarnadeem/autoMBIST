@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from autombist.alg_spec import resolve_algo
+from autombist.algo_rtl_gen import render_algo_table
 from autombist.generator import _MULTI_PORT_ALGOS, RTL_ALGORITHMS
 from autombist.sp_controller_gen import (
     SINGLE_PORT_ALGOS,
@@ -43,6 +45,15 @@ def test_checked_in_controllers_are_the_rendering() -> None:
     )
 
 
+@pytest.mark.parametrize("algo", ["march_ss", "march_c_plus"])
+def test_a_table_rendered_from_its_alg_file_is_checked_in(algo: str) -> None:
+    path = RTL_DIR / algo / f"{algo}_algo.sv"
+    text = render_algo_table(resolve_algo(algo))
+    if UPDATE:
+        path.write_text(text, encoding="utf-8", newline="\n")
+    assert path.read_text(encoding="utf-8") == text
+
+
 def test_every_rtl_algorithm_is_single_port_or_multi_port() -> None:
     single = {name for name, directory in RTL_ALGORITHMS.items() if directory in SINGLE_PORT_ALGOS}
     assert single | _MULTI_PORT_ALGOS == set(RTL_ALGORITHMS)
@@ -57,6 +68,8 @@ def test_every_rtl_algorithm_is_single_port_or_multi_port() -> None:
         ("march_x", (True, True, False, False), False),
         ("mats_plus", (True, True, False), False),
         ("checkerboard", (True, True, False, False), True),
+        ("march_ss", (True, True, True, False, False, False), False),
+        ("march_c_plus", (True, True, True, False, False, False), False),
     ],
 )
 def test_table_shapes_read_from_the_algo_tables(algo: str, directions: tuple, addr_lsb: bool) -> None:
@@ -93,6 +106,18 @@ def test_out_of_order_arms_are_refused() -> None:
 def test_a_table_without_phase_arms_is_refused() -> None:
     with pytest.raises(ControllerShapeError, match="no `3'dN: begin` arm"):
         read_table_shape("t", "module t_algo; endmodule\n", 1)
+
+
+@pytest.mark.parametrize(("algo", "bits"), [("march_ss", 2), ("march_c", 3), ("march_ss", 1)])
+def test_a_step_register_that_does_not_match_the_op_step_port_is_refused(algo: str, bits: int) -> None:
+    table = (RTL_DIR / algo / f"{algo}_algo.sv").read_text(encoding="utf-8")
+    with pytest.raises(ControllerShapeError, match="step register does not drive"):
+        read_table_shape(algo, table, bits)
+
+
+def test_a_step_register_width_outside_one_to_three_is_refused() -> None:
+    with pytest.raises(ControllerShapeError, match="must be 1, 2 or 3"):
+        read_table_shape("t", _table("1"), 4)
 
 
 def test_all_up_table_renders_a_threshold_at_the_last_phase() -> None:

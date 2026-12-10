@@ -1,6 +1,6 @@
 """Render the single-port algorithms' ``<algo>_fsm.sv`` and ``<algo>_top.sv``.
 
-The five single-port algorithms share one controller (#65): the FSM walks an
+The single-port algorithms share one controller (#65): the FSM walks an
 algorithm's ``<algo>_algo.sv`` table, a pure ``(phase, op_step) -> ops`` lookup,
 over every address, and the top only renames its pins to the OpenRAM ones. The
 copies in ``rtl/`` differed only in module names and in four facts about the
@@ -12,7 +12,8 @@ them. Of the four facts, the phase count and the direction of each phase are rea
 from the table's case arms, and so is whether the table takes ``addr_lsb``. The
 fourth, the op-step register's width, is :data:`SINGLE_PORT_ALGOS`: one bit is
 enough for an algorithm whose longest element has two ops, and a wider register
-is one more flop.
+is one more flop. A table's ``op_step`` port is [1:0], or [2:0] for elements of
+more than four ops.
 
 The rendered files stay checked in, so every build, source list and manifest
 that names them is unchanged; ``tests/software/test_sp_controller_gen.py`` fails
@@ -41,15 +42,17 @@ __all__ = [
     "render_controllers",
 ]
 
-#: Single-port algorithm (its rtl/ directory) -> op-step register width in bits.
-#: The table's ``op_step`` port is always [1:0]; march_raw's three-op elements
-#: need two bits, every other algorithm's elements have at most two ops.
+#: Single-port algorithm (its rtl/ directory) -> op-step register width in bits:
+#: one for elements of up to two ops, two for up to four (march_raw and
+#: march_c_plus have three), three for march_ss's five.
 SINGLE_PORT_ALGOS: dict[str, int] = {
     "march_c": 1,
     "march_raw": 2,
     "march_x": 1,
     "mats_plus": 1,
     "checkerboard": 1,
+    "march_ss": 3,
+    "march_c_plus": 2,
 }
 
 # A phase arm and the phase_dir_up it sets first, e.g.
@@ -60,6 +63,7 @@ _PHASE_ARM = re.compile(
     re.MULTILINE,
 )
 _ADDR_LSB_PORT = re.compile(r"^\s*input\s+logic\s+addr_lsb\b", re.MULTILINE)
+_OP_STEP_PORT = re.compile(r"^\s*input\s+logic\s+\[(\d+):0\]\s*op_step\b", re.MULTILINE)
 
 
 class ControllerShapeError(ValueError):
@@ -86,7 +90,8 @@ class ControllerShape:
 
 def read_table_shape(algo: str, table_sv: str, op_step_bits: int) -> ControllerShape:
     """Read the phase directions and the ``addr_lsb`` port from an
-    ``<algo>_algo.sv`` table's text.
+    ``<algo>_algo.sv`` table's text, and check ``op_step_bits`` against its
+    ``op_step`` port ([1:0] when the text declares none).
 
     The FSM decides where the next phase starts with a threshold
     (``phase <= LAST_UP``) and starts phase 0 at address 0, so the table must
@@ -110,8 +115,16 @@ def read_table_shape(algo: str, table_sv: str, op_step_bits: int) -> ControllerS
             "ascending phases followed by descending ones, which is all the shared FSM's "
             "next-phase lookahead and its start at address 0 can walk"
         )
-    if op_step_bits not in (1, 2):
-        raise ControllerShapeError(f"{algo}: op_step_bits must be 1 or 2 (the table's op_step is [1:0])")
+    if op_step_bits not in (1, 2, 3):
+        raise ControllerShapeError(f"{algo}: op_step_bits must be 1, 2 or 3, not {op_step_bits}")
+    port = _OP_STEP_PORT.search(table_sv)
+    port_bits = int(port.group(1)) + 1 if port else 2
+    # A one-bit register is zero-extended into a [1:0] port.
+    if port_bits != max(2, op_step_bits):
+        raise ControllerShapeError(
+            f"{algo}_algo.sv: op_step is [{port_bits - 1}:0], which a {op_step_bits}-bit step "
+            "register does not drive"
+        )
     return ControllerShape(
         algo=algo,
         directions_up=directions,

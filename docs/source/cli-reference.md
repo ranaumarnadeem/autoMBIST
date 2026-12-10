@@ -78,7 +78,7 @@ autombist generate [OPTIONS]
 | `--seed INTEGER` | none | Seed for the random fault list |
 | `--fault-type TEXT` | `stuck-at` | `stuck-at`, `transition-up`, `transition-down`, or `port-coupling` (`march-1r1w` only; `march-2rw` takes stuck-at and transition only) |
 | `--pulse-width-ns INTEGER` | `2` | Transition-fault pulse width, in clock cycles |
-| `--algo TEXT` | `march-c` | `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard` |
+| `--algo TEXT` | `march-c` | `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`, `march-c-plus` |
 | `--emit-manifest` / `--no-emit-manifest` | `--no-emit-manifest` | Also write `manifest.json`, the synthesis plan for external tools. See {doc}`reports` |
 
 ```bash

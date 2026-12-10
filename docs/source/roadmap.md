@@ -10,8 +10,8 @@ current limits are in {doc}`known-issues`.
 ### MBIST insertion
 
 - Wrapper generation for single-port memories (`march-c`, `march-raw`,
-  `march-x`, `mats-plus`, `checkerboard`) and two-port memories
-  (`march-1r1w`, `march-2rw`), with configurable read latency, write-enable
+  `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard`) and
+  two-port memories (`march-1r1w`, `march-2rw`), with configurable read latency, write-enable
   polarity and port names. See {doc}`configuration` and
   {doc}`multi-port-guide`.
 - A standalone self-checking testbench (`tb/`) with a behavioral memory model,
@@ -77,8 +77,6 @@ All of it is described in {doc}`redundancy`.
 ## Open
 
 - A hierarchical controller of controllers on top of the shared bus.
-- March SS and March B on the RTL path: the controller's element and
-  operation limits keep them algo-engine only.
 - A fuse or NVM model behind the persisted repair signature.
 - Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),
   boundary-scan register insertion, and grading the JTAG-wrapped netlist from
@@ -95,6 +93,9 @@ All of it is described in {doc}`redundancy`.
 - GALPAT: against this fault model it detects no fault the built-in
   algorithms miss.
 - A UVM environment.
+- March B on the RTL path: `march-c-plus` is shorter and detects every fault of
+  the example list that March B does. March B's own claim, linked coupling
+  faults, is not measured by that list.
 
 ## Helping
 

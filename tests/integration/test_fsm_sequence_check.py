@@ -23,7 +23,9 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from autombist.alg_spec import resolve_algo  # noqa: E402
-from autombist.algo_engine import FaultRecord, MemoryParams, run_fsm_campaign  # noqa: E402
+from autombist.algo_engine import (  # noqa: E402
+    FaultRecord, MemoryParams, find_engine_dir, load_fault_list, run_algo_campaign, run_fsm_campaign,
+)
 from autombist.fsm_harness import check_ports, gather_sibling_sources  # noqa: E402
 from autombist.main import app  # noqa: E402
 
@@ -127,6 +129,39 @@ def test_checkerboard_controller_matches_its_own_spec() -> None:
     # checkerboard is 6n; over 16 words that's 96 memory operations.
     assert result.sequence.observed_count == 6 * mem.depth
     assert result.detected == 1
+
+
+@pytest.mark.parametrize(("algo", "length_n", "detected", "targets"), [
+    # what each is chosen for, none of which march_c's own spec detects
+    ("march_ss", 22, 32, ("WDF0", "WDF1", "DRDF0", "DRDF1")),
+    ("march_c_plus", 14, 31, ("DRDF0", "DRDF1", "SOF")),
+])
+def test_long_march_controller_drives_and_detects_what_its_spec_does(
+    algo: str, length_n: int, detected: int, targets: tuple[str, ...],
+) -> None:
+    """The RTL controller must drive exactly its .alg sequence and, over the
+    example fault list, detect the same faults as the algo engine running that
+    .alg -- with march_c missing the target faults, so the gain is real."""
+    top = REPO_ROOT / "rtl" / algo / f"{algo}_top.sv"
+    records = load_fault_list(find_engine_dir() / "faults.example.txt")
+    mem = MemoryParams(addr_width=8, data_width=8, init_val=1)
+    spec = resolve_algo(algo)
+
+    rtl = run_fsm_campaign(
+        mem, gather_sibling_sources(top), check_ports(top.read_text(encoding="utf-8")).module_name,
+        records, expected_spec=spec,
+    )
+    engine = run_algo_campaign(mem, spec, records)
+    march_c = run_algo_campaign(mem, resolve_algo("march_c"), records)
+
+    assert rtl.sequence is not None and rtl.sequence.matches is True, rtl.sequence.message()
+    assert rtl.sequence.observed_count == length_n * mem.depth
+    assert [f.detected for f in rtl.faults] == [f.detected for f in engine.faults]
+    assert rtl.detected == detected
+    by_type = {record.type: i for i, record in enumerate(records)}
+    for fault_type in targets:
+        assert rtl.faults[by_type[fault_type]].detected, fault_type
+        assert not march_c.faults[by_type[fault_type]].detected, fault_type
 
 
 def test_mats_plus_controller_matches_its_own_spec() -> None:

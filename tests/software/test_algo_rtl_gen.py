@@ -3,13 +3,14 @@
 Pure Python, no simulator. The behavioural proof that a rendered table matches
 the hand-written RTL lives in tests/integration/test_algo_table_equivalence.py.
 What is fixed here is the rendering (arm shape, port contract, rejections that
-keep the renderer from emitting RTL the existing FSM cannot drive) -- the
+keep the renderer from emitting RTL the FSM cannot drive) -- the
 direction-RESOLUTION rule itself now lives in alg_spec.py and is pinned in
 tests/software/test_alg_spec.py, since algo_rtl_gen is one of several
 consumers of that rule, not its owner.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -74,7 +75,9 @@ def test_rejects_more_elements_than_the_fsm_can_address() -> None:
 
 
 def test_rejects_more_ops_per_element_than_the_fsm_can_address() -> None:
-    spec = parse_alg("up " + " ".join(["r0"] * (MAX_RTL_OPS + 1)) + "\n", "wide")
+    # the .alg grammar stops at the same number, so build the long element by hand
+    spec = parse_alg("up r0\n", "wide")
+    spec.elements[0].ops.extend([0] * MAX_RTL_OPS)
     with pytest.raises(AlgoRtlError, match="op_step"):
         render_algo_table(spec)
 
@@ -108,14 +111,14 @@ def test_checkerboard_builtin_itself_is_rejected() -> None:
         render_algo_table(resolve_algo("checkerboard"))
 
 
-@pytest.mark.parametrize("algo", ["march_ss", "march_b"])
-def test_research_only_algorithms_are_rejected_with_the_op_step_reason(algo: str) -> None:
-    """March SS (5 ops/element) and March B (6) are exactly why neither can
-    reach the classic self-repair path today. Pinning the reason here means the
-    boundary moves visibly if the FSM's op_step ever widens, rather than these
-    quietly starting to render."""
-    with pytest.raises(AlgoRtlError, match="op_step"):
-        render_algo_table(resolve_algo(algo))
+@pytest.mark.parametrize(("algo", "msb"), [("march_c", 1), ("march_c_plus", 1), ("march_ss", 2), ("march_b", 2)])
+def test_op_step_is_only_as_wide_as_the_longest_element_needs(algo: str, msb: int) -> None:
+    """[1:0] up to four ops, so the tables that predate the wider step render
+    as before; [2:0] for March SS (5 ops/element) and March B (6)."""
+    text = render_algo_table(resolve_algo(algo))
+    assert f"input  logic [{msb}:0]            op_step," in text
+    op_arm_widths = set(re.findall(r"^ {20}(\d)'d\d: begin$", text, re.MULTILINE))
+    assert op_arm_widths == {str(msb + 1)}
 
 
 # --------------------------------------------------------------------------- #
