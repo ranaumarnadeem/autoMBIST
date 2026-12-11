@@ -20,6 +20,17 @@ everything that predates the migration.
   faults over `march-c`. The controller now runs elements of up to 8
   operations (it was 4); the RTL of the existing algorithms is unchanged.
 
+### Fixed
+- The packaged CLI (`nix run`, `nix profile install`) can simulate: `simulate`,
+  `run`, `smoke` and `yield-sweep` failed with `No module named
+  'cocotb_tools'`.
+- The packaged CLI can write the same output twice: a second `generate` or
+  `export_tb`, and `smoke`, failed with `Permission denied`. An output
+  directory written by 0.8.0 can be regenerated.
+- The install instructions work as written: the manual install uses a virtual
+  environment, the `ram-synth` setup sets `OPENRAM_HOME` and installs
+  autoMBIST into OpenRAM's dev shell, and enabling Nix flakes is described.
+
 ## [0.8.0] - 2026-12-10
 
 **Upgrading from 0.7.0:** `wrap-test-access` now needs warptap 0.0.7 (the Nix

@@ -13,7 +13,6 @@ import cmd
 import json
 import os
 import shlex
-import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +48,7 @@ from .cli_render import fault_progress
 from .fault_primitives import FaultPrimitive, FaultPrimitiveError, default_registry, from_dict, validate
 from .fault_ram_gen import conflicting_port_faults, render_and_write
 from .fsm_harness import check_ports, gather_sibling_sources
+from .fsutil import copy_writable
 from .synth_engine import synthesize_alg, synth_verification_faults
 
 # The 37 DSL-covered built-ins' names, for distinguishing "custom" registry
@@ -834,7 +834,7 @@ class AlgoShell(cmd.Cmd):
         two_port = mem.num_ports == 2
         engine, shim = ("march_engine_mp", "openram_shim_mp") if two_port else ("march_engine", "openram_shim")
         for name in (f"{engine}.sv", f"{shim}.sv", "run_campaign.sh"):
-            shutil.copy2(engine_dir / name, outdir / name)
+            copy_writable(engine_dir / name, outdir / name)
         # The session's memory, as the in-process build gets it (compile_engine's
         # -G overrides, _common_plusargs' +INIT): without it the bundle built
         # the engine's own 8x8 default whatever the session used (#53).

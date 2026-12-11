@@ -11,10 +11,10 @@ responsibility ends.
 ## Steps
 
 1. Build the macro with OpenRAM and check it with OpenRAM's own DRC and LVS
-   (`run_drc_lvs: true`, see [Macro signoff](#macro-signoff)):
+   (`run_drc_lvs: true`, see [Macro signoff](#macro-signoff)), in OpenRAM's
+   dev shell, set up as in {doc}`installation`:
 
    ```bash
-   cd OpenRAM && nix develop
    autombist ram-synth --config openram.yml
    ```
 

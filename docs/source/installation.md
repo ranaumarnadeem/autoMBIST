@@ -29,8 +29,15 @@ only.
 
 ## Nix (recommended)
 
-Install [Nix](https://nixos.org/download) with flakes enabled. Two ways to use
-autoMBIST:
+Install [Nix](https://nixos.org/download) with flakes enabled. If `nix` answers
+that the experimental feature `nix-command` is disabled, enable them:
+
+```bash
+mkdir -p ~/.config/nix
+echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
+```
+
+Two ways to use autoMBIST:
 
 ### Run the packaged CLI
 
@@ -39,8 +46,11 @@ nix run github:ranaumarnadeem/autoMBIST -- --help
 ```
 
 The package wraps Verilator, Icarus Verilog, Yosys and make onto the CLI's
-`PATH`, and includes cocotb, warptap and tkinter, so every command works
-without a separate install. To keep it on your `PATH`:
+`PATH`, and includes cocotb, warptap and tkinter, so generating, simulating,
+algorithm grading and test-access insertion need no separate install. The tools
+are on the CLI's `PATH` only: to run a generated `tb/run_tb.sh` yourself you
+need Icarus Verilog on your own `PATH`, or use the dev shell. To keep the CLI on
+your `PATH`:
 
 ```bash
 nix profile install github:ranaumarnadeem/autoMBIST
@@ -69,17 +79,23 @@ nix develop --command autombist --help
 
 ## Manual install
 
-From a checkout, on Debian or Ubuntu:
+On Debian or Ubuntu, from a checkout, in a virtual environment (recent releases
+refuse `pip install` outside one):
 
 ```bash
-sudo apt-get install iverilog verilator yosys make python3-tk
+sudo apt-get install iverilog verilator yosys make git python3-venv python3-tk
+git clone https://github.com/ranaumarnadeem/autoMBIST.git
+cd autoMBIST
+python3 -m venv .venv
+. .venv/bin/activate
 python -m pip install -e .
 python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"
 ```
 
 The first `pip install` installs autoMBIST and its Python dependencies
 (Jinja2, PyYAML, Typer, cocotb) from the checkout in editable mode. The second
-installs warptap, which only `wrap-test-access` needs.
+installs warptap, which only `wrap-test-access` needs. Activate `.venv` again in
+each new shell.
 
 You are responsible for tool versions on this path:
 
@@ -145,7 +161,8 @@ defaults to `~/.ciel`. {doc}`librelane` covers the configuration.
 `ram-synth` drives an [OpenRAM](https://github.com/VLSIDA/OpenRAM) checkout.
 The flake does not provide it. Clone it into the autoMBIST checkout, where
 `ram-synth` looks by default (`openram_dir` in the OpenRAM config changes
-this), at the tested release, and apply the local patch:
+this), at the tested release, and apply the local patch. Start from a plain
+shell, not from autoMBIST's dev shell:
 
 ```bash
 cd autoMBIST
@@ -153,13 +170,26 @@ git clone https://github.com/VLSIDA/OpenRAM.git
 cd OpenRAM
 git checkout v1.2.50
 git apply ../scripts/openram-local.patch
+export OPENRAM_HOME=$PWD/compiler
 nix develop
 ```
 
 The last command enters OpenRAM's own dev shell, which provides magic, netgen,
-ngspice and klayout. Run `ram-synth` from the autoMBIST checkout root, since it
-calls `scripts/synthesize_sram.py`. With `setup_sky130: true` in the OpenRAM
-config, it installs OpenRAM's sky130 PDK on first use.
+ngspice and klayout; `OPENRAM_HOME` must be set before it, or it cannot create
+its virtual environment. In that shell, install OpenRAM's Python requirements
+and autoMBIST:
+
+```bash
+pip install -r requirements.txt
+pip install -e ..
+cd ..
+```
+
+`ram-synth` now runs in this shell. In a new shell, repeat the `export` and
+`nix develop` from the `OpenRAM` directory; the installs are kept. With
+`setup_sky130: true` in the OpenRAM config, `ram-synth` installs OpenRAM's
+sky130 PDK on first use. It prints nothing until OpenRAM finishes, which for a
+sky130 macro takes tens of minutes.
 
 ## WSL and path notes
 

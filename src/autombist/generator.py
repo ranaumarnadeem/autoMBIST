@@ -4,7 +4,6 @@ import difflib
 import functools
 import importlib.resources
 import re
-import shutil
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from jinja2 import Environment, PackageLoader, TemplateNotFound
 # One-way import: the generator sizes the RTL from the shared spare-geometry
 # type. `autombist.repair` never imports back (enforced by
 # tests/software/test_repair_package_boundary.py), keeping it extractable.
+from .fsutil import copy_writable
 from .repair.types import SpareGeometry, SpareGeometryError
 from .yaml_io import construct_unique_mapping
 
@@ -1245,7 +1245,7 @@ def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None) -> None:
             continue
         destination_path = outdir / relative_path
         destination_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_path, destination_path)
+        copy_writable(source_path, destination_path)
 
 
 def generate_from_config(

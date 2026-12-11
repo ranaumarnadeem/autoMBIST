@@ -36,7 +36,8 @@ of a chip belong to the physical-design flow.
 
 ## Quick start
 
-With [Nix](https://nixos.org/), on Linux, WSL or Apple Silicon macOS:
+With [Nix](https://nixos.org/) (flakes enabled), on Linux, WSL or Apple Silicon
+macOS:
 
 ```bash
 git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
@@ -55,7 +56,9 @@ shows which tools it can find. Next: the
 Without Nix, on Debian or Ubuntu:
 
 ```bash
-sudo apt-get install iverilog verilator yosys make python3-tk
+sudo apt-get install iverilog verilator yosys make git python3-venv python3-tk
+git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
+python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e .
 python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for wrap-test-access
 ```

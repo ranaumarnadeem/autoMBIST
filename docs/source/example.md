@@ -392,8 +392,8 @@ YAML
 
 Make `macro_b.yml` (`word_size: 32`, `num_words: 512`,
 `output_name: sky130_sram_32b512w`) and `macro_c.yml` (`word_size: 8`,
-`num_words: 1024`, `output_name: sky130_sram_8b1024w`) the same way. Then, from
-the checkout root in OpenRAM's dev shell:
+`num_words: 1024`, `output_name: sky130_sram_8b1024w`) the same way. Then, in
+OpenRAM's dev shell:
 
 ```bash
 autombist ram-synth --config ~/mem-subsystem/macro_a.yml
@@ -405,7 +405,8 @@ sky130 PDK. `output_root` is relative to the config file, so each macro lands in
 per row (`Words per row: 4 (set redundancy.words_per_row: 4 for this macro)`);
 it must match `words_per_row` in the macro's autoMBIST config. With
 `run_drc_lvs: true` it runs OpenRAM's own DRC and LVS on the macro and fails
-if either fails. Each macro takes tens of minutes.
+if either fails. Each macro takes tens of minutes, and `ram-synth` prints
+nothing until it is done.
 
 `macro_c.yml` with `run_drc_lvs: true` fails: OpenRAM's own DRC and LVS fail
 on its layout of `sky130_sram_8b1024w` (see [Limits](#limits)). Build that
