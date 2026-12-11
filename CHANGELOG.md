@@ -10,7 +10,10 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
-## [Unreleased]
+## [0.8.1] - 2026-12-11
+
+**Upgrading from 0.8.0:** nothing to change. Configurations keep their
+generated ports and RTL, and the only new behaviour is two more `--algo` names.
 
 ### Added
 - `generate --algo march-ss` (22n) and `--algo march-c-plus` (14n), for
