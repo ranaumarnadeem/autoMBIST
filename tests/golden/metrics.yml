@@ -18,6 +18,10 @@ march-c:
   bist_cycles: 401
   cells: 185
   flops: 15
+march-c-plus:
+  bist_cycles: 593
+  cells: 202
+  flops: 16
 march-c-rl0-we-high:
   bist_cycles: 321
   cells: 179
@@ -30,6 +34,10 @@ march-raw:
   bist_cycles: 577
   cells: 193
   flops: 16
+march-ss:
+  bist_cycles: 913
+  cells: 218
+  flops: 17
 march-x:
   bist_cycles: 241
   cells: 176

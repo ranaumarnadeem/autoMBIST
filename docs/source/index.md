@@ -59,7 +59,7 @@ file and format.
 
 | Area | Supported |
 |---|---|
-| RTL algorithms (`generate --algo`) | `march-c` (default), `march-raw`, `march-x`, `mats-plus`, `checkerboard`, `march-1r1w`, `march-2rw` |
+| RTL algorithms (`generate --algo`) | `march-c` (default), `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard`, `march-1r1w`, `march-2rw` |
 | Memory ports | One read/write port; two-port 1R1W (`march-1r1w`) and 2RW (`march-2rw`) |
 | Topology | One controller per memory, or one controller shared by several memories (`topology: shared-bus`) |
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with no tester; column-muxed macros (`words_per_row`) |

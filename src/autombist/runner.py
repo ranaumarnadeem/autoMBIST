@@ -316,6 +316,23 @@ def _build_fault_command(
     return command
 
 
+def _simulation_env() -> dict[str, str]:
+    """The environment for ``make``: this process's, with the package directories it
+    imports from on ``PYTHONPATH``.
+
+    ``make`` starts ``sys.executable`` again for cocotb. The packaged Nix CLI adds its
+    dependencies inside its entry script only, so that bare interpreter could not
+    import cocotb.
+    """
+    env = os.environ.copy()
+    inherited = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    packages = [p for p in sys.path if Path(p).name in ("site-packages", "dist-packages")]
+    joined = os.pathsep.join(dict.fromkeys(inherited + packages))
+    if joined:
+        env["PYTHONPATH"] = joined
+    return env
+
+
 def run_simulation(
     module_outdir: Path,
     *,
@@ -450,7 +467,7 @@ def run_simulation(
     completed = subprocess.run(
         command,
         cwd=project_root,
-        env=os.environ.copy(),
+        env=_simulation_env(),
         capture_output=True,
         text=True,
         check=False,

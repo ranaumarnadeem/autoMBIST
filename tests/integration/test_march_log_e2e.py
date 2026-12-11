@@ -53,7 +53,7 @@ ONE_R_ONE_W = {
         "wport": {"type": "w", "clk": "clk1", "addr": "addr1", "din": "din1", "csb": "csb1", "we": "web1"},
     },
 }
-SINGLE_PORT_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard"]
+SINGLE_PORT_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"]
 
 
 def _generate(tmp_path: Path, config: dict, **kwargs) -> Path:

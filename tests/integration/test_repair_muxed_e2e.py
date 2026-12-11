@@ -63,7 +63,7 @@ BASE_PORTS = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "w
 
 # sram_spares_muxed.v's defect: bit 2 stuck-at-1 in every word of physical row 1.
 ROW1_DEFECT = {(addr, 2) for addr in range(4, 8)}
-SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard"]
+SELFREPAIR_ALGOS = ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"]
 
 
 def _redundancy(num_spare_rows: int, words_per_row: int | None, onchip: bool) -> dict:

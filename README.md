@@ -23,7 +23,7 @@ primitives on Verilator, without any memory macro.
 
 | | |
 |---|---|
-| RTL controllers (`generate --algo`) | march-c, march-raw, march-x, mats-plus, checkerboard (one port); march-1r1w, march-2rw (two ports) |
+| RTL controllers (`generate --algo`) | march-c, march-raw, march-c-plus, march-ss, march-x, mats-plus, checkerboard (one port); march-1r1w, march-2rw (two ports) |
 | Research engine (`test`, `algo`) | MATS+, March X, March Y, March B, March C-, March C+, March SS, March RAW1, checkerboard, plus a march-test synthesizer |
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with diagnosis log, spare retry and a persisted signature |
 | Several memories | One controller time-shared across N memories (`topology: shared-bus`) |
@@ -36,7 +36,8 @@ of a chip belong to the physical-design flow.
 
 ## Quick start
 
-With [Nix](https://nixos.org/), on Linux, WSL or Apple Silicon macOS:
+With [Nix](https://nixos.org/) (flakes enabled), on Linux, WSL or Apple Silicon
+macOS:
 
 ```bash
 git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
@@ -55,7 +56,9 @@ shows which tools it can find. Next: the
 Without Nix, on Debian or Ubuntu:
 
 ```bash
-sudo apt-get install iverilog verilator yosys make python3-tk
+sudo apt-get install iverilog verilator yosys make git python3-venv python3-tk
+git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
+python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e .
 python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for wrap-test-access
 ```

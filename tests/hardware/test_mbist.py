@@ -375,7 +375,13 @@ _FSM_INSTANCE = {
     "march-x": "u_march_x_fsm",
     "mats-plus": "u_mats_plus_fsm",
     "checkerboard": "u_checkerboard_fsm",
+    "march-ss": "u_march_ss_fsm",
+    "march-c-plus": "u_march_c_plus_fsm",
 }
+
+# Single-port algorithms that read a cell straight after each transition write,
+# soon enough to see a transition fault's delayed write.
+_READS_AFTER_WRITE = ("march-raw", "march-c-plus")
 
 
 async def _run_mbist_once(
@@ -708,8 +714,8 @@ async def test_transition_faults(dut):
         # An all-zero transition mask must be a no-op, as for port coupling
         # below: a fail here is the saboteur's own decode, not a fault (#48).
         assert int(dut.bist_fail.value) == 0, "MBIST reported fail with zero injected transition faults (false positive)"
-    elif algo_name == "march-raw":
-        assert int(dut.bist_fail.value) == 1, "MBIST did not detect transition faults in March RAW"
+    elif algo_name in _READS_AFTER_WRITE:
+        assert int(dut.bist_fail.value) == 1, f"MBIST did not detect transition faults with {algo_name}"
         if passes is not None:
             assert passes == {i: 1 for i in range(memories)}, f"per-memory pass results {passes}"
     elif total_sites > 0 and pulse_width_cycles > 1:

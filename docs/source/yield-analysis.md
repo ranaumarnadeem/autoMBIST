@@ -210,7 +210,7 @@ fault masks for each trial. It observes the failures one of two ways:
 | `--observe` | How | Sees |
 |---|---|---|
 | `functional` (default) | reads every word back through the functional port, solid 0s then solid 1s | stuck-at faults only |
-| `march` | logs every read the algorithm's own compare flags during the march | stuck-at faults, and transition faults when the algorithm reads soon enough after the write: `march-raw` sees the saboteur's delayed writes, `march-c` does not |
+| `march` | logs every read the algorithm's own compare flags during the march | stuck-at faults, and transition faults when the algorithm reads soon enough after the write: `march-raw` and `march-c-plus` see the saboteur's delayed writes, `march-c` does not |
 
 `--fault-type transition-up` and `transition-down` therefore need
 `--observe march`.

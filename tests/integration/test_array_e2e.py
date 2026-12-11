@@ -75,7 +75,7 @@ def _write_config(path: Path, config: dict) -> None:
 
 
 @pytest.mark.parametrize("config", MEMORIES, ids=[m["memory_name"] for m in MEMORIES])
-@pytest.mark.parametrize("algo", ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard"])
+@pytest.mark.parametrize("algo", ["march-c", "march-raw", "march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"])
 def test_clean_simulation_passes(tmp_path: Path, config: dict, algo: str) -> None:
     """Golden (fault-free) simulation must report bist_fail == 0 for every
     memory shape and both algorithms -- the base correctness contract."""
@@ -147,16 +147,18 @@ def test_stuck_at_fault_simulation_detects_faults(tmp_path: Path, config: dict) 
 
 
 @pytest.mark.parametrize("config", MEMORIES, ids=[m["memory_name"] for m in MEMORIES])
-def test_transition_fault_simulation_march_raw_detects(tmp_path: Path, config: dict) -> None:
-    """March-RAW must detect transition-up faults across every memory shape
-    (the whole point of March-RAW existing over plain March-C)."""
+@pytest.mark.parametrize("algo", ["march-raw", "march-c-plus"])
+def test_transition_fault_simulation_read_after_write_detects(tmp_path: Path, config: dict, algo: str) -> None:
+    """March-RAW and March C+ read a cell straight after writing it, so they
+    must detect transition-up faults across every memory shape (which plain
+    March-C need not)."""
     config_path = tmp_path / "config.yml"
     outdir = tmp_path / "out"
     _write_config(config_path, config)
 
     wrapper_path = generate_from_config(
         config_path, outdir, use_saboteur=True, faults=4, fault_seed=2,
-        fault_type="transition-up", pulse_width_ns=2, algo="march-raw",
+        fault_type="transition-up", pulse_width_ns=2, algo=algo,
     )
     result = run_simulation(wrapper_path.parent, memory_model=fixture_model(wrapper_path.parent), verbose=False)
 
@@ -167,7 +169,7 @@ def test_transition_fault_simulation_march_raw_detects(tmp_path: Path, config: d
 
 
 @pytest.mark.parametrize("config", MEMORIES, ids=[m["memory_name"] for m in MEMORIES])
-@pytest.mark.parametrize("algo", ["march-x", "mats-plus", "checkerboard"])
+@pytest.mark.parametrize("algo", ["march-x", "mats-plus", "checkerboard", "march-ss", "march-c-plus"])
 def test_stuck_at_fault_simulation_new_algos_detect(tmp_path: Path, config: dict, algo: str) -> None:
     """These newer algorithms must detect stuck-at faults across every memory
     shape, same base contract as march-c/march-raw above."""

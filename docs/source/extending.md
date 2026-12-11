@@ -13,7 +13,8 @@ below are for a single-port algorithm; a two-port one is at the end.
 1. **Write the table.** Create `rtl/<dir>/<dir>_algo.sv`, where `<dir>` is the
    algorithm name with underscores (`march_y`). The module `<dir>_algo` is a
    combinational lookup from `phase` (the element index, `[2:0]`) and
-   `op_step` (the operation index, `[1:0]`) to `phase_dir_up`, `do_read`,
+   `op_step` (the operation index, `[1:0]`, or `[2:0]` for elements of more than
+   four operations) to `phase_dir_up`, `do_read`,
    `do_write`, `expected_data`, `write_data` and `last_step`. An
    address-dependent algorithm such as `checkerboard` also takes an `addr_lsb`
    input. Copy the shape of `rtl/march_x/march_x_algo.sv`. Each phase arm must
@@ -35,13 +36,17 @@ below are for a single-port algorithm; a two-port one is at the end.
    "
    ```
 
-   The controller handles at most 8 elements of at most 4 operations each
-   (`MAX_RTL_ELEMENTS`, `MAX_RTL_OPS` in `algo_rtl_gen.py`). March SS and
-   March B exceed that and stay algo-engine only.
+   The controller handles at most 8 elements of at most 8 operations each
+   (`MAX_RTL_ELEMENTS`, `MAX_RTL_OPS` in `algo_rtl_gen.py`), ascending
+   elements first and then descending ones. For a table kept rendered from its
+   `.alg` file, add the name to
+   `test_a_table_rendered_from_its_alg_file_is_checked_in` in
+   `tests/software/test_sp_controller_gen.py`.
 
 2. **Render the FSM and top.** Add the directory to `SINGLE_PORT_ALGOS` in
    `src/autombist/sp_controller_gen.py`, with the op-step register width: `1`
-   when no element has more than two operations, `2` otherwise. Then render
+   when no element has more than two operations, `2` for up to four, `3` above
+   that. Then render
    `<dir>_fsm.sv` and `<dir>_top.sv`:
 
    ```bash

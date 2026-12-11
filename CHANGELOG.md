@@ -10,7 +10,29 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
-## [Unreleased]
+## [0.8.1] - 2026-12-11
+
+**Upgrading from 0.8.0:** nothing to change. Configurations keep their
+generated ports and RTL, and the only new behaviour is two more `--algo` names.
+
+### Added
+- `generate --algo march-ss` (22n) and `--algo march-c-plus` (14n), for
+  single-port memories, with every option the other single-port algorithms
+  take: on-chip self-repair, tester-driven repair, `topology: shared-bus`,
+  `--test` and test access. March SS adds write disturb and deceptive read
+  faults over `march-c`. The controller now runs elements of up to 8
+  operations (it was 4); the RTL of the existing algorithms is unchanged.
+
+### Fixed
+- The packaged CLI (`nix run`, `nix profile install`) can simulate: `simulate`,
+  `run`, `smoke` and `yield-sweep` failed with `No module named
+  'cocotb_tools'`.
+- The packaged CLI can write the same output twice: a second `generate` or
+  `export_tb`, and `smoke`, failed with `Permission denied`. An output
+  directory written by 0.8.0 can be regenerated.
+- The install instructions work as written: the manual install uses a virtual
+  environment, the `ram-synth` setup sets `OPENRAM_HOME` and installs
+  autoMBIST into OpenRAM's dev shell, and enabling Nix flakes is described.
 
 ## [0.8.0] - 2026-12-10
 

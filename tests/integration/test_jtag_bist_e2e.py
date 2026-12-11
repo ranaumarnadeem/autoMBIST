@@ -36,11 +36,11 @@ BASE = {"memory_name": "sram_1rw", "wrapper_module_name": "jb_ctrl", "addr_width
         "data_width": 4, "we_active_low": True, "ports": P1}
 
 
-def _wrap(tmp_path: Path, config: dict, *extra: str) -> tuple[Path, dict, str]:
+def _wrap(tmp_path: Path, config: dict, *extra: str, algo: str = "march-c") -> tuple[Path, dict, str]:
     config_path = tmp_path / "c.yml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest"])
+                                 str(tmp_path / "out"), "--emit-manifest", "--algo", algo])
     assert result.exit_code == 0, result.output
     module_outdir = tmp_path / "out" / config["wrapper_module_name" if "topology" in config else "memory_name"]
     result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl", *extra])
@@ -93,6 +93,22 @@ def test_jtag_testbench_fails_a_stuck_bit_on_the_bist_fail_read(tmp_path: Path) 
 
     assert run.returncode != 0
     assert "TDO did not read back bist_fail = 0" in run.stdout + run.stderr
+
+
+@pytest.mark.parametrize("algo", ["march-ss", "march-c-plus"])
+def test_jtag_testbench_runs_the_long_marches(tmp_path: Path, algo: str) -> None:
+    """Their run loop is longer than march-c's: a good memory passes and a
+    stuck bit is read back on bist_fail."""
+    access, snapshot, _ = _wrap(tmp_path, BASE, algo=algo)
+    assert snapshot["algo"] == algo
+
+    good = _run(access, HW / "sram_1rw.v")
+    stuck = _run(access, _stuck_1rw(tmp_path))
+
+    assert good.returncode == 0, good.stdout + good.stderr
+    assert "MBIST RESULT: PASS" in good.stdout
+    assert stuck.returncode != 0
+    assert "TDO did not read back bist_fail = 0" in stuck.stdout + stuck.stderr
 
 
 def test_a_run_loop_shorter_than_the_bist_fails_the_bist_done_read(tmp_path: Path) -> None:

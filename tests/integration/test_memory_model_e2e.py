@@ -67,6 +67,8 @@ CASES = {
     "mats-plus": (_cfg("m_h"), "mats-plus"),
     "checkerboard": (_cfg("m_i"), "checkerboard"),
     "march-raw": (_cfg("m_j"), "march-raw"),
+    "march-ss": (_cfg("m_ac"), "march-ss"),
+    "march-c-plus": (_cfg("m_ad"), "march-c-plus"),
     "wide-words": (_cfg("m_k", addr_width=5, data_width=16), "march-c"),
     "1r1w-rl1": (_cfg("m_l", ports=P1R1W), "march-1r1w"),
     "1r1w-rl0": (_cfg("m_m", ports=P1R1W, read_latency=0), "march-1r1w"),

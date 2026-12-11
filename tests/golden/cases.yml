@@ -59,6 +59,26 @@ march-raw:
     we_active_low: true
     ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
 
+march-ss:
+  generate: {algo: march-ss}
+  config:
+    memory_name: sram_ss
+    wrapper_module_name: sram_ss_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+
+march-c-plus:
+  generate: {algo: march-c-plus}
+  config:
+    memory_name: sram_cplus
+    wrapper_module_name: sram_cplus_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+
 march-x:
   generate: {algo: march-x}
   config:

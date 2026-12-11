@@ -50,12 +50,36 @@ files:
     - 173:33 branch if
     - 197:37 branch if
     - 223:17 line case
+  rtl/march_c_plus/march_c_plus_algo.sv:
+    covered: 19
+    points: 20
+    uncovered:
+    - 144:13 line case
+  rtl/march_c_plus/march_c_plus_fsm.sv:
+    covered: 35
+    points: 38
+    uncovered:
+    - 173:33 branch if
+    - 197:37 branch if
+    - 222:17 line case
   rtl/march_raw/march_raw_algo.sv:
     covered: 19
     points: 20
     uncovered:
     - 126:13 line case
   rtl/march_raw/march_raw_fsm.sv:
+    covered: 35
+    points: 38
+    uncovered:
+    - 173:33 branch if
+    - 197:37 branch if
+    - 222:17 line case
+  rtl/march_ss/march_ss_algo.sv:
+    covered: 27
+    points: 28
+    uncovered:
+    - 184:13 line case
+  rtl/march_ss/march_ss_fsm.sv:
     covered: 35
     points: 38
     uncovered:
@@ -115,5 +139,5 @@ files:
     points: 4
     uncovered: []
 total:
-  covered: 503
-  points: 533
+  covered: 619
+  points: 657

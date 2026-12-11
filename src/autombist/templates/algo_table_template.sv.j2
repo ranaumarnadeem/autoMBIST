@@ -20,7 +20,7 @@ module {{ module_name }} #(
     parameter integer DATA_WIDTH = 32
 ) (
     input  logic [2:0]            phase,
-    input  logic [1:0]            op_step,
+    input  logic [{{ op_step_msb }}:0]            op_step,
     output logic                  phase_dir_up,
     output logic                  do_read,
     output logic                  do_write,
