@@ -42,13 +42,44 @@ class PdlStep:
     count: int | None = None
 
 
-def run_mbist_steps(run_cycles: int) -> list[PdlStep]:
+@dataclass(frozen=True)
+class ProgramLoad:
+    """A program for a programmable wrapper (``programmable:``): the
+    ``prog_data`` word (autombist.pmbist's encoding), the background word and
+    the pause length, written before the BIST starts."""
+
+    word: int
+    background: int = 0
+    pause_cycles: int = 0
+
+
+def run_mbist_steps(run_cycles: int, program: ProgramLoad | None = None) -> list[PdlStep]:
     """The ``run_mbist`` procedure: enter test mode, start the BIST and hold
     the start (the controller keeps its result only while start stays high),
     run the functional clock for ``run_cycles``, read bist_done=1 and
-    bist_fail=0 back, then return the controller to idle."""
+    bist_fail=0 back, then return the controller to idle.
+
+    With ``program``, the program registers are written and ``prog_en`` set
+    first, and ``prog_en`` cleared last, so the wrapper is back on its
+    default algorithm afterwards."""
     apply = PdlStep("apply")
+    load: list[PdlStep] = []
+    unload: list[PdlStep] = []
+    if program is not None:
+        # One iApply per register. warptap's PDL interpreter (0.0.7) dropped the
+        # 106-bit prog_data write when it shared an iApply with the other
+        # program registers -- prog_data reached the controller as all zeros
+        # while prog_en, written in the same group, arrived -- so each write is
+        # applied on its own, as every other write here already is.
+        load = [
+            PdlStep("write", "prog_data", program.word), apply,
+            PdlStep("write", "prog_background", program.background), apply,
+            PdlStep("write", "prog_pause_cycles", program.pause_cycles), apply,
+            PdlStep("write", "prog_en", 1), apply,
+        ]
+        unload = [PdlStep("write", "prog_en", 0), apply]
     return [
+        *load,
         PdlStep("write", "test_mode", 1), apply,
         PdlStep("write", "bist_start", 1), apply,
         PdlStep("runloop", count=run_cycles),
@@ -56,6 +87,7 @@ def run_mbist_steps(run_cycles: int) -> list[PdlStep]:
         PdlStep("read", "bist_fail", 0), apply,
         PdlStep("write", "bist_start", 0), apply,
         PdlStep("write", "test_mode", 0), apply,
+        *unload,
     ]
 
 
@@ -419,6 +451,7 @@ def render_jtag_bist(
     access: NetworkAccess,
     bsdl_file: str | None = None,
     stil: StilTiming | None = None,
+    program: ProgramLoad | None = None,
 ) -> RenderedJtagBist:
     """Render ``<top>_run_mbist.pdl``, ``<top>_run_mbist.vec``,
     ``tb_<top>_jtag.sv`` and ``run_tb_jtag.sh`` for ``out`` (the directory
@@ -427,7 +460,7 @@ def render_jtag_bist(
     ``access`` is the instruction the TAP was inserted with to select the network."""
     from warptap.icl_emit import INSTRUMENT_MODULE_PREFIX
 
-    steps = run_mbist_steps(run_cycles)
+    steps = run_mbist_steps(run_cycles, program)
     widths = {node.instrument.name: node.instrument.width for node in graph.chain if node.instrument is not None}
     used = {s.instrument for s in steps if s.instrument is not None}
     absent = sorted(used - set(widths))

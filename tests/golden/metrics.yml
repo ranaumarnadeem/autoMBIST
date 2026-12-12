@@ -46,6 +46,23 @@ mats-plus:
   bist_cycles: 193
   cells: 141
   flops: 15
+programmable-1r1w:
+  bist_cycles: 281
+  cells: 541
+  flops: 45
+programmable-2rw-selfrepair-2d:
+  bist_cycles: 243
+  cells: 1140
+  flops: 92
+  selfrepair_cycles: 491
+programmable-march-c:
+  bist_cycles: 401
+  cells: 723
+  flops: 42
+programmable-shared-bus-checkerboard:
+  bist_cycles: 486
+  cells: 376
+  flops: 37
 selfrepair-1r1w-2d:
   bist_cycles: 281
   cells: 626

@@ -1063,6 +1063,7 @@ def _wrap_test_access(
     bist_cycles: int | None = None, tck_max_freq_mhz: float | None = None,
     idcode: int | None = None, emit_stil: bool = False, stil_clk_period_ns: float | None = None,
     access_instruction: str = "ijtag-access",
+    program: str | None = None, background: str | None = None, pause_cycles: int | None = None,
 ) -> None:
     import json
     import math
@@ -1183,7 +1184,16 @@ def _wrap_test_access(
                 _fail(str(exc))
         except ValueError as exc:  # a malformed config, which --bist-cycles does not cover
             _fail(str(exc))
-    run_cycles =bist_cycles or (bist_cycle_bound(bist_config) if exact is not None else None)
+    # A program to load (--program): its own length replaces the algorithm's.
+    load = None
+    if program is not None or background is not None or pause_cycles is not None:
+        if bist_config is None or not bist_config.get("programmable_rtl"):
+            _fail("--program, --background and --pause-cycles need a programmable wrapper: generate it with "
+                  "`programmable: true` in the config, and pass its snapshot with --config or --manifest")
+        load, exact = _program_load(bist_config, program, background, pause_cycles)
+    from autombist.testbench import cycle_bound
+
+    run_cycles = bist_cycles or (cycle_bound(exact) if exact is not None else None)
     if bist_cycles is not None and exact is not None and bist_cycles < exact:
         # Not refused: a run loop cut short is how the testbench and the STIL are
         # shown to catch one (bist_done reads back 0).
@@ -1251,6 +1261,7 @@ def _wrap_test_access(
                 access=access,
                 bsdl_file=bsdl_path.name if bsdl_path is not None else None,
                 stil=stil,
+                program=load,
             )
         except TestbenchError as exc:
             _fail(str(exc))
@@ -1338,6 +1349,81 @@ def _wrap_test_access(
         )
 
 
+def _program_load(config: dict, program: str | None, background: str | None,
+                  pause_cycles: int | None) -> tuple["ProgramLoad", int]:
+    """The program a programmable wrapper is loaded with, and its length in clk
+    cycles: --program (a built-in name or a program file; default the wrapper's
+    own algorithm), --background (hex) and --pause-cycles (default the
+    program's own t<N>, else 0)."""
+    from autombist import pmbist
+    from autombist.jtag_bist import ProgramLoad
+
+    rtl = config["programmable_rtl"]
+    words = (config.get("memories") or [None]) if config.get("topology") == "shared-bus" else [None]
+    read_latency = int(config.get("read_latency", 1))
+    addr_width = int(config["addr_width"])
+    data_width = int(config["data_width"])
+    try:
+        if rtl["shape"] == "single":
+            fmt = pmbist.ProgramFormat(max_elements=rtl["max_elements"], max_ops=rtl["max_ops"])
+            loaded = (pmbist.load_program(program) if program is not None
+                      else pmbist.default_program(str(config["algo_dir"])))
+            word = pmbist.encode_program(loaded, fmt)
+            count = pmbist.program_cycles
+        else:
+            fmt2 = pmbist.TwoPortFormat(max_elements=rtl["max_elements"])
+            loaded = (pmbist.load_two_port_program(program, rtl["shape"]) if program is not None
+                      else pmbist.default_two_port_program(rtl["shape"]))
+            word = pmbist.encode_two_port_program(loaded, fmt2)
+            count = pmbist.two_port_program_cycles
+    except (pmbist.PmbistError, OSError) as exc:
+        _fail(f"--program: {exc}")
+    try:
+        bg = int(background, 16) if background is not None else 0
+    except ValueError:
+        _fail(f"--background must be hexadecimal, got {background!r}")
+    if not 0 <= bg < (1 << data_width):
+        _fail(f"--background {background} does not fit data_width {data_width}")
+    pause = pause_cycles if pause_cycles is not None else (loaded.pause_cycles or 0)
+    if pause >= 1 << int(rtl["pause_bits"]):
+        _fail(f"--pause-cycles {pause} does not fit the {rtl['pause_bits']}-bit prog_pause_cycles")
+    cycles = count(loaded, addr_width, read_latency=read_latency, memories=len(words), pause_cycles=pause)
+    return ProgramLoad(word=word, background=bg, pause_cycles=pause), cycles
+
+
+@app.command("program")
+def program_cmd(
+    program: str = typer.Argument(..., help="A built-in algorithm name (march_c, march_ss, ...) or a program file: .alg lines, plus optional @solid/@addr/@row/@checker pattern tags and an 'order row-fast' line"),
+    config: Path = typer.Option(..., "--config", help="The config.yml snapshot `generate` wrote for a programmable wrapper (programmable: true)"),
+    background: str | None = typer.Option(None, "--background", help="Background word in hex, XORed into every written and expected word. Default 0"),
+    pause_cycles: int | None = typer.Option(None, "--pause-cycles", min=0, help="Length of each pause in clk cycles. Default: the program's own t<N>, else 0"),
+) -> None:
+    """Encode a test program for a programmable wrapper's pins.
+
+    Prints the values to drive on prog_data, prog_background and
+    prog_pause_cycles (with prog_en high), and how many clk cycles the BIST
+    then takes. For loading over JTAG, wrap-test-access --program writes the
+    same values into the run_mbist PDL, vectors and STIL.
+
+    Examples:
+      autombist program march_ss --config out/sram_1rw/config.yml
+      autombist program retention.alg --config out/sram_1rw/config.yml --pause-cycles 100000
+    """
+    try:
+        loaded = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    if not isinstance(loaded, dict) or not loaded.get("programmable_rtl"):
+        _fail(f"{config} is not the snapshot of a programmable wrapper (generate it with `programmable: true`)")
+    load, cycles = _program_load(loaded, program, background, pause_cycles)
+    width = loaded["programmable_rtl"]["width"]
+    typer.echo(f"prog_en           = 1")
+    typer.echo(f"prog_data         = {width}'h{load.word:x}")
+    typer.echo(f"prog_background   = {loaded['data_width']}'h{load.background:x}")
+    typer.echo(f"prog_pause_cycles = {loaded['programmable_rtl']['pause_bits']}'d{load.pause_cycles}")
+    typer.echo(f"BIST length       = {cycles} clk cycles")
+
+
 @app.command("wrap-test-access")
 def wrap_test_access_cmd(
     source: list[Path] | None = typer.Option(None, "--source", help="A source file the design needs (repeatable) -- generated wrapper(s), shared algorithm/repair RTL, macro models or blackbox stubs. Required unless --manifest is given"),
@@ -1355,6 +1441,9 @@ def wrap_test_access_cmd(
     emit_stil: bool = typer.Option(False, "--emit-stil", help="Also write the run_mbist pattern as IEEE 1450 STIL for a tester (<top>_run_mbist.stil): a TRST/reset lead-in, then the same TCK cycles and clk run loop as the JTAG vectors, every pin of the wrapped top declared. Needs the BIST's run length (--config, --manifest or --bist-cycles) and warptap 0.0.4 or later"),
     stil_clk_period_ns: float | None = typer.Option(None, "--stil-clk-period-ns", help="The functional clock's period in the STIL, in ns (needs --emit-stil). Nothing in the RTL says what it may be; default 100 ns is an assumption -- set the real one"),
     access_instruction: str = typer.Option("ijtag-access", "--access-instruction", help="The TAP instruction that selects the IJTAG network. ijtag-access (default): warptap's dedicated IJTAG_ACCESS (IR 1100), under which EXTEST, SAMPLE and PRELOAD select BYPASS, so a board-level EXTEST cannot write test_mode or bist_start. extest: the network behind EXTEST, as autoMBIST 0.2.0 inserted it (its PDL and STIL load EXTEST)"),
+    program: str | None = typer.Option(None, "--program", help="Programmable wrapper only: load this program before the BIST in the run_mbist PDL, vectors and STIL -- a built-in algorithm name or a program file (see `autombist program`). Needs --config or --manifest"),
+    background: str | None = typer.Option(None, "--background", help="Programmable wrapper only: the background word, in hex, loaded with the program. Default 0"),
+    pause_cycles: int | None = typer.Option(None, "--pause-cycles", min=0, help="Programmable wrapper only: the pause length loaded with the program. Default: the program's own t<N>, else 0"),
 ) -> None:
     """Wrap a generated design's control/status ports with a JTAG/IJTAG test-access
     network, via the external warptap package.
@@ -1440,6 +1529,9 @@ def wrap_test_access_cmd(
         emit_stil=emit_stil,
         stil_clk_period_ns=stil_clk_period_ns,
         access_instruction=access_instruction,
+        program=program,
+        background=background,
+        pause_cycles=pause_cycles,
     )
 
 

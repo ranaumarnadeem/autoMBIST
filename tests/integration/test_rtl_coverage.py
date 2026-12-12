@@ -36,7 +36,10 @@ testbench and the memory model are not measured.
 What the record leaves uncovered is unreachable here: the default arm of every
 case statement; the branches an algorithm's element order cannot take (each
 march FSM is one template, and march-c, say, never steps from a down element to
-an up one).
+an up one). The programmable controllers (rtl/march_prog*/) run only their
+default program here, as the testbench holds prog_en low, so their pause,
+pattern and row-fast paths stay uncovered in the record; Icarus covers them in
+tests/integration/test_pmbist_rtl.py, which loads programs.
 """
 from __future__ import annotations
 

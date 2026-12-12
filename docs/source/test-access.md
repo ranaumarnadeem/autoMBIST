@@ -112,6 +112,7 @@ port order, becomes one SIB with one TDR bit per port bit:
 | `fuse_col_repair_en`, `fuse_faulty_bit` | control | persistence with `onchip_col_repair`, with `--config` |
 | `diag_valid`, `diag_addr` | status | `redundancy.onchip_diagnosis`, with `--config` |
 | `diag_overflow` | status | `redundancy.onchip_diagnosis` |
+| `prog_en`, `prog_data`, `prog_background`, `prog_pause_cycles` / `bist_pausing` | control / status | `programmable:`, with `--config` |
 
 Wide ports are wrapped at their full width, which comes from the snapshot
 (`num_spare_rows`, `num_diagnosis_entries`, `addr_width`, the `repair_ports`
@@ -262,6 +263,13 @@ on a good memory.
 
 The header also names the ICL and BSDL. A tester that plays the PDL without a
 retargeting tool loads the network instruction itself, as the header says.
+
+On a programmable wrapper, `--program` adds a load before test mode: it writes
+`prog_data`, `prog_background` and `prog_pause_cycles`, each with its own
+`iApply`, then sets `prog_en`. It clears `prog_en` after the controller returns
+to idle, and sizes the run loop for the loaded program. warptap 0.0.7's PDL
+interpreter dropped a wide register write that shared an `iApply` with other
+writes, so every write is applied on its own. See {doc}`programmable`.
 
 ### Vectors and testbench
 

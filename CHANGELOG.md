@@ -10,6 +10,30 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
+## [Unreleased]
+
+### Added
+- Programmable MBIST: `programmable: true` (or a mapping that sizes it) builds
+  a controller that reads its march test from wrapper pins (`prog_en`,
+  `prog_data`, `prog_background`, `prog_pause_cycles`, `bist_pausing`). With
+  `prog_en` low it runs the `--algo` algorithm, issuing the same memory
+  accesses in the same cycles as the fixed controller. With `prog_en` high it
+  runs the loaded program: up to `max_elements` march elements of up to
+  `max_ops` reads and writes, either direction in any order, a background word,
+  solid, address, row-stripe or physical-checkerboard patterns, row-fast
+  address order, and retention pauses. Works for single-port, `march-1r1w` and
+  `march-2rw` memories, on a shared bus, with tester-driven and on-chip repair,
+  and with `--test`. A two-port program runs one step per element, its ops in
+  the same cycle; the controller masks any step a two-port memory cannot run
+  safely. See docs/source/programmable.md.
+- `autombist program`: encode a program for a programmable wrapper's pins and
+  print the BIST's length.
+- `wrap-test-access --program`, `--background` and `--pause-cycles`: load a
+  program in the `run_mbist` PDL, vectors, JTAG testbench and STIL. The program
+  pins are wrapped as TDRs when the config is programmable.
+
+Configurations without `programmable:` generate the same RTL as before.
+
 ## [0.8.1] - 2026-12-11
 
 **Upgrading from 0.8.0:** nothing to change. Configurations keep their

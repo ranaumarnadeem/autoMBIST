@@ -62,6 +62,45 @@ files:
     - 173:33 branch if
     - 197:37 branch if
     - 222:17 line case
+  rtl/march_prog/march_prog_fsm.sv:
+    covered: 40
+    points: 55
+    uncovered:
+    - 128:35 branch cond_then
+    - 156:34 branch cond_then
+    - 174:55 branch cond_else
+    - 175:46 branch cond_then
+    - 175:47 branch cond_else
+    - 180:35 branch cond_then
+    - 229:60 branch cond_then
+    - 238:25 branch if
+    - 250:22 branch else
+    - 277:25 line elsif
+    - 290:25 line case
+    - 291:21 line elsif
+    - 293:30 line if
+    - 293:31 line else
+    - 306:17 line case
+  rtl/march_prog_2p/march_prog_2p_fsm.sv:
+    covered: 54
+    points: 70
+    uncovered:
+    - 118:38 branch cond_then
+    - 173:34 branch cond_then
+    - 180:35 branch cond_else
+    - 184:17 line case
+    - 185:17 line case
+    - 186:13 line case
+    - 193:35 branch cond_then
+    - 258:60 branch cond_then
+    - 272:25 branch if
+    - 284:22 branch else
+    - 313:25 line elsif
+    - 332:25 line case
+    - 333:21 line elsif
+    - 335:30 line if
+    - 335:31 line else
+    - 348:17 line case
   rtl/march_raw/march_raw_algo.sv:
     covered: 19
     points: 20
@@ -139,5 +178,5 @@ files:
     points: 4
     uncovered: []
 total:
-  covered: 619
-  points: 657
+  covered: 713
+  points: 782

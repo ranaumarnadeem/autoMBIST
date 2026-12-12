@@ -150,7 +150,13 @@ def _config_count(config: dict[str, Any], key: str, default: int | None = None) 
 def bist_cycle_bound(config: dict[str, Any]) -> int:
     """An upper bound on the BIST's length in clk cycles (``bist_cycles`` plus
     a margin): the testbench's timeout and the PDL's run loop."""
-    return int(math.ceil(bist_cycles(config) * _BOUND_MARGIN)) + _BOUND_SLACK
+    return cycle_bound(bist_cycles(config))
+
+
+def cycle_bound(cycles: int) -> int:
+    """``cycles`` plus the margin :func:`bist_cycle_bound` adds -- also used for
+    a loaded program's length (autombist.pmbist.program_cycles)."""
+    return int(math.ceil(cycles * _BOUND_MARGIN)) + _BOUND_SLACK
 
 
 def _idle_value(port: WrapperPort) -> str:

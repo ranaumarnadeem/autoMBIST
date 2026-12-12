@@ -155,6 +155,10 @@ async def test_shared_selfrepair(dut):
         _func(dut, "addr", name).value = 0
         _func(dut, "din", name).value = 0
     dut.self_repair_start.value = 0
+    # A programmable wrapper: run its default program, as reset TDRs would.
+    for pin in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles"):
+        if hasattr(dut, pin):
+            getattr(dut, pin).value = 0
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)

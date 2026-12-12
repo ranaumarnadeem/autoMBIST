@@ -21,6 +21,7 @@ default and validation rule. For how to use them, follow the guide links:
 | `memories` | list | none | only with `topology: shared-bus`, where it is required; see [memories](#memories) | {doc}`shared-bus` |
 | `redundancy` | mapping | none | see [redundancy](#redundancy) | {doc}`redundancy` |
 | `repair_ports` | list | none | see [repair_ports](#repair_ports) | {doc}`redundancy` |
+| `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
 
 Rules for the whole file:
 
@@ -154,6 +155,23 @@ Reserved names: `clk`, `rst_n`, `test_mode`, `bist_start`, `bist_done`,
 `self_repair_busy`, `ADDR_WIDTH`, `DATA_WIDTH`.
 
 Guide: [Tester-driven row repair](redundancy.md#tester-driven-row-repair).
+
+## programmable
+
+`true`, or a mapping that sizes the programmable controller. `false` or absent
+builds the fixed controller.
+
+| Key | Type | Default | Rule |
+|---|---|---|---|
+| `max_elements` | integer | `8` | 2 to 16; march elements a program can have |
+| `max_ops` | integer | `8` | 2 to 8; ops per element. Single-port only: refused for `march-1r1w` and `march-2rw` |
+| `pause_bits` | integer | `16` | 1 to 32; width of `prog_pause_cycles` |
+| `words_per_row` | integer | `redundancy.words_per_row`, else `1` | power of two, below 2^`addr_width`; must equal `redundancy.words_per_row` when both are set |
+
+`generate` also refuses a size too small for the `--algo` algorithm, which the
+controller holds as its default program.
+
+Guide: {doc}`programmable`.
 
 ## Command-time checks
 

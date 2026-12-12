@@ -30,6 +30,7 @@ model no single macro exhibits.
 | CLI | `cli.py` (Typer app, one function per command), `main.py` (entry point; turns uncaught OS errors into one `autombist:` line), `cli_render.py`, `tcl_shell.py` (`autombist shell`) |
 | Config and generation | `generator.py` (config loading, validation, rendering, RTL copy), `yaml_io.py`, `templates/wrapper_template.j2`, `templates/saboteur_template.j2`, `fault_gen.py` (saboteur fault masks) |
 | Controller RTL | `rtl/<algo>/`, `sp_controller_gen.py` (renders the single-port FSM and top), `algo_rtl_gen.py` (renders an algorithm table from a `.alg` spec) |
+| Programmable controller | `rtl/march_prog/`, `rtl/march_prog_2p/` (controllers that read their program from pins), `pmbist.py` (the program encoding, its reference model and cycle count; imports `alg_spec` only) |
 | Generated testbench | `testbench.py` (`tb/`, BIST length model), `memory_model.py` (behavioral memory for `tb/`) |
 | Simulation and reports | `runner.py` (drives `tests/hardware/Makefile`), `reporting.py`, `bira_input.py` (fail bitmap for repair analysis) |
 | Synthesis plan | `manifest.py` (`manifest.json`, memory blackbox stub) |

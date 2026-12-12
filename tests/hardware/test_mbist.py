@@ -27,6 +27,12 @@ def _idle_functional_ports(dut) -> None:
         for handle in dut:
             if handle._name.startswith(f"func_{signal}_"):
                 handle.value = idle
+    # A programmable wrapper's program pins: prog_en low runs the default
+    # (the --algo this wrapper was generated for), as a reset TDR would.
+    for name in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles"):
+        handle = getattr(dut, name, None)
+        if handle is not None:
+            handle.value = 0
 
 
 class _WrapperTaps:
@@ -378,6 +384,14 @@ _FSM_INSTANCE = {
     "march-ss": "u_march_ss_fsm",
     "march-c-plus": "u_march_c_plus_fsm",
 }
+# A programmable build (the runner sets PROGRAMMABLE=1) has one FSM for every
+# single-port algorithm and one for both two-port shapes; its signal names
+# match the fixed FSMs'.
+if os.getenv("PROGRAMMABLE", "0").strip() == "1":
+    _FSM_INSTANCE = {
+        name: ("u_march_prog_2p_fsm" if name in ("march-1r1w", "march-2rw") else "u_march_prog_fsm")
+        for name in _FSM_INSTANCE
+    }
 
 # Single-port algorithms that read a cell straight after each transition write,
 # soon enough to see a transition fault's delayed write.
