@@ -12,7 +12,7 @@ march algorithms and fault types. They share no runtime state.
 
 | | Insertion path | Algo engine |
 |---|---|---|
-| Commands | `generate`, `simulate`, `run`, `wrap-test-access`, `grade-controller`, `yield-sweep` | `test`, `algo` (`safety-report` reads its reports; `yield-sim` runs the repair solver alone) |
+| Commands | `generate`, `simulate`, `run`, `add_jtag`, `patterns`, `grade-controller`, `yield-sweep` | `test`, `algo` (`safety-report` reads its reports; `yield-sim` runs the repair solver alone) |
 | Simulator | Icarus Verilog, driven by cocotb | Verilator 5 (`--binary`) |
 | Subject under test | Your memory module, instantiated by a generated wrapper | `fault_ram.sv`, a parameterized fault-injectable RAM model |
 | Fault model | Saboteur faults: stuck-at, transition up/down, port coupling | 43 functional fault primitives |
@@ -28,6 +28,7 @@ model no single macro exhibits.
 | Concern | Modules |
 |---|---|
 | CLI | `cli.py` (Typer app, one function per command), `main.py` (entry point; turns uncaught OS errors into one `autombist:` line), `cli_render.py`, `tcl_shell.py` (`autombist shell`) |
+| Spec flow | `spec.py` (reads and checks `mbist.yml`, turns each controller into a config dict; `init --memory` and `convert` text), `macro_reader.py` (reads a memory's Verilog model with Yosys), `spec_flow.py` (`generate`: every controller, the MBIST top, `jtag.yml`, `build.json`, `report.txt`), `jtag_flow.py` (`add_jtag`, `patterns`, `chip.json`, `test.yml`) |
 | Config and generation | `generator.py` (config loading, validation, rendering, RTL copy), `yaml_io.py`, `templates/wrapper_template.j2`, `templates/saboteur_template.j2`, `fault_gen.py` (saboteur fault masks) |
 | Controller RTL | `rtl/<algo>/`, `sp_controller_gen.py` (renders the single-port FSM and top), `algo_rtl_gen.py` (renders an algorithm table from a `.alg` spec) |
 | Programmable controller | `rtl/march_prog/`, `rtl/march_prog_2p/` (controllers that read their program from pins), `pmbist.py` (the program encoding, its reference model and cycle count; imports `alg_spec` only) |
@@ -51,7 +52,9 @@ allow-list.
 
 ```{mermaid}
 flowchart LR
-    A[config.yml] --> B["generator.load_config"]
+    S[mbist.yml] --> P["spec.load_spec + controller_builds"]
+    P --> A["one config per controller"]
+    A --> B["generator.load_config"]
     B --> C["generate_from_config"]
     C --> D["wrapper_template.j2"]
     D --> E["STEM_mbist.v"]
@@ -63,25 +66,33 @@ flowchart LR
     C --> K["config.yml snapshot"]
 ```
 
-`generate` (and the first half of `run`) calls
+`generate` (and the first half of `run`) calls `spec_flow.generate_spec`.
+`spec.load_spec` reads `mbist.yml`, reads each memory's model with Yosys
+(`macro_reader.py`), and checks every key. `spec.controller_builds` turns each
+controller into the config dict the generator takes: the memory's pins and
+widths, `topology: shared-bus` and `memories` when the controller tests several
+memories, `redundancy` from `repair:` (with the tester-driven `repair_ports`
+worked out from the spares), and `programmable`. Each config is written as
+`controllers/<controller>/spec_config.yml` and passed to
 `generator.generate_from_config`:
 
-1. `load_config` reads `config.yml` with a loader that rejects duplicate keys,
+1. `load_config` reads the config with a loader that rejects duplicate keys,
    validates every key, and normalizes `ports:` (the flat single-port form or a
    named port map) into `normalized_ports`, one entry per port with a type
    (`rw`, `r` or `w`). Redundancy, shared-bus and `repair_ports:` blocks are
    validated here. Every rule is in {doc}`configuration`.
 2. `generate_from_config` checks what depends on the run's options: the port
-   shape against `--algo`, `--fault-type port-coupling` against the port
-   shape, and the combinations it refuses (redundancy with `--test`, and
-   on-chip repair options with an algorithm that does not support them).
-3. With `--test`, `fault_gen.py` writes random fault masks under `faults/`, and
-   the saboteur template renders `<memory_name>_saboteur.v`, a stand-in for the
-   memory that applies them, plus a `Makefile` for the fault simulation.
+   shape against the controller's test, `--fault-type port-coupling` against
+   the port shape, and the combinations it refuses (redundancy with `--test`,
+   and on-chip repair options with an algorithm that does not support them).
+3. With `--test`, a second build under `faults/<controller>/`: `fault_gen.py`
+   writes random fault masks under `faults/`, and the saboteur template renders
+   `<memory_name>_saboteur.v`, a stand-in for the memory that applies them,
+   plus a `Makefile` for the fault simulation.
 4. It writes the resolved configuration back as `config.yml` in the output
    directory. The snapshot records the run's `algo`, `fault_type` and fault
-   options; `simulate`, `wrap-test-access` and `--emit-manifest` read it, and
-   it can be passed back to `generate --config`.
+   options; `simulate`, `add_jtag` and `patterns` read it, and `convert`
+   turns it back into a spec.
 5. It renders `wrapper_template.j2` into `<stem>_mbist.v`. The stem is
    `memory_name` for a dedicated wrapper and `wrapper_module_name` under
    `topology: shared-bus`; the output directory has the same name.
@@ -94,10 +105,14 @@ flowchart LR
    `testbench.bist_cycle_bound`, an upper bound on the per-algorithm cycle
    model `testbench.bist_cycles`.
 
-`generate --emit-manifest` then writes `manifest.json` through `manifest.py`:
-every instance, its parameters and sources, and whether a synthesis flow
-should blackbox it (memories) or synthesize it on its own (test instruments).
-The file format is in {doc}`reports`.
+`generate_spec` then writes each controller's `manifest.json` through
+`manifest.py`: every instance, its parameters and sources, and whether a
+synthesis flow should blackbox it (memories) or synthesize it on its own (test
+instruments). The file format is in {doc}`reports`. It reads each generated
+wrapper's ports with Yosys and writes the MBIST top (`render_top`, one instance
+`u_<controller>` per controller), `jtag.yml` (only if none exists),
+`build.json` and `report.txt`. For a programmable controller, `report.txt`
+gives its Yosys cell count next to the same controller built fixed.
 
 ### The wrapper template
 
@@ -188,7 +203,8 @@ in {doc}`shared-bus`.
    bitmap.
 
 The memory model is `--model`, else `./<memory_name>.v`, else the behavioral
-model in `tb/`. The report format is in {doc}`reports`.
+model in `tb/`. `run` passes each memory's `model:` from the spec as
+`--model`. The report format is in {doc}`reports`.
 
 `grade-controller` (and `run --faultflow`) write a FaultFlow bundle
 (`faultflow_flow.py`) that synthesizes each test instrument from the manifest
@@ -196,13 +212,18 @@ and runs scan ATPG on the controller logic, with the memory blackboxed.
 
 ## Test access
 
-`wrap-test-access` (`testaccess.py`) classifies the wrapper's control and
-status ports from the `config.yml` snapshot (`classify_test_access_ports`),
-then calls warptap to insert an IEEE 1149.1 TAP and an IEEE 1687 network with
-one SIB and one TDR per port. warptap runs Yosys and Icarus. `jtag_bist.py`
-writes the `run_mbist` PDL procedure once as data and derives the TCK vectors,
-the JTAG testbench and the STIL pattern from the same operation list. Options
-and outputs are in {doc}`test-access`.
+`add_jtag` (`jtag_flow.py`) reads `jtag.yml` and the `build.json` it names.
+For each branch it collects its controllers' control and status ports from
+their `config.yml` snapshots (`testaccess.controller_ports`, prefixed
+`<controller>_` as on the MBIST top), then calls warptap through
+`testaccess.py` to insert an IEEE 1149.1 TAP and an IEEE 1687 network: one SIB
+per branch, and inside it one SIB and one TDR per port. warptap runs Yosys and
+Icarus. `jtag_bist.py` writes the `run_mbist` PDL procedure once as data and
+derives the TCK vectors, the JTAG testbench and the STIL pattern from the same
+operation list, one schedule group after another. `add_jtag` records the
+SHA-256 of the netlist, ICL and BSDL in `chip.json`; `patterns` rebuilds the
+network from the same build, refuses if a hash differs, and renders new
+patterns from `test.yml`. Files and options are in {doc}`test-access`.
 
 ## Algo engine
 

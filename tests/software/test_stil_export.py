@@ -1,20 +1,25 @@
 """The STIL export's own logic: which pins a STIL file declares and the values it holds
-them at, the warptap version it needs, the CLI's checks before anything is written, and
+them at, the warptap version it needs, add_jtag's checks before anything is written, and
 the shape of what render_stil writes. Behavior against the RTL (replay, controls) is
 tests/integration/test_stil_e2e.py.
 """
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import sys
 import types
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from autombist import testaccess
 from autombist.cli import app
+from autombist.jtag_flow import JtagFlowError, settings_from_data
+from autombist.spec_flow import BUILD_FORMAT
 from autombist.jtag_bist import (
     NetlistPort,
     StilTiming,
@@ -52,59 +57,45 @@ def test_stil_pins_declare_every_non_tap_pin_with_its_idle_value() -> None:
     assert not {"tck", "tms", "tdi", "tdo"} & {*inputs, *outputs}  # to_stil declares the TAP's own
 
 
-# --- the CLI's checks, before anything is wrapped or written -------------------
+# --- add_jtag's checks, before anything is wrapped or written ------------------
 
-def _cli(tmp_path: Path, *args: str):
-    source = tmp_path / "a.v"
-    source.write_text("module t(); endmodule\n", encoding="utf-8")
-    return runner.invoke(app, ["wrap-test-access", "--source", str(source), "--top", "t",
-                               "--out", str(tmp_path / "out"), *args])
+@pytest.mark.parametrize("bad", ["0", "-1", ".nan", ".inf"])
+def test_jtag_yml_refuses_an_unusable_stil_clock_period(tmp_path: Path, bad: str) -> None:
+    """jtag.yml's clk_period_ns is the functional clock's period in the STIL."""
+    (tmp_path / "build.json").write_text(json.dumps({"format": BUILD_FORMAT, "controllers": [{"name": "mbist1"}]}),
+                                         encoding="utf-8")
+    data = yaml.safe_load(f"build: build.json\nclk_period_ns: {bad}\n")
 
-
-def test_cli_stil_clock_period_needs_emit_stil(tmp_path: Path) -> None:
-    result = _cli(tmp_path, "--stil-clk-period-ns", "10")
-    assert result.exit_code == 1 and "needs --emit-stil" in result.output
-
-
-@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf"])
-def test_cli_refuses_an_unusable_stil_clock_period(tmp_path: Path, bad: str) -> None:
-    result = _cli(tmp_path, "--emit-stil", "--stil-clk-period-ns", bad)
-    assert result.exit_code == 1 and "finite number > 0" in result.output
+    with pytest.raises(JtagFlowError, match="clk_period_ns"):
+        settings_from_data(data, tmp_path, "jtag.yml")
 
 
-def test_cli_emit_stil_needs_the_bist_run_length(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__="0.0.4"))
+def test_add_jtag_refuses_an_old_warptap_before_inserting_or_writing(tmp_path: Path, monkeypatch) -> None:
+    if shutil.which("yosys") is None:
+        pytest.skip("generate mbist.yml needs yosys on PATH")
+    from autombist.spec_flow import generate_spec
 
-    result = _cli(tmp_path, "--emit-stil")
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(
+        "name: t\n"
+        "memories:\n"
+        "  ram0: {module: sram_1rw, addr_width: 3, data_width: 4, we_active_low: true,\n"
+        "         ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}\n",
+        encoding="utf-8",
+    )
+    generate_spec(spec, tmp_path / "out", area=False)
 
-    assert result.exit_code == 1 and "needs the BIST's run length" in result.output
-    assert not (tmp_path / "out").exists()
-
-
-def test_cli_tck_limit_is_accepted_with_emit_stil_alone(tmp_path: Path, monkeypatch) -> None:
-    """--tck-max-freq-mhz sets the STIL's TCK period too, so it no longer needs --emit-icl."""
-    monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__="0.0.4"))
-
-    result = _cli(tmp_path, "--emit-stil", "--tck-max-freq-mhz", "25")
-
-    assert "needs --emit-icl" not in result.output
-    assert "needs the BIST's run length" in result.output  # the next check, not the TCK one
-
-
-@pytest.mark.parametrize("options", [(), ("--emit-icl",), ("--emit-stil", "--bist-cycles", "100")],
-                         ids=["plain", "icl", "stil"])
-def test_cli_refuses_an_old_warptap_before_inserting_or_writing(tmp_path: Path, monkeypatch, options) -> None:
     def inserted(*_args, **_kwargs):
         raise AssertionError("an old warptap must not be asked to insert anything")
 
     monkeypatch.setattr(testaccess, "_warptap_insert_test_access", inserted, raising=False)
     monkeypatch.setitem(sys.modules, "warptap", types.SimpleNamespace(__version__="0.0.5"))
 
-    result = _cli(tmp_path, *options)
+    result = runner.invoke(app, ["add_jtag", str(tmp_path / "out" / "jtag.yml")])
 
     assert result.exit_code == 1
     assert "needs warptap 0.0.7 or later (installed: 0.0.5)" in " ".join(result.output.split())
-    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "out" / "jtag").exists()
 
 
 # --- what render_stil writes (real warptap) ------------------------------------

@@ -12,11 +12,41 @@ everything that predates the migration.
 
 ## [Unreleased]
 
+**Breaking: the command line now works from an MBIST spec.** A design is
+described in one file, `mbist.yml`, and `generate`, `run` and `yield-sweep`
+take it as their argument. To move an existing project:
+
+```bash
+autombist convert config.yml          # writes mbist.yml: same memory, same controller
+autombist generate mbist.yml          # was: generate --config config.yml --algo ...
+autombist add_jtag out/jtag.yml       # was: wrap-test-access --manifest ... --emit-icl --emit-stil
+autombist patterns out/test.yml       # was: program ..., wrap-test-access --program ...
+```
+
+The generated controller is the same hardware; its module name becomes
+`<name>_<controller>` and its files move to `out/controllers/<controller>/`.
+
+### Removed
+- `wrap-test-access`. Use `add_jtag`, which writes the netlist, ICL, BSDL, PDL,
+  vectors, STIL and JTAG testbench every time. To insert into your own design
+  or a synthesized netlist, give `top:` and `sources:` in `jtag.yml`.
+  `--bist-cycles` has no replacement: the run length always comes from the
+  controller's test.
+- `program`. A programmable controller's test is set in `test.yml` and loaded
+  by the patterns `patterns` writes.
+- `generate --config`, `--algo` and `--emit-manifest`; `run --config`,
+  `--algo`, `--emit-manifest` and `--model`; `yield-sweep --config`. A
+  controller's test is `test:` in the spec, a memory's model is `model:`, and
+  `generate` always writes each controller's `manifest.json`.
+- `init` no longer writes `config.yml`.
+- The `test_access` block of `manifest.json` is no longer written by any
+  command; `chip.json` records the JTAG network instead.
+
 ### Added
 - Programmable MBIST: `programmable: true` (or a mapping that sizes it) builds
   a controller that reads its march test from wrapper pins (`prog_en`,
   `prog_data`, `prog_background`, `prog_pause_cycles`, `bist_pausing`). With
-  `prog_en` low it runs the `--algo` algorithm, issuing the same memory
+  `prog_en` low it runs the controller's built-in test, issuing the same memory
   accesses in the same cycles as the fixed controller. With `prog_en` high it
   runs the loaded program: up to `max_elements` march elements of up to
   `max_ops` reads and writes, either direction in any order, a background word,
@@ -26,13 +56,41 @@ everything that predates the migration.
   and with `--test`. A two-port program runs one step per element, its ops in
   the same cycle; the controller masks any step a two-port memory cannot run
   safely. See docs/source/programmable.md.
-- `autombist program`: encode a program for a programmable wrapper's pins and
-  print the BIST's length.
-- `wrap-test-access --program`, `--background` and `--pause-cycles`: load a
-  program in the `run_mbist` PDL, vectors, JTAG testbench and STIL. The program
-  pins are wrapped as TDRs when the config is programmable.
+- `patterns` loads a program (with its background and pause length) in the
+  PDL, vectors, JTAG testbench and STIL. The program pins are wrapped as TDRs
+  when the controller is programmable.
 
-Configurations without `programmable:` generate the same RTL as before.
+- The spec flow: one MBIST spec (`mbist.yml`) describes every memory and
+  controller of a design, and four commands take it to tester patterns.
+  - `init --memory <model.v>`: write `mbist.yml` from the memories' Verilog
+    models. Sizes and pins are read with yosys; what a model can't give (a write
+    enable's polarity, a write-mask pin) is written in and marked `CHECK`.
+  - `generate mbist.yml`: every controller, an MBIST top instantiating them all,
+    each controller's `manifest.json`, with `--test` a fault-injection build of
+    each controller under `faults/`,
+    `jtag.yml` (the proposed JTAG network, one branch per controller),
+    `build.json` and `report.txt` (which memory each controller tests, and each
+    programmable controller's area next to the fixed one). A programmable
+    controller is sized to the tests it lists under `fits:`. Tester-driven repair
+    pins are worked out from the spares.
+  - `add_jtag jtag.yml`: one TAP and IJTAG network, one SIB per branch, and
+    always the netlist, ICL, BSDL, PDL, vectors, STIL and a JTAG testbench;
+    `chip.json`, the record of what was built, and `test.yml`.
+  - `patterns test.yml`: new tester patterns for the recorded chip: which test
+    each controller runs and in which `schedule` group. Refuses a build that no
+    longer matches `chip.json`, and a test the chip can't run.
+  - `convert`: an old config as a spec that generates the same controller.
+  - `run mbist.yml` simulates every controller with its memories' models;
+    `--controller` picks some, `--json` prints one report per controller.
+  - `yield-sweep mbist.yml --controller C` sweeps one controller's memory.
+  - The Tcl shell has `add_jtag` and `patterns`, and its `generate` and `run`
+    take the spec as their first argument.
+  See docs/source/spec-flow.md.
+- `tie_pins:` in a config ties a memory pin with no MBIST role, such as an
+  OpenRAM write mask, to a constant on every memory instance.
+
+A spec converted from a configuration without `programmable:` or `tie_pins:`
+generates the same RTL as before, apart from the wrapper's module name.
 
 ### Fixed
 - `pip install` no longer warns that Typer has no `all` extra.

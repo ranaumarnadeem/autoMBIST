@@ -12,7 +12,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from autombist import __version__
     from autombist.cli_render import fault_progress, print_status_table, spinner
-    from autombist.generator import RTL_ALGORITHM_LIST, ConfigError, generate_from_config
+    from autombist.generator import ConfigError, generate_from_config
     from autombist.openram_flow import (
         OpenRAMConfigError,
         build_openram_command_args,
@@ -47,7 +47,7 @@ if __package__ in {None, ""}:
 else:
     from . import __version__
     from .cli_render import fault_progress, print_status_table, spinner
-    from .generator import RTL_ALGORITHM_LIST, ConfigError, generate_from_config
+    from .generator import ConfigError, generate_from_config
     from .openram_flow import (
         OpenRAMConfigError,
         build_openram_command_args,
@@ -85,27 +85,6 @@ app = typer.Typer(
     add_completion=False,
     help="autombist: MBIST wrapper and fault-injection tool for OpenRAM SRAM macros.\n\nUse 'autombist COMMAND --help' for command-specific usage (e.g., 'autombist generate --help').",
 )
-
-
-def _resolve_config_path(config: Path | None) -> Path:
-    if config is not None:
-        return config
-
-    default_config = Path.cwd() / "config.yml"
-    if default_config.exists():
-        return default_config
-
-    raise FileNotFoundError("Config file not found. Pass --config PATH or create config.yml in the current working directory.")
-
-
-def _config_or_exit(config: Path | None) -> Path:
-    """_resolve_config_path for a CLI command: one error line, not a traceback
-    -- a new user's first `autombist generate` hit this (#59)."""
-    try:
-        return _resolve_config_path(config)
-    except FileNotFoundError as exc:
-        typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-        raise typer.Exit(code=1) from None
 
 
 def _resolve_module_outdir(out: Path) -> Path:
@@ -167,12 +146,23 @@ def _default_mbist_config() -> dict[str, object]:
     }
 
 
+def _default_spec_text() -> str:
+    """The starter mbist.yml for the sample model init writes. Its pins are known,
+    so no yosys run is needed; its we0 writes when low."""
+    from autombist.macro_reader import Pin, classify_ports
+    from autombist.spec import starter_spec_text
+
+    pins = [Pin("clk0", "input", 1), Pin("csb0", "input", 1), Pin("addr0", "input", 10),
+            Pin("din0", "input", 32), Pin("we0", "input", 1), Pin("dout0", "output", 32)]
+    return starter_spec_text([("sram_1rw", "sram_1rw.v", classify_ports("sram_1rw", pins))])
+
+
 def _default_project_makefile_text() -> str:
     return "\n".join(
         [
             "AUTOMBIST ?= autombist",
             "OUT ?= out",
-            "MBIST_CONFIG ?= config.yml",
+            "MBIST_SPEC ?= mbist.yml",
             "OPENRAM_CONFIG ?= openram.yml",
             "",
             ".PHONY: ram-synth generate simulate run smoke",
@@ -181,13 +171,13 @@ def _default_project_makefile_text() -> str:
             "\t$(AUTOMBIST) ram-synth --config $(OPENRAM_CONFIG)",
             "",
             "generate:",
-            "\t$(AUTOMBIST) generate --config $(MBIST_CONFIG) --out $(OUT)",
+            "\t$(AUTOMBIST) generate $(MBIST_SPEC) --out $(OUT)",
             "",
             "simulate:",
-            "\t$(AUTOMBIST) simulate --out $(OUT)",
+            "\t$(AUTOMBIST) simulate --out $(OUT)/controllers/mbist_sram_1rw",
             "",
             "run:",
-            "\t$(AUTOMBIST) run --config $(MBIST_CONFIG) --out $(OUT) --test",
+            "\t$(AUTOMBIST) run $(MBIST_SPEC) --out $(OUT) --test",
             "",
             "smoke:",
             "\t$(AUTOMBIST) smoke",
@@ -240,7 +230,7 @@ def _memory_model_line(models: list[Path] | None, module_outdir: Path) -> str | 
     shown = ", ".join(str(p) for p in models)
     if len(models) == 1 and models[0].parent == (module_outdir / "tb").resolve():
         return (f"Memory model: {shown} (generated behavioral model; "
-                "pass --model for your macro's own simulation model)")
+                "set model: in mbist.yml, or pass simulate --model, for your macro's own)")
     return f"Memory model: {shown}"
 
 
@@ -250,7 +240,13 @@ def _simulate(
     min_coverage: float | None = None,
     json_output: bool = False,
     memory_model: list[Path] | None = None,
-) -> None:
+    *,
+    exit_on_fail: bool = True,
+    print_json: bool = True,
+) -> tuple[object, bool]:
+    """Simulate one controller and print its summary. Returns (report, coverage ok).
+    ``print_json=False`` with ``json_output`` leaves printing the report to the
+    caller (``run`` prints every controller's as one document)."""
     try:
         with spinner("Running MBIST simulation..."):
             result = run_simulation(module_outdir, verbose=verbose, memory_model=memory_model)
@@ -264,7 +260,8 @@ def _simulate(
     if json_output:
         import json
 
-        typer.echo(json.dumps(result.report, indent=2, sort_keys=True))
+        if print_json:
+            typer.echo(json.dumps(result.report, indent=2, sort_keys=True))
         # --verbose's raw simulator console output still has to go SOMEWHERE --
         # it can't join stdout without corrupting the JSON document, so it
         # goes to stderr instead (same stream result.stderr already always
@@ -296,7 +293,9 @@ def _simulate(
                 err=True,
                 fg=typer.colors.RED,
             )
-        raise typer.Exit(code=1)
+        if exit_on_fail:
+            raise typer.Exit(code=1)
+    return result.report, ok
 
 
 def _build_faultflow_options(
@@ -354,19 +353,6 @@ def _grade_controller(
         typer.echo(f"Controller grading complete. Bundle: {bundle}")
 
 
-def _emit_manifest(module_outdir: Path, config_path: Path) -> None:
-    from autombist.manifest import ManifestError, emit_instance_manifest
-
-    try:
-        manifest_path = emit_instance_manifest(module_outdir, config_path, tool_version=__version__)
-    except ManifestError as exc:
-        typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-        raise typer.Exit(code=1)
-
-    if not _is_quiet():
-        typer.echo(f"Emitted instance manifest: {manifest_path}")
-
-
 _CLI_STATE: dict[str, bool] = {"verbose": False, "quiet": False}
 
 
@@ -416,63 +402,65 @@ def main(
         logging.basicConfig(level=level, format="%(levelname)s: %(message)s", force=True)
 
 
+def _fault_build(test: bool, faults: int, seed: int | None, fault_type: str, pulse_width_ns: int):
+    from autombist.spec_flow import FaultBuild
+
+    return FaultBuild(faults, seed, fault_type, pulse_width_ns) if test else None
+
+
+def _generate_spec(spec: Path, out: Path, faults=None, *, quiet: bool = False):
+    """``generate mbist.yml``: every controller, the MBIST top, jtag.yml."""
+    from autombist.generator import ConfigError
+    from autombist.spec import SpecError
+    from autombist.spec_flow import generate_spec
+
+    try:
+        result = generate_spec(spec, out, faults=faults, tool_version=__version__)
+    except (SpecError, ConfigError, ValueError, FileNotFoundError, OSError, yaml.YAMLError) as exc:
+        _fail(str(exc))
+    if not quiet and not _is_quiet():
+        typer.echo(result.report.read_text(encoding="utf-8"))
+        typer.echo(f"MBIST top:   {result.top}")
+        typer.echo(f"JTAG spec:   {result.jtag}")
+        typer.echo(f"Report:      {result.report}")
+        for name, path in result.fault_dirs.items():
+            typer.echo(f"Fault build: {path}  (autombist simulate --out {path})")
+        typer.echo("")
+        typer.echo(f"Next: review {result.jtag.name}, then run: autombist add_jtag {result.jtag}")
+    return result
+
+
 @app.command()
 def generate(
-    config: Path | None = typer.Option(None, "--config", help="YAML config file with memory parameters (defaults to ./config.yml if it exists)"),
+    spec: Path = typer.Argument(..., help="The MBIST spec (mbist.yml): its memories, controllers and tests"),
     out: Path = typer.Option("out", "--out", help="Output directory where generated files will be written"),
-    test: bool = typer.Option(False, "--test/--no-test", help="Generate fault-injection saboteur wrapper and fault masks (use with --faults)"),
+    test: bool = typer.Option(False, "--test/--no-test", help="Also build every controller for fault-injection simulation, under OUT/faults/<controller>/"),
     faults: int = typer.Option(50, "-r", "--faults", help="Number of random faults to inject (only with --test)"),
     seed: int | None = typer.Option(None, "--seed", help="Random seed for reproducible fault injection (optional)"),
     fault_type: str = typer.Option("stuck-at", "--fault-type", help="Fault model: stuck-at (SA0/SA1), transition-up, transition-down, or port-coupling (march-1r1w only; march-2rw supports stuck-at/transition only)"),
     pulse_width_ns: int = typer.Option(2, "--pulse-width-ns", help="Pulse width in clock cycles for transition faults"),
-    algo: str = typer.Option("march-c", "--algo", help=f"MBIST algorithm: {RTL_ALGORITHM_LIST}"),
-    emit_manifest: bool = typer.Option(False, "--emit-manifest/--no-emit-manifest", help="Also write manifest.json: memory instances to blackbox and MBIST logic instances to grade, for external synthesis tooling (e.g. FaultFlow)"),
 ) -> None:
-    r"""Generate MBIST wrapper, RTL, and optionally fault masks.
+    r"""Generate every MBIST controller in a spec, the MBIST top and jtag.yml.
 
-    This command creates SystemVerilog wrapper modules and copies the MBIST
-    algorithm RTL into the output directory. Optionally generates fault masks
-    for simulation with the --test flag.
-
-    Output: out/<memory_name>/
-      - <memory_name>_mbist.v (main wrapper)
-      - <algo>/ e.g. march_c/ -- the selected algorithm's RTL only
-        (<algo>_algo.sv, <algo>_fsm.sv, <algo>_top.sv)
-      - sram_model.sv and the shared repair/self-repair RTL
-        (repair_remap_row.sv, repair_remap_col.sv, sram_model_spares.sv,
-        onchip_row_repair_analyzer.sv, onchip_selfrepair_ctrl.sv, ...)
-      - <memory_name>_bbox.v (port-only (* blackbox *) SRAM stub -- always
-        emitted, for any downstream synthesis tooling that needs to treat the
-        memory as a boundary rather than flatten/optimize through it)
-      - tb/tb_<wrapper>.sv + tb/<memory_name>_model.v + tb/run_tb.sh (a
-        self-checking testbench running the BIST from the wrapper's pins, with a
-        behavioral model of the memory generated from the config; run it with
-        Icarus Verilog: bash tb/run_tb.sh, or pass the macro's own model to
-        replace the generated one: bash tb/run_tb.sh <memory model .v>)
-      - \[with --test] <memory_name>_saboteur.v (fault injection wrapper)
-      - \[with --test] faults/*.hex (fault masks)
-      - \[with --test] Makefile (for running simulation)
-      - \[with --emit-manifest] manifest.json (machine-readable instance list:
-        which instances to blackbox vs. flatten and grade, for external
-        synthesis-aware tooling such as FaultFlow)
+    Output under OUT:
+      - controllers/<controller>/<memory>/: the controller's wrapper, its
+        algorithm RTL, a blackbox stub of the memory, manifest.json (the
+        synthesis plan external tools such as FaultFlow read) and a
+        self-checking testbench (tb/)
+      - <name>.v: the MBIST top, one instance per controller
+      - jtag.yml: the proposed JTAG/IJTAG network; review it, then run add_jtag
+        (never overwritten once written)
+      - build.json and report.txt
+      - \[with --test] faults/<controller>/<memory>/: the same controller with a
+        fault-injection saboteur, fault masks and a Makefile; run it with
+        `autombist simulate --out OUT/faults/<controller>`
 
     Examples:
-      autombist generate --config config.yml
-      autombist generate --config my_sram.yml --out results --algo march-raw
-      autombist generate --config config.yml --test --faults 100 --seed 42
-      autombist generate --config config.yml --emit-manifest
-      autombist generate  # uses ./config.yml when present
+      autombist generate mbist.yml
+      autombist generate mbist.yml --out build
+      autombist generate mbist.yml --test --faults 100 --seed 42
     """
-
-    config = _config_or_exit(config)
-    wrapper_path = _generate(config, out, test, faults, seed, fault_type, pulse_width_ns, algo)
-    if not _is_quiet():
-        typer.echo(f"Generated MBIST wrapper: {wrapper_path}")
-        if test:
-            typer.echo(f"Generated fault masks in: {wrapper_path.parent / 'faults'}")
-            typer.echo(f"Generated fault-sim Makefile: {wrapper_path.parent / 'Makefile'}")
-    if emit_manifest:
-        _emit_manifest(wrapper_path.parent, config)
+    _generate_spec(spec, out, _fault_build(test, faults, seed, fault_type, pulse_width_ns))
 
 
 @app.command()
@@ -523,59 +511,72 @@ def simulate(
 
 @app.command()
 def run(
-    config: Path | None = typer.Option(None, "--config", help="YAML config file with memory parameters (defaults to ./config.yml if it exists)"),
+    spec: Path = typer.Argument(..., help="The MBIST spec (mbist.yml)"),
     out: Path = typer.Option("out", "--out", help="Output directory for all generated files and results"),
     test: bool = typer.Option(False, "--test/--no-test", help="Generate and run fault injection simulation"),
     faults: int = typer.Option(50, "-r", "--faults", help="Number of faults to inject"),
     seed: int | None = typer.Option(None, "--seed", help="Random seed for reproducible fault injection"),
     fault_type: str = typer.Option("stuck-at", "--fault-type", help="Fault model: stuck-at, transition-up, transition-down, or port-coupling (march-1r1w only; march-2rw supports stuck-at/transition only)"),
     pulse_width_ns: int = typer.Option(2, "--pulse-width-ns", help="Pulse width in clock cycles for transition faults"),
-    algo: str = typer.Option("march-c", "--algo", help=f"MBIST algorithm: {RTL_ALGORITHM_LIST}"),
+    controller: list[str] | None = typer.Option(None, "--controller", help="Simulate only this controller (repeatable). Default: every controller in the spec"),
     verbose: bool = typer.Option(False, "--verbose", help="Print full simulator console output and detailed logs"),
-    faultflow: bool = typer.Option(False, "--faultflow/--no-faultflow", help="After sim, grade the MBIST controller logic with FaultFlow (Linux/WSL)"),
+    faultflow: bool = typer.Option(False, "--faultflow/--no-faultflow", help="After sim, grade each MBIST controller's logic with FaultFlow (Linux/WSL)"),
     faultflow_repo: Path | None = typer.Option(None, "--faultflow-repo", envvar="FAULTFLOW_HOME", help="FaultFlow repo path (or set FAULTFLOW_HOME)"),
     cell_lib: str = typer.Option("sky130", "--cell-lib", help="FaultFlow standard-cell library: sky130 or osu035"),
     scan_chains: int = typer.Option(1, "--scan-chains", help="Scan chains for controller grading"),
-    min_coverage: float | None = typer.Option(None, "--min-coverage", help="Fail (exit 1) if array fault coverage is below this percent"),
-    json_output: bool = typer.Option(False, "--json", help="Print the structured report as JSON to stdout instead of the human summary"),
-    emit_manifest: bool = typer.Option(False, "--emit-manifest/--no-emit-manifest", help="Also write manifest.json: memory instances to blackbox and MBIST logic instances to grade, for external synthesis tooling (e.g. FaultFlow)"),
-    model: list[Path] | None = typer.Option(None, "--model", help="The memory's simulation model (repeatable for a multi-file model). Default: ./<memory_name>.v when present, else the behavioral model generate writes to out/<memory_name>/tb/"),
+    min_coverage: float | None = typer.Option(None, "--min-coverage", help="Fail (exit 1) if any controller's array fault coverage is below this percent"),
+    json_output: bool = typer.Option(False, "--json", help="Print the structured reports as JSON to stdout, one per controller, instead of the human summary"),
 ) -> None:
-    """Generate wrapper AND run simulation in one command (convenience mode).
+    """Generate a spec AND simulate every controller in one command.
 
-    This is equivalent to running 'generate' followed by 'simulate'.
-    Useful for quick end-to-end validation or batch processing.
+    The same as `generate` followed by `simulate` on each controller. Each
+    controller is simulated with its memories' models from the spec (a memory
+    with no model uses the behavioral model generate writes). With --test,
+    the fault-injection builds are simulated instead of the clean ones.
 
     Output:
-      - out/<memory_name>/ (all generated wrapper and RTL files)
-      - out/<memory_name>/reports/latest.json (simulation results)
-            - out/<memory_name>/reports/report.txt (plain-text human report)
-      - out/<memory_name>/simulate.log (simulator output)
+      - everything `generate` writes under OUT
+      - <controller dir>/reports/latest.json and report.txt, simulate.log
 
     Requirements:
       - Icarus Verilog and Cocotb must be installed
 
     Examples:
-      autombist run --config config.yml --test
-      autombist run --config config.yml --test --faults 200 --algo march-raw --seed 999
-      autombist run --config config.yml --test --fault-type transition-up --verbose
-      autombist run  # uses ./config.yml when present
-      autombist run --config config.yml --json | jq .fault_metrics
+      autombist run mbist.yml
+      autombist run mbist.yml --test --faults 200 --seed 999
+      autombist run mbist.yml --controller mbist1 --json | jq .mbist1.fault_metrics
     """
+    from autombist.spec_flow import memory_models
 
-    config = _config_or_exit(config)
-    wrapper_path = _generate(config, out, test, faults, seed, fault_type, pulse_width_ns, algo)
-    if not json_output and not _is_quiet():
-        typer.echo(f"Generated MBIST wrapper: {wrapper_path}")
-        if test:
-            typer.echo(f"Generated fault masks in: {wrapper_path.parent / 'faults'}")
-            typer.echo(f"Generated fault-sim Makefile: {wrapper_path.parent / 'Makefile'}")
-    _simulate(wrapper_path.parent, _effective_verbose(verbose), min_coverage, json_output, model or None)
-    if faultflow:
-        opts = _build_faultflow_options(faultflow_repo, cell_lib, scan_chains, 90.0, 20)
-        _grade_controller(wrapper_path.parent, opts, run=True, quiet=_is_quiet(), json_output=json_output)
-    if emit_manifest:
-        _emit_manifest(wrapper_path.parent, config)
+    result = _generate_spec(spec, out, _fault_build(test, faults, seed, fault_type, pulse_width_ns),
+                            quiet=json_output)
+    names = [c.build.name for c in result.controllers]
+    chosen = controller or names
+    unknown = [c for c in chosen if c not in names]
+    if unknown:
+        _fail(f"--controller {unknown[0]}: {spec} has no such controller (it has {', '.join(names)})")
+    dirs = {c.build.name: c.module_dir for c in result.controllers}
+    if test:
+        dirs = result.fault_dirs
+    reports: dict[str, object] = {}
+    failed = False
+    for name in chosen:
+        models = memory_models(result.spec, name) or None
+        if not json_output and not _is_quiet() and len(chosen) > 1:
+            typer.echo(f"\n== {name} ==")
+        report, ok = _simulate(dirs[name], _effective_verbose(verbose), min_coverage, json_output, models,
+                               exit_on_fail=False, print_json=False)
+        reports[name] = report
+        failed = failed or not ok
+        if faultflow:
+            opts = _build_faultflow_options(faultflow_repo, cell_lib, scan_chains, 90.0, 20)
+            _grade_controller(dirs[name], opts, run=True, quiet=_is_quiet(), json_output=json_output)
+    if json_output:
+        import json
+
+        typer.echo(json.dumps(reports, indent=2, sort_keys=True))
+    if failed:
+        raise typer.Exit(code=1)
 
 
 @app.command("grade-controller")
@@ -636,15 +637,43 @@ def _parse_fault_counts(values: list[str]) -> list[int]:
     return counts
 
 
+def _sweep_config(spec: Path, controller: str | None, out: Path) -> tuple[Path, str]:
+    """One controller of a spec as the per-memory config the yield engines build
+    from, written to OUT. Its repair block is left out: the sweep's spare budget
+    is --spare-rows/--spare-cols. Returns (config file, the controller's test)."""
+    from autombist.spec import SpecError, controller_builds, load_spec
+
+    try:
+        builds = {b.name: b for b in controller_builds(load_spec(spec))}
+    except SpecError as exc:
+        raise ValueError(str(exc)) from None
+    if controller is None:
+        if len(builds) != 1:
+            raise ValueError(f"{spec} has {len(builds)} controllers ({', '.join(builds)}): name one with --controller")
+        controller = next(iter(builds))
+    if controller not in builds:
+        raise ValueError(f"--controller {controller}: {spec} has no such controller (it has {', '.join(builds)})")
+    build = builds[controller]
+    if len(build.memories) > 1:
+        raise ValueError(f"{controller} tests {len(build.memories)} memories; yield-sweep models one memory -- "
+                         "give it a controller with one memory")
+    config = {k: v for k, v in build.config.items() if k not in ("redundancy", "repair_ports")}
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{controller}_sweep_config.yml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return path, build.algo
+
+
 @app.command("yield-sweep")
 def yield_sweep_cmd(
-    config: Path | None = typer.Option(None, "--config", help="YAML config file with memory parameters (defaults to ./config.yml if it exists). It must not declare redundancy: the spare budget is --spare-rows/--spare-cols"),
+    spec: Path = typer.Argument(..., help="The MBIST spec (mbist.yml). The sweep uses one controller's memory and test; its repair block is ignored, since the spare budget is --spare-rows/--spare-cols"),
+    controller: str | None = typer.Option(None, "--controller", help="The controller to sweep. Needed when the spec has more than one"),
     out: Path = typer.Option("out", "--out", help="Output directory for the compiled sweep wrapper and the summary report"),
     faults: list[str] = typer.Option(..., "--faults", help="Fault count to sweep: repeatable, and each value may be a range (e.g. --faults 1..8, or --faults 1 --faults 4)"),
     trials: int = typer.Option(10, "--trials", min=1, help="Number of randomized trials per fault count"),
     spare_rows: int = typer.Option(..., "--spare-rows", min=0, help="Spare-row budget to evaluate repairability against"),
     spare_cols: int = typer.Option(0, "--spare-cols", min=0, help="Spare-column budget to evaluate repairability against"),
-    algo: str = typer.Option("march-c", "--algo", help="MBIST algorithm compiled into the wrapper; with --observe march it is also what observes the failures"),
+    algo: str | None = typer.Option(None, "--algo", help="MBIST algorithm compiled into the wrapper; with --observe march it is also what observes the failures. Default: the controller's test in the spec"),
     observe: str = typer.Option("functional", "--observe", help="How failures are observed: functional (read every word back through the functional port) or march (the algorithm's own per-read fail log)"),
     fault_type: str = typer.Option("stuck-at", "--fault-type", help="Fault model: stuck-at, or transition-up/transition-down with --observe march (the functional scan sees stuck-at faults only)"),
     defects: str | None = typer.Option(None, "--defects", help=f"Inject k defects from a defect preset ({', '.join(DEFECT_PRESETS)}), each stuck at 0 or 1 over all its cells, instead of k random cells"),
@@ -695,11 +724,11 @@ def yield_sweep_cmd(
     len(--faults) * --trials.
 
     Examples:
-      autombist yield-sweep --config config.yml --faults 1..8 --trials 20 --spare-rows 2
-      autombist yield-sweep --config config.yml --faults 2 --trials 50 --spare-rows 2 --spare-cols 1 --json
-      autombist yield-sweep --config config.yml --faults 1..4 --spare-rows 1 --observe march --fault-type transition-up --algo march-raw
-      autombist yield-sweep --config config.yml --faults 1..6 --spare-rows 2 --spare-cols 1 --self-repair --expose-spares --defects ohler-d2
-      autombist yield-sweep --config config.yml --faults 1..4 --spare-rows 1 --words-per-row 4 --self-repair --defects ohler-d2
+      autombist yield-sweep mbist.yml --faults 1..8 --trials 20 --spare-rows 2
+      autombist yield-sweep mbist.yml --faults 2 --trials 50 --spare-rows 2 --spare-cols 1 --json
+      autombist yield-sweep mbist.yml --faults 1..4 --spare-rows 1 --observe march --fault-type transition-up --algo march-raw
+      autombist yield-sweep mbist.yml --faults 1..6 --spare-rows 2 --spare-cols 1 --self-repair --expose-spares --defects ohler-d2
+      autombist yield-sweep mbist.yml --faults 1..4 --spare-rows 1 --words-per-row 4 --self-repair --defects ohler-d2
     """
     import json as _json
     from datetime import datetime, timezone
@@ -710,8 +739,9 @@ def yield_sweep_cmd(
     if trial_detail not in ("none", "failures", "all"):
         _fail(f"--trial-detail must be none, failures or all, got {trial_detail!r}")
     try:
-        config_path = _resolve_config_path(config)
         out = out.resolve()
+        config_path, spec_algo = _sweep_config(spec, controller, out)
+        algo = algo or spec_algo
         if self_repair:
             if fault_type != "stuck-at" or observe != "functional":
                 raise ValueError("--self-repair injects stuck cells and observes them through the chip's own "
@@ -1042,497 +1072,121 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(code=1)
 
 
-def _is_blackbox_source(path: Path) -> bool:
-    try:
-        return "(* blackbox *)" in path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return False
-
-
-def _parse_idcode(text: str) -> int:
-    try:
-        return int(text, 0)
-    except ValueError:
-        _fail(f"--idcode {text!r} is not a number -- write it in hex, e.g. 0x5CA1AB1F")
-
-
-def _wrap_test_access(
-    sources: list[Path] | None, top: str | None, out: Path | None, *,
-    onchip_selfrepair: bool, onchip_repair_persistence: bool, onchip_diagnosis: bool,
-    config: Path | None, emit_icl: bool, manifest: Path | None = None,
-    bist_cycles: int | None = None, tck_max_freq_mhz: float | None = None,
-    idcode: int | None = None, emit_stil: bool = False, stil_clk_period_ns: float | None = None,
-    access_instruction: str = "ijtag-access",
-    program: str | None = None, background: str | None = None, pause_cycles: int | None = None,
+@app.command("convert")
+def convert_cmd(
+    config: Path = typer.Argument(..., help="An old one-controller config, or a config.yml snapshot `generate` wrote"),
+    algo: str | None = typer.Option(None, "--algo", help="The controller's test. Default: the snapshot's own, else march-c"),
+    out: Path = typer.Option(Path("mbist.yml"), "--out", help="The spec to write"),
+    name: str = typer.Option("mbist_top", "--name", help="The MBIST top's module name in the spec"),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing spec"),
 ) -> None:
-    import json
-    import math
+    """Convert an old config to an MBIST spec (mbist.yml).
 
-    from autombist.testaccess import (
-        ACCESS_INSTRUCTIONS,
-        CHIP_RESET,
-        TestAccessUnavailable,
-        classify_test_access_ports,
-        test_access_kwargs_from_config,
-        wrap_test_access,
-    )
-
-    if access_instruction not in ACCESS_INSTRUCTIONS:
-        _fail(f"--access-instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}, got {access_instruction!r}")
-
-    if tck_max_freq_mhz is not None:
-        if not (emit_icl or emit_stil):
-            _fail("--tck-max-freq-mhz sets the BSDL's TCK limit and the STIL's TCK period, and needs "
-                  "--emit-icl or --emit-stil")
-        if not math.isfinite(tck_max_freq_mhz) or tck_max_freq_mhz <= 0:
-            _fail(f"--tck-max-freq-mhz must be a finite number > 0, got {tck_max_freq_mhz}")
-    if stil_clk_period_ns is not None:
-        if not emit_stil:
-            _fail("--stil-clk-period-ns sets the STIL's clock period and needs --emit-stil")
-        if not math.isfinite(stil_clk_period_ns) or stil_clk_period_ns <= 0:
-            _fail(f"--stil-clk-period-ns must be a finite number > 0, got {stil_clk_period_ns}")
-
-    legacy_flags = onchip_selfrepair or onchip_repair_persistence or onchip_diagnosis
-    base_manifest = None
-    bist_config: dict | None = None
-    if manifest is not None:
-        # --manifest alone is enough: everything else defaults from the generate
-        # output directory it names, with the memory's blackbox stub standing in
-        # for the memory model so the wrapped netlist keeps it a test boundary.
-        from autombist.manifest import MANIFEST_FILENAME, ManifestError, synthesis_sources
-
-        try:
-            base_manifest = json.loads((manifest / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-            snapshot = yaml.safe_load((manifest / "config.yml").read_text(encoding="utf-8"))
-        except (OSError, ValueError, yaml.YAMLError) as exc:
-            _fail(f"{exc} -- run `generate --emit-manifest` for {manifest} first")
-        if not isinstance(base_manifest, dict) or not isinstance(snapshot, dict):
-            _fail(f"{manifest}: manifest.json and config.yml must both be mappings -- "
-                  "run `generate --emit-manifest` again")
-        try:
-            top = top or base_manifest["top_module"]
-            out = out or manifest / "test-access"
-            if config is None and not legacy_flags:
-                config = manifest / "config.yml"
-            if not sources:
-                sources = [
-                    *synthesis_sources(snapshot, manifest),
-                    manifest / base_manifest["sources"]["blackbox_stub"],
-                ]
-        except (ManifestError, KeyError, TypeError) as exc:
-            # A --test build regenerated over a manifest's directory, or a
-            # hand-edited manifest: one line, not a traceback (#59).
-            detail = f"missing {exc}" if isinstance(exc, KeyError) else str(exc)
-            _fail(f"{manifest}: {detail}")
-    if not sources or top is None:
-        _fail("--source and --top are required unless --manifest is given")
-    out = out or Path("out/test-access")
-    if emit_stil and config is None and bist_cycles is None:
-        _fail("--emit-stil needs the BIST's run length: pass --config or --manifest, or --bist-cycles")
-
-    if config is not None:
-        if onchip_selfrepair or onchip_repair_persistence or onchip_diagnosis:
-            typer.secho(
-                "autombist: --config already derives --onchip-selfrepair/"
-                "--onchip-repair-persistence/--onchip-diagnosis from the snapshot -- "
-                "omit them when passing --config",
-                err=True, fg=typer.colors.RED,
-            )
-            raise typer.Exit(code=1)
-        try:
-            loaded = yaml.safe_load(config.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-            raise typer.Exit(code=1)
-        if not isinstance(loaded, dict):
-            typer.secho(f"autombist: {config} must be a YAML mapping", err=True, fg=typer.colors.RED)
-            raise typer.Exit(code=1)
-        if loaded.get("wrapper_module_name") != top:
-            typer.secho(
-                f"autombist: --top {top!r} does not match {config}'s own "
-                f"wrapper_module_name {loaded.get('wrapper_module_name')!r} -- --config "
-                "and --source/--top likely come from different generate runs",
-                err=True, fg=typer.colors.RED,
-            )
-            raise typer.Exit(code=1)
-        try:
-            ta_kwargs = test_access_kwargs_from_config(loaded)
-        except ValueError as exc:
-            typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-            raise typer.Exit(code=1)
-        bist_config = loaded
-    else:
-        ta_kwargs = {
-            "onchip_selfrepair": onchip_selfrepair,
-            "onchip_repair_persistence": onchip_repair_persistence,
-            "onchip_diagnosis": onchip_diagnosis,
-        }
-
-    # The BIST's run length for the PDL/JTAG testbench and the STIL below: from
-    # the config (its algorithm and size), or --bist-cycles. Worked out before the
-    # insertion, so a config it cannot size fails before Yosys runs and before
-    # anything is written. With --bist-cycles, a config whose algorithm has no
-    # known length is fine: the exact length only names it in the PDL.
-    from autombist.testbench import TestbenchError, bist_cycle_bound, bist_cycles as bist_length
-
-    exact: int | None = None
-    if bist_config is not None:
-        try:
-            exact = bist_length(bist_config)
-        except TestbenchError as exc:
-            if bist_cycles is None:
-                _fail(str(exc))
-        except ValueError as exc:  # a malformed config, which --bist-cycles does not cover
-            _fail(str(exc))
-    # A program to load (--program): its own length replaces the algorithm's.
-    load = None
-    if program is not None or background is not None or pause_cycles is not None:
-        if bist_config is None or not bist_config.get("programmable_rtl"):
-            _fail("--program, --background and --pause-cycles need a programmable wrapper: generate it with "
-                  "`programmable: true` in the config, and pass its snapshot with --config or --manifest")
-        load, exact = _program_load(bist_config, program, background, pause_cycles)
-    from autombist.testbench import cycle_bound
-
-    run_cycles = bist_cycles or (cycle_bound(exact) if exact is not None else None)
-    if bist_cycles is not None and exact is not None and bist_cycles < exact:
-        # Not refused: a run loop cut short is how the testbench and the STIL are
-        # shown to catch one (bist_done reads back 0).
-        typer.secho(
-            f"autombist: warning: --bist-cycles {bist_cycles} is shorter than the BIST, which takes "
-            f"{exact} clk cycles -- the run_mbist pattern reads bist_done before the BIST is done, "
-            "so it fails on a good memory",
-            err=True, fg=typer.colors.YELLOW,
-        )
-    # Not every config passed with --config is a generate snapshot; one that names
-    # no memory is treated like no config at all here (the model stays optional).
-    memory_name = bist_config.get("memory_name") if bist_config is not None else None
-
-    try:
-        inserted_verilog, graph, root = wrap_test_access(
-            sources, top, idcode_value=idcode, capture_sync=True, chip_reset=CHIP_RESET,
-            access_instruction=access_instruction, **ta_kwargs,
-        )
-    except TestAccessUnavailable as exc:
-        typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-        raise typer.Exit(code=1)
-    except (FileNotFoundError, OSError, ValueError) as exc:
-        typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-        raise typer.Exit(code=1)
-
-    # The ICL and the BSDL its AccessLink points at. Rendered before anything is
-    # written, so a failure leaves no half-written output directory.
-    from autombist.testaccess import DEFAULT_TCK_MAX_FREQ_HZ, describe_test_access_tap, network_access, tap_facts
-
-    access = network_access(access_instruction)
-    tck_hz = DEFAULT_TCK_MAX_FREQ_HZ if tck_max_freq_mhz is None else tck_max_freq_mhz * 1e6
-    description = None
-    if emit_icl:
-        try:
-            description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=idcode,
-                                                   access_instruction=access_instruction)
-        except (TestAccessUnavailable, ValueError) as exc:
-            _fail(str(exc))
-    tap = tap_facts(idcode_value=idcode, description=description, access_instruction=access_instruction)
-    verilog_path = out / f"{top}_test_access.v"
-    icl_path = out / f"{top}_test_access.icl" if description is not None else None
-    bsdl_path = out / f"{top}_test_access.bsd" if description is not None else None
-
-    # Running the BIST over JTAG: the PDL procedure, its retargeted vectors and
-    # a self-checking testbench, with the run loop's length worked out above.
-    # Rendered here too, for the same reason, and written below.
-    rendered = None
-    stil = None
-    if run_cycles is not None:
-        from autombist.jtag_bist import DEFAULT_STIL_CLK_PERIOD_NS, StilTiming, render_jtag_bist
-
-        # The STIL's TCK period is the BSDL's TCK limit, so the two can't disagree.
-        stil = (
-            StilTiming(tck_period_ns=1e9 / tck_hz,
-                       clk_period_ns=stil_clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS)
-            if emit_stil else None
-        )
-        try:
-            rendered = render_jtag_bist(
-                out, top=top, graph=graph, root=root,
-                wrapped_verilog=inserted_verilog, wrapped_file=verilog_path.name,
-                memory_name=str(memory_name) if memory_name is not None else None,
-                run_cycles=run_cycles, bist_cycles=exact,
-                icl_file=icl_path.name if icl_path is not None else None,
-                access=access,
-                bsdl_file=bsdl_path.name if bsdl_path is not None else None,
-                stil=stil,
-                program=load,
-            )
-        except TestbenchError as exc:
-            _fail(str(exc))
-
-    out.mkdir(parents=True, exist_ok=True)
-    verilog_path.write_text(inserted_verilog, encoding="utf-8")
-
-    ports = classify_test_access_ports(**ta_kwargs)
-    typer.echo(f"Wrapped {len(ports)} control/status port(s) with a JTAG/IJTAG test-access network:")
-    for i, p in enumerate(ports):
-        typer.echo(f"  chain[{i}] {p.name} ({p.role}, width={p.width})")
-    typer.echo(f"Inserted Verilog: {verilog_path}")
-    typer.echo("Status reads:     through a two-flop TCK synchronizer per bit (they come from clk)")
-    typer.echo(f"Control writes:   cleared by {CHIP_RESET} as well as TRST, so a chip reset leaves test mode")
-    if access.dedicated:
-        typer.echo(f"Network access:   {access.instruction} (IR {access.opcode_bits}); EXTEST, SAMPLE and "
-                   "PRELOAD select BYPASS, so a board-level EXTEST does not reach it")
-    else:
-        typer.echo(f"Network access:   {access.instruction} (IR {access.opcode_bits}) -- a board-level EXTEST "
-                   "also reaches the network and can write test_mode/bist_start")
-    typer.echo(
-        f"TAP IDCODE:       {tap['idcode']} "
-        f"({'warptap placeholder -- --idcode sets your own' if tap['idcode_is_placeholder'] else 'set by --idcode'})"
-    )
-
-    if description is not None:
-        icl_path.write_text(description.icl, encoding="utf-8")
-        bsdl_path.write_text(description.bsdl, encoding="utf-8")
-        typer.echo(f"ICL:              {icl_path}")
-        assumed = " -- assumed, set --tck-max-freq-mhz" if tck_max_freq_mhz is None else ""
-        typer.echo(f"BSDL:             {bsdl_path} (TAP only; TCK max {tck_hz / 1e6:g} MHz{assumed})")
-
-    stil_record: dict | None = None
-    if rendered is None:
-        typer.echo(
-            "PDL/JTAG testbench: skipped -- pass --config or --manifest (or --bist-cycles) "
-            "so the BIST's run length is known"
-        )
-    else:
-        from autombist.jtag_bist import write_jtag_bist
-
-        try:
-            files = write_jtag_bist(rendered)
-        except OSError as exc:
-            _fail(str(exc))
-        typer.echo(f"PDL (run_mbist):  {files.pdl}")
-        typer.echo(f"JTAG vectors:     {files.vectors}")
-        typer.echo(f"JTAG testbench:   {files.testbench} (run: bash {files.run_script} [memory model .v])")
-        if files.stil is not None:
-            assumed = [flag for flag, given in (("--tck-max-freq-mhz", tck_max_freq_mhz),
-                                                ("--stil-clk-period-ns", stil_clk_period_ns)) if given is None]
-            note = f" -- assumed, set {' / '.join(assumed)}" if assumed else ""
-            typer.echo(f"STIL (run_mbist): {files.stil} (TCK {stil.tck_period_ns:g} ns, "
-                       f"clk {stil.clk_period_ns:g} ns{note})")
-            stil_record = {"path": str(files.stil.resolve()),
-                           "tck_period_ns": stil.tck_period_ns, "clk_period_ns": stil.clk_period_ns}
-
-    if manifest is not None:
-        from autombist.manifest import (
-            ManifestError,
-            build_test_access_block,
-            update_manifest_with_test_access,
-        )
-        from autombist.testaccess import enumerate_test_access_instances
-
-        try:
-            enumerated = enumerate_test_access_instances(
-                verilog_path, top, extra_sources=[s for s in sources if _is_blackbox_source(s)],
-            )
-            block = build_test_access_block(
-                base_manifest, enumerated,
-                [{"name": p.name, "role": p.role, "width": p.width} for p in ports],
-                output_verilog=verilog_path, output_dir=out, icl_path=icl_path,
-                bsdl_path=bsdl_path, tap=tap, stil=stil_record, capture_sync=True,
-                chip_reset=CHIP_RESET, network_instruction=access.instruction,
-                network_opcode=access.opcode, idcode_value=int(tap["idcode"], 16),
-            )
-            manifest_path = update_manifest_with_test_access(manifest, block)
-        except (ManifestError, ValueError, OSError) as exc:
-            _fail(str(exc))
-        jtag = sum(1 for i in block["instances"] if i["category"].startswith(("jtag_", "ijtag_")))
-        typer.echo(
-            f"Updated manifest:  {manifest_path} ({jtag} JTAG/IJTAG instances, "
-            f"memory {'blackboxed' if block['memory_blackboxed'] else 'synthesized from its model'})"
-        )
-
-
-def _program_load(config: dict, program: str | None, background: str | None,
-                  pause_cycles: int | None) -> tuple["ProgramLoad", int]:
-    """The program a programmable wrapper is loaded with, and its length in clk
-    cycles: --program (a built-in name or a program file; default the wrapper's
-    own algorithm), --background (hex) and --pause-cycles (default the
-    program's own t<N>, else 0)."""
-    from autombist import pmbist
-    from autombist.jtag_bist import ProgramLoad
-
-    rtl = config["programmable_rtl"]
-    words = (config.get("memories") or [None]) if config.get("topology") == "shared-bus" else [None]
-    read_latency = int(config.get("read_latency", 1))
-    addr_width = int(config["addr_width"])
-    data_width = int(config["data_width"])
-    try:
-        if rtl["shape"] == "single":
-            fmt = pmbist.ProgramFormat(max_elements=rtl["max_elements"], max_ops=rtl["max_ops"])
-            loaded = (pmbist.load_program(program) if program is not None
-                      else pmbist.default_program(str(config["algo_dir"])))
-            word = pmbist.encode_program(loaded, fmt)
-            count = pmbist.program_cycles
-        else:
-            fmt2 = pmbist.TwoPortFormat(max_elements=rtl["max_elements"])
-            loaded = (pmbist.load_two_port_program(program, rtl["shape"]) if program is not None
-                      else pmbist.default_two_port_program(rtl["shape"]))
-            word = pmbist.encode_two_port_program(loaded, fmt2)
-            count = pmbist.two_port_program_cycles
-    except (pmbist.PmbistError, OSError) as exc:
-        _fail(f"--program: {exc}")
-    try:
-        bg = int(background, 16) if background is not None else 0
-    except ValueError:
-        _fail(f"--background must be hexadecimal, got {background!r}")
-    if not 0 <= bg < (1 << data_width):
-        _fail(f"--background {background} does not fit data_width {data_width}")
-    pause = pause_cycles if pause_cycles is not None else (loaded.pause_cycles or 0)
-    if pause >= 1 << int(rtl["pause_bits"]):
-        _fail(f"--pause-cycles {pause} does not fit the {rtl['pause_bits']}-bit prog_pause_cycles")
-    cycles = count(loaded, addr_width, read_latency=read_latency, memories=len(words), pause_cycles=pause)
-    return ProgramLoad(word=word, background=bg, pause_cycles=pause), cycles
-
-
-@app.command("program")
-def program_cmd(
-    program: str = typer.Argument(..., help="A built-in algorithm name (march_c, march_ss, ...) or a program file: .alg lines, plus optional @solid/@addr/@row/@checker pattern tags and an 'order row-fast' line"),
-    config: Path = typer.Option(..., "--config", help="The config.yml snapshot `generate` wrote for a programmable wrapper (programmable: true)"),
-    background: str | None = typer.Option(None, "--background", help="Background word in hex, XORed into every written and expected word. Default 0"),
-    pause_cycles: int | None = typer.Option(None, "--pause-cycles", min=0, help="Length of each pause in clk cycles. Default: the program's own t<N>, else 0"),
-) -> None:
-    """Encode a test program for a programmable wrapper's pins.
-
-    Prints the values to drive on prog_data, prog_background and
-    prog_pause_cycles (with prog_en high), and how many clk cycles the BIST
-    then takes. For loading over JTAG, wrap-test-access --program writes the
-    same values into the run_mbist PDL, vectors and STIL.
+    The controller it describes is the same hardware; only the wrapper's
+    module name changes, to <name>_mbist. The memory's pins are written out,
+    since an old config names no model.
 
     Examples:
-      autombist program march_ss --config out/sram_1rw/config.yml
-      autombist program retention.alg --config out/sram_1rw/config.yml --pause-cycles 100000
+      autombist convert config.yml
+      autombist convert out/sram_1rw/config.yml --algo march-ss --out chip/mbist.yml
     """
+    from autombist.generator import ConfigError, load_config
+    from autombist.spec import SpecError, convert_config, load_spec
+
     try:
-        loaded = yaml.safe_load(config.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        loaded = load_config(config)
+        text = convert_config(loaded, algo, name=name)
+    except (ConfigError, FileNotFoundError, KeyError, ValueError) as exc:
         _fail(str(exc))
-    if not isinstance(loaded, dict) or not loaded.get("programmable_rtl"):
-        _fail(f"{config} is not the snapshot of a programmable wrapper (generate it with `programmable: true`)")
-    load, cycles = _program_load(loaded, program, background, pause_cycles)
-    width = loaded["programmable_rtl"]["width"]
-    typer.echo(f"prog_en           = 1")
-    typer.echo(f"prog_data         = {width}'h{load.word:x}")
-    typer.echo(f"prog_background   = {loaded['data_width']}'h{load.background:x}")
-    typer.echo(f"prog_pause_cycles = {loaded['programmable_rtl']['pause_bits']}'d{load.pause_cycles}")
-    typer.echo(f"BIST length       = {cycles} clk cycles")
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _write_file_with_overwrite_guard(out, text, force=force)
+    except (FileExistsError, OSError) as exc:
+        _fail(str(exc))
+    try:
+        load_spec(out)
+    except SpecError as exc:
+        _fail(f"{out} was written but does not load: {exc}")
+    typer.echo(f"Wrote MBIST spec: {out}")
+    typer.echo(f"Next: autombist generate {out}")
 
 
-@app.command("wrap-test-access")
-def wrap_test_access_cmd(
-    source: list[Path] | None = typer.Option(None, "--source", help="A source file the design needs (repeatable) -- generated wrapper(s), shared algorithm/repair RTL, macro models or blackbox stubs. Required unless --manifest is given"),
-    top: str | None = typer.Option(None, "--top", help="Top module name to insert the test-access network into. Required unless --manifest is given"),
-    out: Path | None = typer.Option(None, "--out", help="Output directory for the inserted Verilog (and --emit-icl's ICL file). Default: <manifest dir>/test-access with --manifest, else out/test-access"),
-    onchip_selfrepair: bool = typer.Option(False, "--onchip-selfrepair", help="Also wrap self_repair_start/done/fail/busy -- must match the redundancy config the sources were generated with. Omit when passing --config"),
-    onchip_repair_persistence: bool = typer.Option(False, "--onchip-repair-persistence", help="Also wrap repair_load/repair_load_done -- must match the redundancy config the sources were generated with. Omit when passing --config"),
-    onchip_diagnosis: bool = typer.Option(False, "--onchip-diagnosis", help="Also wrap diag_overflow -- must match the redundancy config the sources were generated with. Omit when passing --config"),
-    config: Path | None = typer.Option(None, "--config", help="Path to the config.yml snapshot `generate` wrote alongside these sources -- derives the flags above PLUS the wide-port geometry (diag_valid/diag_addr/fuse_row_repair_en/fuse_faulty_row_addr/fuse_col_repair_en/fuse_faulty_bit/repair_ports) needed to wrap them. Without it, only the always-1-bit ports are wrapped, exactly as before wide-port support"),
-    emit_icl: bool = typer.Option(False, "--emit-icl", help="Also emit an ICL description of the inserted network, and the BSDL its AccessLink points at (the TAP's instruction set: which instruction selects the network)"),
-    manifest: Path | None = typer.Option(None, "--manifest", help="A `generate --emit-manifest` output directory. Records every inserted TAP/SIB/TDR instance in its manifest.json's test_access block, and on its own supplies --source (with the memory's blackbox stub in place of a model), --top, --config and --out"),
-    bist_cycles: int | None = typer.Option(None, "--bist-cycles", min=1, help="Length, in clk cycles, of the BIST run loop in the emitted PDL and JTAG testbench. Default: autoMBIST's bound on the BIST's length for the config's algorithm and size (needs --config or --manifest)"),
-    tck_max_freq_mhz: float | None = typer.Option(None, "--tck-max-freq-mhz", help="The TAP's maximum TCK frequency in MHz, stated in the BSDL and used as the STIL's TCK period (needs --emit-icl or --emit-stil). Nothing in the RTL says what it is; default 10 MHz is an assumption -- set the real limit"),
-    idcode: str | None = typer.Option(None, "--idcode", help="The TAP's 32-bit IDCODE, e.g. 0x5CA1AB1F (bit 0 must be 1, per IEEE 1149.1). Default: warptap's placeholder, which is not a registered manufacturer ID -- ship your own"),
-    emit_stil: bool = typer.Option(False, "--emit-stil", help="Also write the run_mbist pattern as IEEE 1450 STIL for a tester (<top>_run_mbist.stil): a TRST/reset lead-in, then the same TCK cycles and clk run loop as the JTAG vectors, every pin of the wrapped top declared. Needs the BIST's run length (--config, --manifest or --bist-cycles) and warptap 0.0.4 or later"),
-    stil_clk_period_ns: float | None = typer.Option(None, "--stil-clk-period-ns", help="The functional clock's period in the STIL, in ns (needs --emit-stil). Nothing in the RTL says what it may be; default 100 ns is an assumption -- set the real one"),
-    access_instruction: str = typer.Option("ijtag-access", "--access-instruction", help="The TAP instruction that selects the IJTAG network. ijtag-access (default): warptap's dedicated IJTAG_ACCESS (IR 1100), under which EXTEST, SAMPLE and PRELOAD select BYPASS, so a board-level EXTEST cannot write test_mode or bist_start. extest: the network behind EXTEST, as autoMBIST 0.2.0 inserted it (its PDL and STIL load EXTEST)"),
-    program: str | None = typer.Option(None, "--program", help="Programmable wrapper only: load this program before the BIST in the run_mbist PDL, vectors and STIL -- a built-in algorithm name or a program file (see `autombist program`). Needs --config or --manifest"),
-    background: str | None = typer.Option(None, "--background", help="Programmable wrapper only: the background word, in hex, loaded with the program. Default 0"),
-    pause_cycles: int | None = typer.Option(None, "--pause-cycles", min=0, help="Programmable wrapper only: the pause length loaded with the program. Default: the program's own t<N>, else 0"),
+@app.command("add_jtag")
+def add_jtag_cmd(
+    jtag: Path = typer.Argument(..., help="The jtag.yml `generate mbist.yml` wrote (reviewed, and edited if needed)"),
+    out: Path | None = typer.Option(None, "--out", help="Output directory. Default: jtag/ next to jtag.yml"),
 ) -> None:
-    """Wrap a generated design's control/status ports with a JTAG/IJTAG test-access
-    network, via the external warptap package.
+    """Insert a JTAG TAP and IJTAG network into a spec's MBIST top.
 
-    With --manifest DIR alone, everything comes from that generate output directory:
-    the wrapper and instrument RTL, the memory's blackbox stub (so the wrapped netlist
-    keeps the memory a test boundary), the top module and config.yml; output goes to
-    DIR/test-access, and manifest.json's test_access block lists every instance of the
-    wrapped netlist (TAP, one SIB per port, one TDR bit per port bit, the MBIST blocks
-    as parameter-specialized modules, the blackboxed memory).
-
-    Alongside the wrapped netlist it writes what runs the BIST over JTAG: an IEEE 1687
-    PDL procedure (<top>_run_mbist.pdl: enter test mode, start the BIST, run clk for
-    its length, read bist_done/bist_fail back, return to idle), that procedure
-    retargeted to TCK-level vectors with the expected TDO (<top>_run_mbist.vec), and a
-    self-checking testbench playing them (tb_<top>_jtag.sv; run with run_tb_jtag.sh,
-    which uses the generated tb/<memory>_model.v when it sits next to the output
-    directory, or take the macro's own model as an argument). The run loop's length
-    needs --config or --manifest, or --bist-cycles.
-
-    The network is hardened for silicon: every status read passes through a two-flop
-    TCK synchronizer (the statuses come from clk), every control write also clears on
-    the wrapper's rst_n (so a chip reset leaves test mode even if TRST never pulses),
-    and the network has its own TAP instruction, IJTAG_ACCESS, so a board-level EXTEST
-    does not reach it. --access-instruction extest puts it behind EXTEST instead.
-
-    With --emit-icl it also writes the ICL (<top>_test_access.icl) and the BSDL
-    (<top>_test_access.bsd) its AccessLink points at. The AccessLink names the TAP
-    instruction that selects the network (IJTAG_ACCESS, or EXTEST), which the BSDL
-    declares, so a retargeting tool needs no out-of-band knowledge to reach it. The BSDL describes the
-    TAP only -- no boundary register -- so a tool that requires one will reject it.
-    --tck-max-freq-mhz and --idcode set the two values it states that the RTL cannot:
-    the TCK limit (default 10 MHz, an assumption) and the IDCODE (default warptap's
-    placeholder). manifest.json's test_access block records both, the ICL and BSDL
-    paths, and the instruction that selects the network.
-
-    With --emit-stil it also writes the same pattern as IEEE 1450 STIL for a tester
-    (<top>_run_mbist.stil), through warptap's to_stil: TRST and rst_n asserted while TCK
-    and clk run, then released, then the TCK cycles and clk run loop of the vectors
-    above, with every pin of the wrapped top declared (inputs held at their idle
-    values, outputs other than TDO not compared). Its TCK period is 1 / the
-    --tck-max-freq-mhz limit (default 100 ns), and --stil-clk-period-ns sets clk's
-    (default 100 ns); both defaults are assumptions, and the command says so.
-
-    Wraps every control/status port a generated wrapper can expose: the always-1-bit
-    ones -- test_mode, bist_start, bist_done, bist_fail, and (with the matching flags)
-    self_repair_start/done/fail/busy, repair_load/repair_load_done, diag_overflow --
-    and, when --config is given, the wide ones too: diag_valid/diag_addr (the rest of
-    diagnosis readback), fuse_row_repair_en/fuse_faulty_row_addr and, with on-chip
-    column repair, fuse_col_repair_en/fuse_faulty_bit (repair persistence load-in), and any repair_ports: tester-driven passthrough pins. fail_valid/fail_addr
-    and unrepairable are never wrapped -- not ports at all on the generated wrapper,
-    internal wires never promoted to the boundary; see
-    src/autombist/testaccess.py's own module docstring.
-
-    Requirements (Linux/WSL): warptap 0.0.7 or later (the Nix package and dev shell pin one), plus Yosys
-    and Icarus Verilog on PATH (warptap shells out to both; neither is bundled).
+    One branch per entry of jtag.yml's network. Always writes the inserted
+    netlist, ICL, BSDL, the run procedure as PDL, its vectors, a self-checking
+    JTAG testbench and STIL; plus chip.json, the record of what was built, and
+    test.yml, which `patterns` reads after tape-out.
 
     Examples:
-      autombist wrap-test-access --source out/sram_1rw/sram_1rw_mbist.v \\
-          --source out/sram_1rw/march_c/march_c_algo.sv \\
-          --source out/sram_1rw/march_c/march_c_fsm.sv \\
-          --source out/sram_1rw/march_c/march_c_top.sv \\
-          --source out/sram_1rw/sram_1rw_bbox.v \\
-          --top sram_1rw_mbist --emit-icl
-
-      autombist wrap-test-access --source out/sram_1rw/sram_1rw_mbist.v ... \\
-          --top sram_1rw_mbist --config out/sram_1rw/config.yml --emit-icl
-
-      autombist generate --config config.yml --emit-manifest
-      autombist wrap-test-access --manifest out/sram_1rw --emit-icl
+      autombist add_jtag out/jtag.yml
     """
-    _wrap_test_access(
-        source, top, out,
-        onchip_selfrepair=onchip_selfrepair,
-        onchip_repair_persistence=onchip_repair_persistence,
-        onchip_diagnosis=onchip_diagnosis,
-        config=config,
-        emit_icl=emit_icl,
-        manifest=manifest,
-        bist_cycles=bist_cycles,
-        tck_max_freq_mhz=tck_max_freq_mhz,
-        idcode=_parse_idcode(idcode) if idcode is not None else None,
-        emit_stil=emit_stil,
-        stil_clk_period_ns=stil_clk_period_ns,
-        access_instruction=access_instruction,
-        program=program,
-        background=background,
-        pause_cycles=pause_cycles,
-    )
+    from autombist.jtag_bist import ProgramLoadError
+    from autombist.jtag_flow import JtagFlowError, add_jtag
+    from autombist.testaccess import TestAccessUnavailable
+    from autombist.testbench import TestbenchError
+
+    try:
+        result = add_jtag(jtag, out)
+    except (JtagFlowError, TestAccessUnavailable, TestbenchError, ProgramLoadError, ValueError, OSError) as exc:
+        _fail(str(exc))
+    if _is_quiet():
+        return
+    typer.echo(f"Inserted a JTAG TAP and IJTAG network into {result.settings.top}:")
+    for branch, ctrls in result.settings.branches:
+        typer.echo(f"  branch {branch}: {', '.join(ctrls)}")
+    for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
+                        ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
+                        ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):
+        typer.echo(f"  {label + ':':<13}{path}")
+    typer.echo(f"  {'IDCODE:':<13}{result.tap['idcode']}"
+               + (" (warptap placeholder: set idcode: in jtag.yml)" if result.tap["idcode_is_placeholder"] else ""))
+    if result.settings.tck_max_freq_mhz is None:
+        typer.echo(f"  {'TCK max:':<13}10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)")
+    typer.echo("")
+    typer.echo(f"Simulate: bash {result.files.run_script} <memory models .v>")
+    typer.echo(f"After tape-out: edit {result.test.name}, then run: autombist patterns {result.test}")
+
+
+@app.command("patterns")
+def patterns_cmd(
+    test: Path = typer.Argument(..., help="The test.yml `add_jtag` wrote, edited: each controller's test and schedule"),
+    out: Path | None = typer.Option(None, "--out", help="Output directory. Default: patterns/<test file name>/ next to it"),
+) -> None:
+    """Make tester patterns for a recorded chip from test.yml.
+
+    Rebuilds the JTAG network from the saved build, refuses if it isn't the one
+    chip.json recorded, then writes the run procedure as PDL, its vectors, a
+    JTAG testbench and STIL. Controllers with the same schedule number run
+    together, lower numbers first. The hardware never changes.
+
+    Examples:
+      autombist patterns out/test.yml
+    """
+    from autombist.jtag_flow import JtagFlowError, make_patterns
+    from autombist.testaccess import TestAccessUnavailable
+    from autombist.testbench import TestbenchError
+
+    try:
+        result = make_patterns(test, out)
+    except (JtagFlowError, TestAccessUnavailable, TestbenchError, ValueError, OSError) as exc:
+        _fail(str(exc))
+    if _is_quiet():
+        return
+    groups: dict[int, list[str]] = {}
+    for run in result.runs:
+        groups.setdefault(run.schedule, []).append(f"{run.controller} ({Path(run.test).name})")
+    typer.echo("Checked against the recorded chip. Run order:")
+    for n in sorted(groups):
+        typer.echo(f"  schedule {n}: {', '.join(groups[n])}")
+    for label, path in (("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
+                        ("Testbench", result.files.testbench)):
+        typer.echo(f"  {label + ':':<11}{path}")
 
 
 def _load_failure_rates(path: Path) -> object:
@@ -2050,36 +1704,75 @@ def _default_sram_model_text() -> str:
     ])
 
 
+def _init_spec(target_dir: Path, models: list[Path], name: str, force: bool) -> None:
+    """``init --memory``: read each model and write a commented mbist.yml."""
+    import os
+
+    from autombist.macro_reader import MacroReadError, read_model
+    from autombist.spec import SpecError, load_spec, memory_name_from_file, starter_spec_text
+
+    entries = []
+    taken: set[str] = set()
+    for model in models:
+        model = model if model.is_absolute() else (Path.cwd() / model).resolve()
+        try:
+            shape = read_model(model)
+        except MacroReadError as exc:
+            _fail(str(exc))
+        relative = Path(os.path.relpath(model, target_dir)).as_posix()
+        entries.append((memory_name_from_file(model, taken), relative, shape))
+    spec_path = target_dir / "mbist.yml"
+    try:
+        _write_file_with_overwrite_guard(spec_path, starter_spec_text(entries, name=name), force=force)
+    except (FileExistsError, OSError) as exc:
+        _fail(str(exc))
+    try:  # the spec init writes must load as written
+        load_spec(spec_path)
+    except SpecError as exc:
+        _fail(f"{spec_path} was written but does not load: {exc}")
+    typer.echo(f"Created MBIST spec: {spec_path}")
+    for mem, model_text, shape in entries:
+        typer.echo(f"  {mem}: {shape.module} ({model_text})")
+    typer.echo("")
+    typer.echo("Next: check the lines marked CHECK, then run")
+    typer.echo(f"  autombist generate {spec_path.name}")
+
+
 @app.command()
 def init(
     out: Path = typer.Option(".", "--out", help="Directory where starter files will be created"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+    memory: list[Path] | None = typer.Option(
+        None, "--memory",
+        help="A memory's Verilog model (repeatable). Writes only mbist.yml: one memory and one controller per "
+             "model, its size and pins read from the model (needs yosys)",
+    ),
+    name: str = typer.Option("mbist_top", "--name", help="With --memory: the MBIST top's module name in mbist.yml"),
 ) -> None:
-    """Create starter config.yml, openram.yml, Makefile, and sample SRAM model.
+    """Create a starter project, or with --memory an MBIST spec for your memories.
 
-    Generates a complete starter project that can immediately be used
-    with 'autombist generate' and 'autombist simulate'.
+    Without --memory: a starter mbist.yml, openram.yml, Makefile and a sample
+    SRAM model, ready for 'autombist generate mbist.yml'.
 
     Examples:
       autombist init
       autombist init --out my_project
       autombist init --force
+      autombist init --memory macros/sram_32x256.v --memory macros/rf_2p.v
     """
 
     target_dir = out if out.is_absolute() else (Path.cwd() / out).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
+    if memory:
+        _init_spec(target_dir, memory, name, force)
+        return
 
-    mbist_config_path = target_dir / "config.yml"
     openram_config_path = target_dir / "openram.yml"
     makefile_path = target_dir / "Makefile"
     sram_model_path = target_dir / "sram_1rw.v"
+    spec_path = target_dir / "mbist.yml"
 
     try:
-        _write_file_with_overwrite_guard(
-            mbist_config_path,
-            yaml.safe_dump(_default_mbist_config(), sort_keys=False),
-            force=force,
-        )
         _write_file_with_overwrite_guard(
             openram_config_path,
             yaml.safe_dump(default_openram_config(), sort_keys=False),
@@ -2095,19 +1788,20 @@ def init(
             _default_sram_model_text(),
             force=force,
         )
+        _write_file_with_overwrite_guard(spec_path, _default_spec_text(), force=force)
     except (FileExistsError, OSError) as exc:
         typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
-    typer.echo(f"Created starter MBIST config: {mbist_config_path}")
+    typer.echo(f"Created starter MBIST spec: {spec_path}")
     typer.echo(f"Created starter OpenRAM config: {openram_config_path}")
     typer.echo(f"Created starter Makefile: {makefile_path}")
     typer.echo(f"Created sample SRAM model: {sram_model_path}")
     typer.echo("")
     typer.echo("Next steps:")
-    typer.echo("  1. Edit config.yml to match your SRAM macro")
-    typer.echo("  2. Replace sram_1rw.v with your OpenRAM-generated SRAM")
-    typer.echo("  3. Run: autombist generate --config config.yml")
+    typer.echo("  1. Replace sram_1rw.v with your memory's model, or run")
+    typer.echo("     autombist init --memory <your model.v> to write mbist.yml from it")
+    typer.echo("  2. Run: autombist generate mbist.yml")
 
 
 def _assert_smoke_file(path: Path, label: str) -> None:
@@ -2332,7 +2026,7 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
         "importable" if cocotb_ok else "not importable",
     ))
     which_row("verilator", "test (fault-model research engine)")
-    which_row("yosys", "wrap-test-access, grade-controller")
+    which_row("yosys", "generate, add_jtag, grade-controller")
     which_row("nix", "harden --run")
     which_row("bash", "macro-signoff")
     which_row("magic", "macro-signoff")
@@ -2343,13 +2037,13 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
     try:
         import warptap
     except ImportError:
-        rows.append(("warptap (python)", "MISSING", "wrap-test-access", "not importable -- in the Nix shell or package"))
+        rows.append(("warptap (python)", "MISSING", "add_jtag, patterns", "not importable -- in the Nix shell or package"))
     else:
         too_old = warptap_version_problem() is not None
         floor = ".".join(map(str, MIN_WARPTAP))
         rows.append((
-            "warptap (python)", "WARN" if too_old else "OK", "wrap-test-access",
-            f"{warptap.__version__}" + (f" -- wrap-test-access needs {floor} or later" if too_old else ""),
+            "warptap (python)", "WARN" if too_old else "OK", "add_jtag, patterns",
+            f"{warptap.__version__}" + (f" -- add_jtag needs {floor} or later" if too_old else ""),
         ))
 
     tcl_ok = _tcl_available()
@@ -2399,9 +2093,9 @@ def shell(
     consoles.
 
     Every command is a thin adapter over the SAME core function the
-    corresponding Typer CLI command calls: generate, simulate, run, test,
-    harden, fix_lef_units, macro_signoff, grade_controller, ram_synth,
-    doctor. Commands return Tcl-usable values (e.g. `simulate` returns the
+    corresponding Typer CLI command calls: generate, simulate, run, add_jtag,
+    patterns, test, harden, fix_lef_units, macro_signoff, grade_controller,
+    ram_synth, doctor. Commands return Tcl-usable values (e.g. `simulate` returns the
     coverage percent) so sessions script naturally:
 
         set cov \\[simulate -out out]
@@ -2414,7 +2108,7 @@ def shell(
     Quoting paths: Tcl's "..." double-quotes apply backslash substitution, so
     a Windows path like "C:\\Users\\me\\config.yml" silently loses its
     backslashes -- use {...} brace-quoting instead, which is fully literal:
-    generate -config {C:\\Users\\me\\config.yml}
+    generate {C:\\Users\\me\\mbist.yml}
 
     Requires tkinter (the stdlib's Tcl binding) -- on Debian/Ubuntu:
     `apt install python3-tk`; already included in this repo's Nix flake.
@@ -2422,7 +2116,7 @@ def shell(
     Examples:
       autombist shell
       autombist shell --file session.tcl
-      printf 'puts \\[generate -config config.yml -out out]\\n' | autombist shell
+      printf 'puts \\[generate mbist.yml -out out]\\n' | autombist shell
     """
     # tcl_shell imports without tkinter; TclShell() is what reports it missing.
     from .tcl_shell import TclShell, TclShellUnavailable

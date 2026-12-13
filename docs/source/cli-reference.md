@@ -18,17 +18,24 @@ Top-level options go before the command name (`autombist -v run ...`, not
 | `-v`, `--verbose` | Verbose output for whichever command runs; ORed with that command's own `--verbose` |
 | `-q`, `--quiet` | Suppress routine status lines; results and errors still print. Cannot be combined with `-v` (exit 1) |
 
-The commands, by task. Generation and simulation:
+The commands, by task. The main flow (see {doc}`spec-flow`):
 
-- [`generate`](#generate): write the MBIST wrapper, the algorithm and repair RTL, a testbench and, with `--test`, fault masks. See {doc}`configuring`.
-- [`simulate`](#simulate): run the cocotb/Icarus simulation of a generated directory and write the JSON report. See {doc}`reports`.
-- [`run`](#run): `generate` followed by `simulate`.
+- [`init`](#init): write a starter project, or with `--memory` an MBIST spec (`mbist.yml`) from your memories' Verilog models.
+- [`generate`](#generate) `mbist.yml`: every controller in the spec, the MBIST top and `jtag.yml`.
+- [`add_jtag`](#add_jtag) `jtag.yml`: the JTAG/IJTAG network and everything a tester needs.
+- [`patterns`](#patterns) `test.yml`: after tape-out, new tester patterns for the recorded chip.
+- [`convert`](#convert): an old one-memory config as a spec.
+
+Simulation and grading:
+
+- [`simulate`](#simulate): run the cocotb/Icarus simulation of one generated controller and write the JSON report. See {doc}`reports`.
+- [`run`](#run): `generate` followed by `simulate` for every controller in the spec.
 - [`grade-controller`](#grade-controller): grade the MBIST controller logic with FaultFlow scan ATPG, memory blackboxed.
 
 Redundancy and yield (see {doc}`redundancy` and {doc}`yield-analysis`):
 
 - [`yield-sim`](#yield-sim): repair-rate sweep on fail bitmaps alone, no RTL.
-- [`yield-sweep`](#yield-sweep): repair-rate sweep by fault injection on the generated RTL.
+- [`yield-sweep`](#yield-sweep): repair-rate sweep by fault injection on one controller's RTL.
 - [`yield-multiplier`](#yield-multiplier): yield with redundancy from a sweep's repair curve.
 
 Fault-model research (documented in {doc}`algo-shell-guide`):
@@ -36,11 +43,6 @@ Fault-model research (documented in {doc}`algo-shell-guide`):
 - `test`: run a fault-primitive campaign for an algorithm or a controller FSM.
 - `algo`: the interactive algorithm research shell.
 - [`safety-report`](#safety-report): coverage per fault class from a `test` campaign. See {doc}`safety-report`.
-
-Test access (see {doc}`test-access`):
-
-- [`wrap-test-access`](#wrap-test-access): insert a JTAG TAP and IJTAG network around a generated wrapper; write ICL, BSDL, PDL, vectors, STIL and a JTAG testbench.
-- [`program`](#program): encode a test program for a programmable wrapper's pins. See {doc}`programmable`.
 
 Memory macros and physical design (see {doc}`librelane`):
 
@@ -51,48 +53,66 @@ Memory macros and physical design (see {doc}`librelane`):
 
 Project and environment:
 
-- [`init`](#init): write a starter project.
 - [`smoke`](#smoke): check an installation end to end.
 - [`doctor`](#doctor): list the external tools autoMBIST can find.
 - [`shell`](#shell): the Tcl shell, with the main commands as Tcl commands.
 
-`generate` and config parsing run anywhere Python runs. `simulate`, `run`, the
+`generate` needs Yosys (it reads the memory models and the generated wrappers' ports). `simulate`, `run`, the
 yield sweeps on RTL and `grade-controller --run` need Icarus Verilog and cocotb
 (and Yosys and FaultFlow for grading), on Linux, WSL or macOS through the Nix
 dev shell. See {doc}`installation`.
 
 ## generate
 
-Write the MBIST wrapper, RTL and testbench for one memory (or one shared-bus
-controller).
+Generate every MBIST controller a spec describes, one MBIST top around them,
+and the files the JTAG step reads.
 
 ```bash
-autombist generate [OPTIONS]
+autombist generate SPEC [OPTIONS]
 ```
+
+`SPEC` is the `mbist.yml` you wrote (see {doc}`spec-flow` and `init`). Under
+`--out` it writes:
+
+- `controllers/<controller>/<memory>/`: the controller's wrapper, its algorithm
+  and repair RTL, a blackbox stub of the memory, the `config.yml` snapshot,
+  `manifest.json` (the synthesis plan external tools such as FaultFlow read, see
+  {doc}`reports`) and a self-checking testbench in `tb/`.
+- `<name>.v`: the MBIST top, one instance per controller. `clk` and `rst_n` are
+  shared; a controller's test pins are `<controller>_<pin>` (`mbist1_bist_start`)
+  and a memory's functional pins `<memory>_<pin>` (`ram0_addr`).
+- `jtag.yml`: the proposed JTAG/IJTAG network, one branch per controller, to
+  review before `add_jtag`. An existing `jtag.yml` is never overwritten.
+- `build.json`: the record of what was built, which `add_jtag` reads.
+- `report.txt`: which memory each controller tests and with which test, and
+  each programmable controller's area next to the fixed controller's.
+- With `--test`: `faults/<controller>/<memory>/`, each controller again with a
+  fault-injection saboteur in place of the memory, fault masks and a
+  `Makefile`. Run one with `autombist simulate --out <out>/faults/<controller>`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--config PATH` | `./config.yml` if it exists | Memory config. See {doc}`configuring` and {doc}`configuration` |
-| `--out PATH` | `out` | Output directory; files go to `<out>/<memory_name>/` (`<out>/<wrapper_module_name>/` under `topology: shared-bus`) |
-| `--test` / `--no-test` | `--no-test` | Also write the fault-injection saboteur, fault masks and a fault-simulation `Makefile` |
+| `--out PATH` | `out` | Output directory |
+| `--test` / `--no-test` | `--no-test` | Also build every controller for fault-injection simulation |
 | `-r`, `--faults INTEGER` | `50` | Number of random faults to inject (with `--test`) |
 | `--seed INTEGER` | none | Seed for the random fault list |
 | `--fault-type TEXT` | `stuck-at` | `stuck-at`, `transition-up`, `transition-down`, or `port-coupling` (`march-1r1w` only; `march-2rw` takes stuck-at and transition only) |
 | `--pulse-width-ns INTEGER` | `2` | Transition-fault pulse width, in clock cycles |
-| `--algo TEXT` | `march-c` | `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`, `march-c-plus` |
-| `--emit-manifest` / `--no-emit-manifest` | `--no-emit-manifest` | Also write `manifest.json`, the synthesis plan for external tools. See {doc}`reports` |
+
+Each controller's test is set in the spec (`test:`): `march-c`, `march-raw`,
+`march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`
+or `march-c-plus`.
 
 ```bash
-autombist generate --config config.yml
-autombist generate --config config.yml --out results --algo march-raw
-autombist generate --config config.yml --test --faults 100 --seed 42
-autombist generate --config config.yml --emit-manifest
+autombist generate mbist.yml
+autombist generate mbist.yml --out build
+autombist generate mbist.yml --test --faults 100 --seed 42
 ```
 
-The files written are listed in {doc}`reports` (output directory layout).
-`bash <out>/<memory_name>/tb/run_tb.sh` runs the generated self-checking
-testbench with Icarus Verilog; pass your macro's own simulation model as
-arguments to replace the generated behavioral model. See {doc}`quickstart`.
+`bash <out>/controllers/<controller>/<memory>/tb/run_tb.sh` runs a controller's
+self-checking testbench with Icarus Verilog; pass your macro's own simulation
+model as arguments to replace the generated behavioral model. See
+{doc}`quickstart`.
 
 ## simulate
 
@@ -104,7 +124,7 @@ autombist simulate [OPTIONS]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out PATH` | `out` | A generated module directory, or a parent holding exactly one |
+| `--out PATH` | `out` | A controller's directory, `<out>/controllers/<controller>` (or `<out>/faults/<controller>` for a `--test` build), or the module directory inside it |
 | `--verbose` | off | Print the full simulator output |
 | `--min-coverage FLOAT` | none | Exit 1 if array fault coverage is below this percent |
 | `--json` | off | Print the report as one JSON document on stdout; status and `--verbose` output go to stderr |
@@ -117,47 +137,50 @@ Writes `simulate.log`, `reports/latest.json`, `reports/results.json` and
 the simulation fails or coverage is below `--min-coverage`.
 
 ```bash
-autombist simulate --out out
-autombist simulate --out out --model path/to/sram_1rw.v
-autombist simulate --out out --json | jq .fault_metrics
+autombist simulate --out out/controllers/mbist1
+autombist simulate --out out/faults/mbist1
+autombist simulate --out out/controllers/mbist1 --model path/to/sram_1rw.v --json | jq .fault_metrics
 ```
 
 ## run
 
-`generate` followed by `simulate`, and optionally controller grading and the
-manifest.
+`generate` followed by `simulate` for every controller in the spec, and
+optionally controller grading.
 
 ```bash
-autombist run [OPTIONS]
+autombist run SPEC [OPTIONS]
 ```
+
+Each controller is simulated with its memories' models from the spec
+(`model:`); a memory with no model uses the behavioral model `generate` writes.
+With `--test`, the fault-injection builds are simulated instead of the clean
+ones.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--config PATH` | `./config.yml` if it exists | Memory config |
 | `--out PATH` | `out` | Output directory |
 | `--test` / `--no-test` | `--no-test` | Generate and run fault injection |
 | `-r`, `--faults INTEGER` | `50` | Number of faults to inject |
 | `--seed INTEGER` | none | Seed for the random fault list |
 | `--fault-type TEXT` | `stuck-at` | As for `generate` |
 | `--pulse-width-ns INTEGER` | `2` | Transition-fault pulse width, in clock cycles |
-| `--algo TEXT` | `march-c` | As for `generate` |
+| `--controller TEXT` | every controller | Simulate only this controller; repeatable |
 | `--verbose` | off | Print the full simulator output |
-| `--faultflow` / `--no-faultflow` | `--no-faultflow` | After simulation, grade the controller with FaultFlow (threshold 90, 20 rounds) |
+| `--faultflow` / `--no-faultflow` | `--no-faultflow` | After simulation, grade each controller with FaultFlow (threshold 90, 20 rounds) |
 | `--faultflow-repo PATH` | `$FAULTFLOW_HOME` | FaultFlow checkout |
 | `--cell-lib TEXT` | `sky130` | FaultFlow cell library: `sky130` or `osu035` |
 | `--scan-chains INTEGER` | `1` | Scan chains for controller grading |
-| `--min-coverage FLOAT` | none | Exit 1 if array fault coverage is below this percent |
-| `--json` | off | Print the report as JSON on stdout |
-| `--emit-manifest` / `--no-emit-manifest` | `--no-emit-manifest` | Also write `manifest.json` |
-| `--model PATH` | as for `simulate` | The memory's simulation model; repeatable |
+| `--min-coverage FLOAT` | none | Exit 1 if any controller's array fault coverage is below this percent |
+| `--json` | off | Print every controller's report as one JSON object on stdout, keyed by controller |
 
-With `--json --faultflow`, the JSON is printed before grading runs, so it has
-no `controller_grading` block; read `reports/latest.json` afterwards for it.
+With `--json --faultflow`, the reports are those from before grading, so they
+have no `controller_grading` block; read each controller's
+`reports/latest.json` afterwards for it.
 
 ```bash
-autombist run --config config.yml --test
-autombist run --config config.yml --test --faults 200 --algo march-raw --seed 999
-autombist run --config config.yml --test --faultflow --faultflow-repo ~/faultflow
+autombist run mbist.yml
+autombist run mbist.yml --test --faults 200 --seed 999
+autombist run mbist.yml --controller mbist1 --json | jq .mbist1.fault_metrics
 ```
 
 ## grade-controller
@@ -229,22 +252,26 @@ autombist yield-sim --array 64x128 --words-per-row 4 --spare-rows 1 --defects oh
 
 ## yield-sweep
 
-Repair-rate sweep by fault injection on the generated RTL. Each trial is a
+Repair-rate sweep by fault injection on one controller's RTL. Each trial is a
 simulation. See {doc}`yield-analysis`.
 
 ```bash
-autombist yield-sweep --config config.yml --spare-rows N --faults K [OPTIONS]
+autombist yield-sweep SPEC --spare-rows N --faults K [OPTIONS]
 ```
+
+The sweep uses one controller's memory and test from the spec. Its `repair:`
+block is not used: the spare budget is `--spare-rows`/`--spare-cols`. A
+controller that tests several memories is refused.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--config PATH` | `./config.yml` if it exists | Memory config; must not declare `redundancy:` |
+| `--controller TEXT` | the spec's only controller | The controller to sweep; needed when the spec has several |
 | `--out PATH` | `out` | Directory for the build and `yield_sweep.json` |
 | `--faults TEXT` | required | Fault count; repeatable, ranges allowed (`1..8`) |
 | `--trials INTEGER` | `10` | Trials per fault count |
 | `--spare-rows INTEGER` | required | Spare-row budget |
 | `--spare-cols INTEGER` | `0` | Spare-column budget |
-| `--algo TEXT` | `march-c` | Algorithm compiled into the wrapper |
+| `--algo TEXT` | the controller's test | Algorithm compiled into the wrapper |
 | `--observe TEXT` | `functional` | `functional` (read every word back) or `march` (the algorithm's own fail log) |
 | `--fault-type TEXT` | `stuck-at` | `stuck-at`; `transition-up`/`transition-down` with `--observe march` |
 | `--defects TEXT` | none | Inject k defects from a `yield-sim` preset instead of k random cells |
@@ -259,8 +286,8 @@ autombist yield-sweep --config config.yml --spare-rows N --faults K [OPTIONS]
 | `--json` | off | Print the report as JSON |
 
 ```bash
-autombist yield-sweep --config config.yml --faults 1..8 --trials 20 --spare-rows 2
-autombist yield-sweep --config config.yml --faults 1..6 --spare-rows 2 --spare-cols 1 --self-repair --expose-spares --defects ohler-d2
+autombist yield-sweep mbist.yml --faults 1..8 --trials 20 --spare-rows 2
+autombist yield-sweep mbist.yml --controller mbist1 --faults 1..6 --spare-rows 2 --spare-cols 1 --self-repair --expose-spares --defects ohler-d2
 ```
 
 ## yield-multiplier
@@ -309,66 +336,93 @@ autombist test -aw 8 -dw 8 --algo march_ss --faults faults.txt --report campaign
 autombist safety-report --campaign campaign.json --failure-rates rates.yml
 ```
 
-## wrap-test-access
+## convert
 
-Insert an IEEE 1149.1 TAP and IEEE 1687 network around a generated wrapper's
-control and status ports, through the warptap package. What is wrapped, the
-output files and the hardening options are explained in {doc}`test-access`.
+Convert an old one-controller config, or a `config.yml` snapshot `generate`
+wrote, to an MBIST spec. The controller it describes is the same hardware:
+generated from the spec, its wrapper equals the old one except for the module
+name, which becomes `<name>_mbist`. The memory's pins are written out, since an
+old config names no model.
 
 ```bash
-autombist wrap-test-access --manifest DIR [OPTIONS]
-autombist wrap-test-access --source FILE ... --top MODULE [OPTIONS]
+autombist convert CONFIG [OPTIONS]
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--manifest PATH` | none | A `generate --emit-manifest` directory. Supplies `--source` (memory blackbox stub in place of a model), `--top`, `--config` and `--out`, and records the wrapped netlist in `manifest.json`'s `test_access` block |
-| `--source PATH` | none | A source file of the design; repeatable. Required unless `--manifest` |
-| `--top TEXT` | none | Top module to wrap. Required unless `--manifest` |
-| `--out PATH` | `<manifest>/test-access`, else `out/test-access` | Output directory |
-| `--config PATH` | none | The `config.yml` snapshot from `generate`; selects every port to wrap, including multi-bit and per-memory ports |
-| `--onchip-selfrepair` | off | Without `--config`: also wrap `self_repair_start`/`done`/`fail`/`busy`. Refused with `--config` |
-| `--onchip-repair-persistence` | off | Without `--config`: also wrap `repair_load`/`repair_load_done`. Refused with `--config` |
-| `--onchip-diagnosis` | off | Without `--config`: also wrap `diag_overflow`. Refused with `--config` |
-| `--emit-icl` | off | Also write the ICL and the BSDL |
-| `--emit-stil` | off | Also write the `run_mbist` pattern as IEEE 1450 STIL. Needs `--config`, `--manifest` or `--bist-cycles` |
-| `--bist-cycles INTEGER` | autoMBIST's bound for the config | Length in clk cycles of the BIST run loop in the PDL, vectors and testbench |
-| `--tck-max-freq-mhz FLOAT` | `10` (an assumption) | Maximum TCK frequency, written in the BSDL and used for the STIL's TCK period |
-| `--stil-clk-period-ns FLOAT` | `100` (an assumption) | Functional clock period in the STIL |
-| `--idcode TEXT` | warptap's placeholder | The TAP's 32-bit IDCODE, e.g. `0x5CA1AB1F`; bit 0 must be 1 |
-| `--access-instruction TEXT` | `ijtag-access` | Instruction that selects the network: `ijtag-access` (dedicated `IJTAG_ACCESS`) or `extest` |
-| `--program TEXT` | none | Programmable wrapper only: load this program (a built-in algorithm name or a program file) before the BIST in the PDL, vectors and STIL, and size the run loop for it. Needs `--config` or `--manifest`. See {doc}`programmable` |
-| `--background TEXT` | `0` | Programmable wrapper only: background word, in hex, loaded with the program |
-| `--pause-cycles INTEGER` | the program's own `t<N>`, else `0` | Programmable wrapper only: pause length loaded with the program |
+| `--algo TEXT` | the snapshot's own, else `march-c` | The controller's test |
+| `--out PATH` | `mbist.yml` | The spec to write |
+| `--name TEXT` | `mbist_top` | The MBIST top's module name |
+| `--force` | off | Overwrite an existing spec |
 
 ```bash
-autombist generate --config config.yml --emit-manifest
-autombist wrap-test-access --manifest out/sram_1rw --emit-icl --emit-stil
-autombist wrap-test-access --manifest out/sram_1rw --program march_ss --emit-stil
+autombist convert config.yml --algo march-ss
+autombist generate mbist.yml
 ```
 
-## program
+## add_jtag
 
-Encode a test program for a programmable wrapper (`programmable:` in the
-config) and print what to drive on its program pins, with the BIST's length.
-The program format and the pins are explained in {doc}`programmable`.
+Insert an IEEE 1149.1 TAP and IEEE 1687 network into the MBIST top that
+`generate mbist.yml` wrote (or into your own design, see `top` below), as
+`jtag.yml` describes it: one branch (a SIB) per
+`network` entry, gating the test pins of its controllers. Always writes, under
+`--out`: the inserted netlist, ICL, BSDL, the run procedure as PDL, its
+vectors, a self-checking JTAG testbench with `run_tb_jtag.sh`, and STIL. Also
+writes `chip.json`, the record of what was built (keep it with the tape-out
+data), and, next to `jtag.yml`, a `test.yml` that `patterns` reads. An
+existing `test.yml` is never overwritten.
 
 ```bash
-autombist program PROGRAM --config PATH [OPTIONS]
+autombist add_jtag JTAG_YML [--out PATH]
 ```
-
-`PROGRAM` is a built-in algorithm name (`march_c`, `march_ss`, `checkerboard`,
-...) or a program file.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--config PATH` | required | The `config.yml` snapshot `generate` wrote for the programmable wrapper |
-| `--background TEXT` | `0` | Background word in hex, XORed into every written and expected word |
-| `--pause-cycles INTEGER` | the program's own `t<N>`, else `0` | Length of each pause, in clk cycles |
+| `--out PATH` | `jtag/` next to `jtag.yml` | Output directory |
+
+`jtag.yml` keys: `build` (the `build.json` it was written for), `network`
+(a list of `branch:` entries, each with an optional `controllers:` list; every
+controller in exactly one branch), and optionally `idcode`,
+`tck_max_freq_mhz` (default 10), `clk_period_ns` (the STIL's clock period,
+default 100) and `access_instruction` (`ijtag-access` or `extest`).
+
+To insert into your own design instead of the generated MBIST top, for
+example your chip top or a synthesized netlist, give `top` (its module name)
+and `sources` (every file it needs, including the memories' blackbox stubs
+from `controllers/`). That top must have the MBIST top's test pins as ports,
+with the same names (`mbist1_bist_start`, ...).
 
 ```bash
-autombist program march_ss --config out/sram_1rw/config.yml
-autombist program retention.alg --config out/sram_1rw/config.yml --pause-cycles 100000
+autombist generate mbist.yml
+autombist add_jtag out/jtag.yml
+bash out/jtag/run_tb_jtag.sh macros/sram_32x256.v macros/rf_2p.v
+```
+
+## patterns
+
+Make tester patterns for a recorded chip from `test.yml`: which test each
+controller runs and in which `schedule` group. Controllers with the same
+number run together; lower numbers run first. A programmable controller can
+run any test that fits it, with an optional `background` and `pause_cycles`;
+any other controller runs only its built-in test (`default`).
+
+`patterns` rebuilds the JTAG network from the saved build and refuses if the
+netlist, ICL or BSDL differ from what `chip.json` recorded. It then writes the
+PDL, vectors, JTAG testbench and STIL. The hardware never changes.
+
+```bash
+autombist patterns TEST_YML [--out PATH]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out PATH` | `patterns/<file name>/` next to `test.yml` | Output directory |
+
+```yaml
+chip: jtag/chip.json
+controllers:
+  mbist1: { test: march-ss, schedule: 0 }
+  mbist2: { test: default, schedule: 1 }
 ```
 
 ## ram-synth
@@ -398,8 +452,12 @@ autombist ram-synth --config openram.yml --show-command
 
 ## init
 
-Write a starter project: `config.yml`, `openram.yml`, a `Makefile` and a sample
-memory model `sram_1rw.v`.
+Write a starter project: `mbist.yml`, `openram.yml`, a `Makefile` and a sample
+memory model `sram_1rw.v`. With `--memory`, write only `mbist.yml`
+for your own memories: one memory and one controller per model, the size and
+pins read from the model with yosys, and every value the model can't give
+(a write-enable polarity the pin name doesn't say, a pin with no MBIST role such
+as a write mask) written in and marked `CHECK`.
 
 ```bash
 autombist init [OPTIONS]
@@ -409,9 +467,12 @@ autombist init [OPTIONS]
 |---|---|---|
 | `--out PATH` | `.` | Directory for the starter files |
 | `--force` | off | Overwrite existing files; without it an existing file is an error |
+| `--memory PATH` | none | A memory's Verilog model (repeatable). Writes only `mbist.yml` |
+| `--name NAME` | `mbist_top` | With `--memory`: the MBIST top's module name |
 
 ```bash
 autombist init --out my_project
+autombist init --memory macros/sky130_sram_32b256w.v --memory macros/sky130_sram_8b1024w.v
 ```
 
 ## smoke
@@ -513,11 +574,12 @@ autombist doctor
 
 ## shell
 
-Start the Tcl shell. Ten commands are registered: `generate`, `simulate`,
-`run`, `test`, `harden`, `fix_lef_units`, `macro_signoff`,
-`grade_controller`, `ram_synth` and `doctor` — same options and defaults as
+Start the Tcl shell. Twelve commands are registered: `generate`, `simulate`,
+`run`, `add_jtag`, `patterns`, `test`, `harden`, `fix_lef_units`,
+`macro_signoff`, `grade_controller`, `ram_synth` and `doctor` — same options and defaults as
 the CLI commands, written `-flag value`, except `--json`: a shell command
-returns its result as a Tcl value. `help` lists the commands.
+returns its result as a Tcl value. A command's file argument comes first
+(`generate mbist.yml -out out`). `help` lists the commands.
 
 ```bash
 autombist shell [OPTIONS]
@@ -530,7 +592,7 @@ autombist shell [OPTIONS]
 Without `--file`, a script piped on stdin is run; otherwise the interactive
 prompt starts. Needs tkinter (included in the Nix shell; `apt install
 python3-tk` elsewhere). Errors are Tcl errors, catchable with `catch`. Quote
-Windows paths with braces, `{C:\Users\me\config.yml}`, since double quotes
+Windows paths with braces, `{C:\Users\me\mbist.yml}`, since double quotes
 apply backslash substitution.
 
 ```tcl

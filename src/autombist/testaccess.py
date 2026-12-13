@@ -387,6 +387,51 @@ def wrap_test_access(
         pause_bits=pause_bits,
     )
     specs = build_instrument_specs(ports, capture_sync=capture_sync)
+    return _insert(sources, top_module, specs, [p.name for p in ports], idcode_value=idcode_value,
+                   chip_reset=chip_reset, access=access, yosys_command=yosys_command)
+
+
+def controller_ports(prefix: str, **kwargs: Any) -> list[TestAccessPort]:
+    """One controller's ports (classify_test_access_ports) as an MBIST top names
+    them: ``<prefix><port>``, e.g. ``mbist1_bist_start``."""
+    return [TestAccessPort(f"{prefix}{p.name}", p.role, p.width) for p in classify_test_access_ports(**kwargs)]
+
+
+def insert_test_access_network(
+    sources: list[Path | str],
+    top_module: str,
+    branches: Sequence[tuple[str, Sequence[TestAccessPort]]],
+    *,
+    idcode_value: int | None = None,
+    capture_sync: bool = True,
+    chip_reset: str | None = CHIP_RESET,
+    access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
+    yosys_command: str | None = None,
+) -> tuple[str, Any, Any]:
+    """Like :func:`wrap_test_access`, for an MBIST top with several controllers:
+    each ``(branch, ports)`` becomes one SIB gating a sub-network of those
+    ports' own SIBs, so a branch closed leaves its controllers off the scan path.
+    Port names must be unique across branches (:func:`controller_ports`)."""
+    _require_warptap()
+    from warptap.sib_plan import HierarchySpec
+
+    access = network_access(access_instruction)
+    if idcode_value is not None:
+        _check_idcode(idcode_value)
+    names = [p.name for _, ports in branches for p in ports]
+    if len(set(names)) != len(names):
+        raise ValueError("two branches wrap a port of the same name; give each controller its own prefix")
+    specs = [
+        HierarchySpec(name, tuple(build_instrument_specs(list(ports), capture_sync=capture_sync)))
+        for name, ports in branches
+    ]
+    return _insert(sources, top_module, specs, names, idcode_value=idcode_value, chip_reset=chip_reset,
+                   access=access, yosys_command=yosys_command)
+
+
+def _insert(sources: list[Path | str], top_module: str, specs: list[Any], names: list[str], *,
+            idcode_value: int | None, chip_reset: str | None, access: NetworkAccess,
+            yosys_command: str | None) -> tuple[str, Any, Any]:
     # Only what was asked for, so an older warptap fails on the option it lacks, by name.
     extra: dict[str, Any] = {}
     if idcode_value is not None:
@@ -407,7 +452,7 @@ def wrap_test_access(
     except (IndexError, KeyError, WarptapError) as exc:
         raise ValueError(
             f"warptap insertion failed ({type(exc).__name__}: {exc}) while wrapping "
-            f"{[p.name for p in ports]} -- this usually means a port name or width "
+            f"{names} -- this usually means a port name or width "
             "classify_test_access_ports produced doesn't match the real ingested "
             "netlist (a stale/mismatched --config snapshot, or --source files from a "
             "different generate run)"

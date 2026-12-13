@@ -51,11 +51,30 @@ def _fake_result(coverage_percent: float) -> SimulationResult:
     )
 
 
-def _stub_generate(wrapper_path: Path):
-    def fake_generate(config, out, **kwargs):
-        return wrapper_path
+def _stub_spec(monkeypatch, tmp_path: Path, *, fault: bool = False) -> Path:
+    """A stand-in for generate_spec: one controller, mbist1, its module directory
+    under out/controllers (or out/faults with ``fault``). Returns the spec path."""
+    from types import SimpleNamespace as NS
 
-    return fake_generate
+    out = tmp_path / "out"
+    module_dir = out / "controllers" / "mbist1" / "sram_1rw"
+    module_dir.mkdir(parents=True)
+    (module_dir / "sram_1rw_mbist.v").write_text("// stub\n", encoding="utf-8")
+    fault_dirs = {}
+    if fault:
+        fault_dirs["mbist1"] = out / "faults" / "mbist1" / "sram_1rw"
+        fault_dirs["mbist1"].mkdir(parents=True)
+    report = out / "report.txt"
+    report.write_text("MBIST top top: 1 controller(s)\n", encoding="utf-8")
+    result = NS(
+        spec=NS(controllers={"mbist1": NS(memories=("sram_1rw",))}, memories={"sram_1rw": NS(model=None)}),
+        out=out, top=out / "top.v", jtag=out / "jtag.yml", report=report, fault_dirs=fault_dirs,
+        controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
+    )
+    monkeypatch.setattr("autombist.spec_flow.generate_spec", lambda *args, **kwargs: result)
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n", encoding="utf-8")
+    return spec
 
 
 # ---------------------------------------------------------------------------
@@ -65,13 +84,7 @@ def _stub_generate(wrapper_path: Path):
 
 
 def test_run_min_coverage_gate_fails_on_low_coverage(tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
     monkeypatch.setattr(
         cli_mod, "run_simulation", lambda module_outdir, verbose=False, memory_model=None: _fake_result(50.0)
     )
@@ -79,8 +92,7 @@ def test_run_min_coverage_gate_fails_on_low_coverage(tmp_path: Path, monkeypatch
     result = runner.invoke(
         cli_mod.app,
         [
-            "run",
-            "--config", str(config_path),
+            "run", str(spec),
             "--out", str(tmp_path / "out"),
             "--min-coverage", "90",
         ],
@@ -91,13 +103,7 @@ def test_run_min_coverage_gate_fails_on_low_coverage(tmp_path: Path, monkeypatch
 
 
 def test_run_min_coverage_gate_passes_on_sufficient_coverage(tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
     monkeypatch.setattr(
         cli_mod, "run_simulation", lambda module_outdir, verbose=False, memory_model=None: _fake_result(95.0)
     )
@@ -105,8 +111,7 @@ def test_run_min_coverage_gate_passes_on_sufficient_coverage(tmp_path: Path, mon
     result = runner.invoke(
         cli_mod.app,
         [
-            "run",
-            "--config", str(config_path),
+            "run", str(spec),
             "--out", str(tmp_path / "out"),
             "--min-coverage", "90",
         ],
@@ -123,13 +128,7 @@ def test_run_min_coverage_gate_fails_when_coverage_was_never_reported(
     fault mode/type whose stdout never prints "Fault coverage: X/Y (Z%)").
     Also guards against a crash: the old code path would have tried to
     format None with :.2f once this case correctly started failing the gate."""
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
     monkeypatch.setattr(
         cli_mod, "run_simulation", lambda module_outdir, verbose=False, memory_model=None: _fake_result(None)
     )
@@ -137,8 +136,7 @@ def test_run_min_coverage_gate_fails_when_coverage_was_never_reported(
     result = runner.invoke(
         cli_mod.app,
         [
-            "run",
-            "--config", str(config_path),
+            "run", str(spec),
             "--out", str(tmp_path / "out"),
             "--min-coverage", "90",
         ],
@@ -212,36 +210,24 @@ def test_simulate_verbose_json_keeps_stdout_pure_and_routes_raw_output_to_stderr
 
 
 def test_run_json_prints_report_dict_and_suppresses_status_lines(tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
     monkeypatch.setattr(
         cli_mod, "run_simulation", lambda module_outdir, verbose=False, memory_model=None: _fake_result(95.0)
     )
 
     result = runner.invoke(
         cli_mod.app,
-        ["run", "--config", str(config_path), "--out", str(tmp_path / "out"), "--json"],
+        ["run", str(spec), "--out", str(tmp_path / "out"), "--json"],
     )
 
     assert result.exit_code == 0
     payload = json.loads(result.output)
-    assert payload["fault_metrics"]["coverage_percent"] == 95.0
-    assert "Generated MBIST wrapper" not in result.output
+    assert payload["mbist1"]["fault_metrics"]["coverage_percent"] == 95.0
+    assert "MBIST top:" not in result.output
 
 
 def test_run_json_still_honors_min_coverage_exit_code(tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
     monkeypatch.setattr(
         cli_mod, "run_simulation", lambda module_outdir, verbose=False, memory_model=None: _fake_result(50.0)
     )
@@ -249,13 +235,13 @@ def test_run_json_still_honors_min_coverage_exit_code(tmp_path: Path, monkeypatc
     result = runner.invoke(
         cli_mod.app,
         [
-            "run", "--config", str(config_path), "--out", str(tmp_path / "out"),
+            "run", str(spec), "--out", str(tmp_path / "out"),
             "--json", "--min-coverage", "90",
         ],
     )
 
     assert result.exit_code == 1
-    # The report is still printed as JSON before the gate failure is reported
+    # The report is still printed as JSON, and the gate failure is reported
     # (a separate message on stderr) -- --json doesn't bypass the gate.
     assert '"coverage_percent": 50.0' in result.output
     assert "below --min-coverage" in result.output
@@ -474,7 +460,7 @@ def _warptap_row(monkeypatch, version: str | None) -> tuple[str, ...]:
 
 
 def test_doctor_reports_warptap_and_its_version(monkeypatch) -> None:
-    assert _warptap_row(monkeypatch, "0.0.7") == ("warptap (python)", "OK", "wrap-test-access", "0.0.7")
+    assert _warptap_row(monkeypatch, "0.0.7") == ("warptap (python)", "OK", "add_jtag, patterns", "0.0.7")
 
 
 def test_doctor_warns_on_a_warptap_too_old_for_test_access(monkeypatch) -> None:
@@ -514,21 +500,15 @@ def test_global_verbose_ors_into_simulate_effective_verbose(tmp_path: Path, monk
 
 
 def test_global_quiet_suppresses_generate_status_lines(tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
-    wrapper_path.parent.mkdir(parents=True)
-    wrapper_path.write_text("// stub\n", encoding="utf-8")
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", _stub_generate(wrapper_path))
+    spec = _stub_spec(monkeypatch, tmp_path)
 
     result = runner.invoke(
         cli_mod.app,
-        ["-q", "generate", "--config", str(config_path), "--out", str(tmp_path / "out")],
+        ["-q", "generate", str(spec), "--out", str(tmp_path / "out")],
     )
 
     assert result.exit_code == 0
-    assert "Generated MBIST wrapper" not in result.output
+    assert "MBIST top:" not in result.output
 
 
 def test_global_verbose_and_quiet_are_mutually_exclusive(tmp_path: Path) -> None:
@@ -582,20 +562,27 @@ def test_verbose_flag_does_reconfigure_root_logger(monkeypatch) -> None:
 # one "autombist: ..." line with a non-zero exit code, never a traceback.
 # ---------------------------------------------------------------------------
 
-_REAL_CONFIG = """\
-memory_name: sram_1rw
-wrapper_module_name: sram_1rw_mbist
-addr_width: 4
-data_width: 8
-we_active_low: true
-ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+_REAL_SPEC = """\
+name: top
+memories:
+  sram_1rw:
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+controllers:
+  mbist1: { memories: [sram_1rw] }
 """
 
 
-def _real_config(tmp_path: Path) -> Path:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(_REAL_CONFIG, encoding="utf-8")
-    return config_path
+def _real_spec(tmp_path: Path) -> Path:
+    spec_path = tmp_path / "mbist.yml"
+    spec_path.write_text(_REAL_SPEC, encoding="utf-8")
+    return spec_path
+
+
+needs_yosys = pytest.mark.skipif(__import__("shutil").which("yosys") is None,
+                                 reason="generate reads the wrapper's ports with yosys")
 
 
 def _module_outdir(tmp_path: Path) -> Path:
@@ -613,8 +600,8 @@ def _raise(exc: BaseException):
     return fake
 
 
-def test_generate_missing_config_is_one_error_line(tmp_path: Path) -> None:
-    result = runner.invoke(cli_mod.app, ["generate", "--config", str(tmp_path / "missing.yml"),
+def test_generate_missing_spec_is_one_error_line(tmp_path: Path) -> None:
+    result = runner.invoke(cli_mod.app, ["generate", str(tmp_path / "missing.yml"),
                                          "--out", str(tmp_path / "out")])
     assert_one_error_line(result, "autombist:")
 
@@ -667,75 +654,55 @@ def test_grade_controller_leaves_an_unreadable_report_alone(tmp_path: Path, monk
     assert latest.read_text(encoding="utf-8") == "{not json"
 
 
-@pytest.mark.parametrize(
-    ("snapshot", "fragment"),
-    [
-        (None, "config.yml"),
-        ("- not\n- a mapping\n", "must be a YAML mapping"),
-    ],
-)
-def test_generate_emit_manifest_needs_a_mapping_snapshot(
-    tmp_path: Path, monkeypatch, snapshot: str | None, fragment: str
-) -> None:
-    module_outdir = tmp_path / "out" / "sram_1rw"
+@needs_yosys
+def test_generate_writes_each_controllers_manifest(tmp_path: Path) -> None:
+    result = runner.invoke(cli_mod.app, ["generate", str(_real_spec(tmp_path)), "--out", str(tmp_path / "out")])
 
-    def fake_generate(config, out, **kwargs):
-        module_outdir.mkdir(parents=True, exist_ok=True)
-        if snapshot is not None:
-            (module_outdir / "config.yml").write_text(snapshot, encoding="utf-8")
-        return module_outdir / "sram_1rw_mbist.v"
-
-    monkeypatch.setattr(cli_mod, "generate_from_config", fake_generate)
-
-    result = runner.invoke(cli_mod.app, ["generate", "--config", str(_real_config(tmp_path)),
-                                         "--out", str(tmp_path / "out"), "--emit-manifest"])
-
-    assert_one_error_line(result, fragment)
-    assert not (module_outdir / "manifest.json").exists()
+    assert result.exit_code == 0, result.output
+    manifest = tmp_path / "out" / "controllers" / "mbist1" / "sram_1rw" / "manifest.json"
+    assert json.loads(manifest.read_text(encoding="utf-8"))["top_module"] == "top_mbist1"
 
 
-def test_generate_emit_manifest_build_error_is_one_error_line(tmp_path: Path, monkeypatch) -> None:
+@needs_yosys
+def test_generate_manifest_build_error_is_one_error_line(tmp_path: Path, monkeypatch) -> None:
     from autombist.manifest import ManifestError
 
     monkeypatch.setattr("autombist.manifest.build_instance_manifest",
                         _raise(ManifestError("no u_algo_top in the wrapper")))
 
-    result = runner.invoke(cli_mod.app, ["generate", "--config", str(_real_config(tmp_path)),
-                                         "--out", str(tmp_path / "out"), "--emit-manifest"])
+    result = runner.invoke(cli_mod.app, ["generate", str(_real_spec(tmp_path)), "--out", str(tmp_path / "out")])
 
-    assert_one_error_line(result, "autombist: no u_algo_top in the wrapper")
-
-
-def test_run_test_names_the_fault_files_and_refuses_a_manifest_for_them(tmp_path: Path, monkeypatch) -> None:
-    """A --test build has the saboteur in place of the memory, so it has no
-    clean collar for a manifest to describe: run says so after simulating."""
-    monkeypatch.setattr(cli_mod, "run_simulation", lambda outdir, verbose=False, memory_model=None: _fake_result(100.0))
-
-    result = runner.invoke(cli_mod.app, ["run", "--config", str(_real_config(tmp_path)), "--out", str(tmp_path / "out"),
-                                         "--test", "--faults", "4", "--seed", "1", "--emit-manifest"])
-
-    module_outdir = (tmp_path / "out" / "sram_1rw").resolve()
-    assert f"Generated fault masks in: {module_outdir / 'faults'}" in result.output
-    assert f"Generated fault-sim Makefile: {module_outdir / 'Makefile'}" in result.output
-    assert "simulation PASS" in result.output
-    assert_one_error_line(result, "generated with --test (fault-injection saboteur in place of the memory)")
-    assert not (module_outdir / "manifest.json").exists()
+    assert_one_error_line(result, "autombist: mbist1: manifest.json: no u_algo_top in the wrapper")
 
 
-def test_run_emit_manifest_writes_the_manifest_after_simulating(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(cli_mod, "run_simulation", lambda outdir, verbose=False, memory_model=None: _fake_result(100.0))
+def test_run_test_simulates_the_fault_builds(tmp_path: Path, monkeypatch) -> None:
+    """--test simulates each controller's fault-injection build, not the clean one."""
+    spec = _stub_spec(monkeypatch, tmp_path, fault=True)
+    seen: list[Path] = []
 
-    result = runner.invoke(cli_mod.app, ["run", "--config", str(_real_config(tmp_path)), "--out", str(tmp_path / "out"),
-                                         "--emit-manifest"])
+    def fake_run_simulation(outdir, verbose=False, memory_model=None):
+        seen.append(Path(outdir))
+        return _fake_result(100.0)
+
+    monkeypatch.setattr(cli_mod, "run_simulation", fake_run_simulation)
+
+    result = runner.invoke(cli_mod.app, ["run", str(spec), "--out", str(tmp_path / "out"), "--test"])
 
     assert result.exit_code == 0, result.output
-    module_outdir = (tmp_path / "out" / "sram_1rw").resolve()
-    assert result.output.index("simulation PASS") < result.output.index("Emitted instance manifest:")
-    assert (module_outdir / "manifest.json").is_file()
+    assert seen == [tmp_path / "out" / "faults" / "mbist1" / "sram_1rw"]
+    assert "simulation PASS" in result.output
+
+
+def test_run_unknown_controller_is_one_error_line(tmp_path: Path, monkeypatch) -> None:
+    spec = _stub_spec(monkeypatch, tmp_path)
+
+    result = runner.invoke(cli_mod.app, ["run", str(spec), "--out", str(tmp_path / "out"), "--controller", "mbist9"])
+
+    assert_one_error_line(result, "--controller mbist9: ")
 
 
 def _yield_sweep(tmp_path: Path, *args: str):
-    return runner.invoke(cli_mod.app, ["yield-sweep", "--config", str(_real_config(tmp_path)),
+    return runner.invoke(cli_mod.app, ["yield-sweep", str(_real_spec(tmp_path)),
                                        "--out", str(tmp_path / "sweep"), "--spare-rows", "1", "--faults", "1", *args])
 
 
@@ -815,128 +782,6 @@ def test_yield_sim_advances_the_progress_bar_once_per_trial(tmp_path: Path, monk
 
     assert result.exit_code == 0, result.output
     assert calls == [("start", 3, "trials"), (1, 3), (2, 3), (3, 3)]
-
-
-def test_is_blackbox_source_reads_the_attribute_and_tolerates_a_missing_file(tmp_path: Path) -> None:
-    stub = tmp_path / "sram_bbox.v"
-    stub.write_text("(* blackbox *)\nmodule sram_1rw(); endmodule\n", encoding="utf-8")
-    model = tmp_path / "sram.v"
-    model.write_text("module sram_1rw(); endmodule\n", encoding="utf-8")
-
-    assert cli_mod._is_blackbox_source(stub) is True
-    assert cli_mod._is_blackbox_source(model) is False
-    assert cli_mod._is_blackbox_source(tmp_path / "missing.v") is False
-
-
-@pytest.mark.parametrize(
-    ("config_text", "fragment"),
-    [
-        (None, "autombist:"),
-        ("- not\n- a mapping\n", "must be a YAML mapping"),
-        ("wrapper_module_name: sram_1rw_mbist\n", "config is missing required key 'addr_width'"),
-    ],
-)
-def test_wrap_test_access_rejects_a_config_that_is_not_a_snapshot(
-    tmp_path: Path, config_text: str | None, fragment: str
-) -> None:
-    """--config is checked before anything is synthesized, so none of these
-    needs Yosys or warptap."""
-    config_path = tmp_path / "snapshot.yml"
-    if config_text is not None:
-        config_path.write_text(config_text, encoding="utf-8")
-
-    result = runner.invoke(cli_mod.app, ["wrap-test-access", "--source", str(tmp_path / "w.v"),
-                                         "--top", "sram_1rw_mbist", "--config", str(config_path),
-                                         "--out", str(tmp_path / "ta")])
-
-    assert_one_error_line(result, fragment)
-    assert not (tmp_path / "ta").exists()
-
-
-def test_wrap_test_access_config_it_cannot_size_fails_before_the_insertion(tmp_path: Path, monkeypatch) -> None:
-    """The BIST's run length comes from the config, and is worked out before the
-    insertion: a config it cannot size fails before Yosys runs, and nothing is
-    written. It used to fail after writing the inserted Verilog."""
-    config_path = tmp_path / "snapshot.yml"
-    config_path.write_text("wrapper_module_name: sram_1rw_mbist\naddr_width: 4\nalgo: march-zz\n", encoding="utf-8")
-    monkeypatch.setattr("autombist.testaccess.wrap_test_access",
-                        _raise(AssertionError("the insertion must not run for a config the BIST cannot be sized from")))
-
-    result = runner.invoke(cli_mod.app, ["wrap-test-access", "--source", str(tmp_path / "w.v"),
-                                         "--top", "sram_1rw_mbist", "--config", str(config_path),
-                                         "--out", str(tmp_path / "ta")])
-
-    assert_one_error_line(result, "autombist: no BIST length known for algorithm 'march-zz'")
-    assert not (tmp_path / "ta").exists()
-
-
-def _wrap_up_to_the_insertion(tmp_path: Path, monkeypatch, config_text: str, *extra: str):
-    """Runs wrap-test-access with the insertion replaced by a ValueError, so
-    "autombist: the insertion ran" in the output means every check before it passed."""
-    config_path = tmp_path / "snapshot.yml"
-    config_path.write_text(config_text, encoding="utf-8")
-    monkeypatch.setattr("autombist.testaccess.wrap_test_access", _raise(ValueError("the insertion ran")))
-    return runner.invoke(cli_mod.app, ["wrap-test-access", "--source", str(tmp_path / "w.v"),
-                                       "--top", "sram_1rw_mbist", "--config", str(config_path),
-                                       "--out", str(tmp_path / "ta"), *extra])
-
-
-def test_wrap_test_access_bist_cycles_runs_a_config_it_cannot_size(tmp_path: Path, monkeypatch) -> None:
-    """--bist-cycles gives the run length itself, so a config whose algorithm has
-    no known BIST length no longer stops the run."""
-    result = _wrap_up_to_the_insertion(
-        tmp_path, monkeypatch, "wrapper_module_name: sram_1rw_mbist\naddr_width: 4\nalgo: march-zz\n",
-        "--bist-cycles", "5000",
-    )
-
-    assert_one_error_line(result, "autombist: the insertion ran")
-    assert "no BIST length known" not in result.output
-
-
-def test_wrap_test_access_bist_cycles_does_not_cover_a_malformed_config(tmp_path: Path, monkeypatch) -> None:
-    """Only an unknown algorithm is passed over with --bist-cycles; a config that
-    is wrong in itself still fails before the insertion."""
-    result = _wrap_up_to_the_insertion(
-        tmp_path, monkeypatch, "wrapper_module_name: sram_1rw_mbist\naddr_width: -1\nalgo: march-c\n",
-        "--bist-cycles", "5000",
-    )
-
-    assert_one_error_line(result, "autombist: config addr_width must not be negative, not -1")
-    assert "the insertion ran" not in result.output
-
-
-@pytest.mark.parametrize("extra", [(), ("--bist-cycles", "5000")])
-def test_wrap_test_access_malformed_config_value_is_one_error_line(tmp_path: Path, monkeypatch, extra) -> None:
-    """read_latency: null used to escape as a TypeError traceback."""
-    result = _wrap_up_to_the_insertion(
-        tmp_path, monkeypatch,
-        "wrapper_module_name: sram_1rw_mbist\naddr_width: 4\nalgo: march-c\nread_latency: null\n", *extra,
-    )
-
-    assert_one_error_line(result, "autombist: config read_latency must be an integer, not None")
-    assert "the insertion ran" not in result.output
-
-
-def test_wrap_test_access_warns_when_bist_cycles_is_shorter_than_the_bist(tmp_path: Path, monkeypatch) -> None:
-    """march-c on 16 words takes 403 clk cycles: --bist-cycles 10 is still taken
-    (a short run loop is how the testbench is shown to catch one), with a warning."""
-    result = _wrap_up_to_the_insertion(
-        tmp_path, monkeypatch, "wrapper_module_name: sram_1rw_mbist\naddr_width: 4\nalgo: march-c\n",
-        "--bist-cycles", "10",
-    )
-
-    assert "autombist: warning: --bist-cycles 10 is shorter than the BIST, which takes 403 clk cycles" in result.output
-    assert_one_error_line(result, "autombist: the insertion ran")
-
-
-def test_wrap_test_access_does_not_warn_when_bist_cycles_covers_the_bist(tmp_path: Path, monkeypatch) -> None:
-    result = _wrap_up_to_the_insertion(
-        tmp_path, monkeypatch, "wrapper_module_name: sram_1rw_mbist\naddr_width: 4\nalgo: march-c\n",
-        "--bist-cycles", "403",
-    )
-
-    assert "warning" not in result.output
-    assert_one_error_line(result, "autombist: the insertion ran")
 
 
 def test_test_fault_types_that_is_not_a_list_is_one_error_line(tmp_path: Path) -> None:

@@ -1,16 +1,22 @@
-"""`wrap-test-access` writes what runs the BIST over JTAG: the run_mbist PDL
-procedure, its retargeting to TCK vectors, and a self-checking testbench that
-plays them against the wrapped netlist and checks the result only at TDO.
+"""`generate mbist.yml` then `add_jtag jtag.yml` writes what runs the BIST over
+JTAG: the run_mbist PDL procedure, its retargeting to TCK vectors, and a
+self-checking testbench that plays them against the inserted netlist and checks
+the result only at TDO.
 
 The checks that give the TDO comparison its teeth: a stuck bit in the memory
 fails the bist_fail read (and only that one), and a run loop cut shorter than
 the BIST fails the bist_done read.
+
+Each spec is an old one-controller config converted with
+``spec.convert_config``: one controller, ``mbist``, whose pins on the MBIST
+top are ``mbist_<pin>``.
 
 Skips without warptap (optional dependency), Yosys or Icarus Verilog.
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shutil
 import subprocess
@@ -21,6 +27,7 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
+from autombist.spec import convert_config
 from autombist.testbench import bist_cycle_bound
 
 pytestmark = pytest.mark.skipif(
@@ -31,22 +38,33 @@ pytestmark = pytest.mark.skipif(
 
 runner = CliRunner()
 HW = Path(__file__).resolve().parents[1] / "hardware"
+TOP = "jb_ctrl"
 P1 = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}
 BASE = {"memory_name": "sram_1rw", "wrapper_module_name": "jb_ctrl", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "ports": P1}
 
 
-def _wrap(tmp_path: Path, config: dict, *extra: str, algo: str = "march-c") -> tuple[Path, dict, str]:
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest", "--algo", algo])
+def _generate(tmp_path: Path, config: dict, *, top: str = TOP, algo: str = "march-c") -> Path:
+    """The config as a spec, generated; returns the output directory."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(config, algo, name=top), encoding="utf-8")
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / config["wrapper_module_name" if "topology" in config else "memory_name"]
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl", *extra])
+    return out
+
+
+def _snapshot(out: Path) -> dict:
+    build = json.loads((out / "build.json").read_text(encoding="utf-8"))
+    return yaml.safe_load((out / build["controllers"][0]["config"]).read_text(encoding="utf-8"))
+
+
+def _wrap(tmp_path: Path, config: dict, *, top: str = TOP, algo: str = "march-c") -> tuple[Path, dict, str]:
+    out = _generate(tmp_path, config, top=top, algo=algo)
+    result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert result.exit_code == 0, result.output
-    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
-    return module_outdir / "test-access", snapshot, result.output
+    return out / "jtag", _snapshot(out), result.output
 
 
 def _run(access: Path, *models: Path) -> subprocess.CompletedProcess[str]:
@@ -61,20 +79,56 @@ def _stuck_1rw(tmp_path: Path) -> Path:
     return stuck
 
 
-def test_wrap_writes_the_pdl_vectors_and_testbench(tmp_path: Path) -> None:
-    access, snapshot, output = _wrap(tmp_path, BASE)
-    top = BASE["wrapper_module_name"]
+def _render_with_run_loop(out: Path, run_cycles: int, dest: Path) -> str:
+    """add_jtag's network and run procedure, with a run loop of ``run_cycles``
+    instead of the BIST's bound. Nothing in the spec flow sets the run loop
+    (wrap-test-access --bist-cycles did), so the engine is called directly.
+    Returns the PDL."""
+    from autombist.jtag_bist import (
+        DEFAULT_STIL_CLK_PERIOD_NS,
+        ControllerRun,
+        StilTiming,
+        render_jtag_bist,
+        schedule_steps,
+        write_jtag_bist,
+    )
+    from autombist.jtag_flow import _idle_high, insert, load_jtag_spec
+    from autombist.testaccess import network_access
+    from autombist.testbench import bist_cycles
 
-    for name in (f"{top}_run_mbist.pdl", f"{top}_run_mbist.vec", f"tb_{top}_jtag.sv", "run_tb_jtag.sh"):
+    settings = load_jtag_spec(out / "jtag.yml")
+    inserted = insert(settings)
+    top = settings.top
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / f"{top}_test_access.v").write_text(inserted.verilog, encoding="utf-8")
+    rendered = render_jtag_bist(
+        dest, top=top, graph=inserted.graph, root=inserted.root, wrapped_verilog=inserted.verilog,
+        wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0,
+        bist_cycles=bist_cycles(_snapshot(out)), icl_file=f"{top}_test_access.icl",
+        access=network_access(settings.access_instruction), bsdl_file=f"{top}_test_access.bsd",
+        stil=StilTiming(tck_period_ns=100.0, clk_period_ns=DEFAULT_STIL_CLK_PERIOD_NS),
+        steps=schedule_steps([[ControllerRun("mbist_", run_cycles)]]), idle_high=_idle_high(settings),
+        tool="add_jtag", memory_label="the memory's model",
+    )
+    files = write_jtag_bist(rendered)
+    return files.pdl.read_text(encoding="utf-8")
+
+
+def test_add_jtag_writes_the_pdl_vectors_and_testbench(tmp_path: Path) -> None:
+    access, snapshot, output = _wrap(tmp_path, BASE)
+
+    for name in (f"{TOP}_run_mbist.pdl", f"{TOP}_run_mbist.vec", f"tb_{TOP}_jtag.sv", "run_tb_jtag.sh"):
         assert (access / name).is_file(), f"missing {name}"
-    pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
+    pdl = (access / f"{TOP}_run_mbist.pdl").read_text(encoding="utf-8")
     assert f"iRunLoop {bist_cycle_bound(snapshot)} -sck clk" in pdl
-    assert f"# ICL: {top}_test_access.icl" in pdl
+    assert f"# ICL: {TOP}_test_access.icl" in pdl
     # every register the PDL addresses is an instance the ICL declares
-    icl = (access / f"{top}_test_access.icl").read_text(encoding="utf-8")
-    for instance in re.findall(r"i(?:Write|Read) (\w+)\.DR", pdl):
+    icl = (access / f"{TOP}_test_access.icl").read_text(encoding="utf-8")
+    instances = re.findall(r"i(?:Write|Read) (\w+)\.DR", pdl)
+    assert instances
+    for instance in instances:
         assert f"Instance {instance} Of" in icl
-    assert "PDL (run_mbist):" in output
+    assert f"PDL:         {access / f'{TOP}_run_mbist.pdl'}" in output
 
 
 def test_jtag_testbench_passes_a_good_memory(tmp_path: Path) -> None:
@@ -83,7 +137,7 @@ def test_jtag_testbench_passes_a_good_memory(tmp_path: Path) -> None:
     run = _run(access, HW / "sram_1rw.v")
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "MBIST RESULT: PASS -- read back through TDO: bist_done = 1, bist_fail = 0" in run.stdout
+    assert "MBIST RESULT: PASS -- read back through TDO: mbist_bist_done = 1, mbist_bist_fail = 0" in run.stdout
 
 
 def test_jtag_testbench_fails_a_stuck_bit_on_the_bist_fail_read(tmp_path: Path) -> None:
@@ -92,7 +146,8 @@ def test_jtag_testbench_fails_a_stuck_bit_on_the_bist_fail_read(tmp_path: Path) 
     run = _run(access, _stuck_1rw(tmp_path))
 
     assert run.returncode != 0
-    assert "TDO did not read back bist_fail = 0" in run.stdout + run.stderr
+    assert "TDO did not read back mbist_bist_fail = 0" in run.stdout + run.stderr
+    assert "TDO did not read back mbist_bist_done = 1" not in run.stdout + run.stderr
 
 
 @pytest.mark.parametrize("algo", ["march-ss", "march-c-plus"])
@@ -108,48 +163,39 @@ def test_jtag_testbench_runs_the_long_marches(tmp_path: Path, algo: str) -> None
     assert good.returncode == 0, good.stdout + good.stderr
     assert "MBIST RESULT: PASS" in good.stdout
     assert stuck.returncode != 0
-    assert "TDO did not read back bist_fail = 0" in stuck.stdout + stuck.stderr
+    assert "TDO did not read back mbist_bist_fail = 0" in stuck.stdout + stuck.stderr
 
 
 def test_a_run_loop_shorter_than_the_bist_fails_the_bist_done_read(tmp_path: Path) -> None:
-    access, _, output = _wrap(tmp_path, BASE, "--bist-cycles", "20")
+    out = _generate(tmp_path, BASE)
+    short = tmp_path / "short"
 
-    run = _run(access, HW / "sram_1rw.v")
+    pdl = _render_with_run_loop(out, 20, short)
+    run = _run(short, HW / "sram_1rw.v")
 
     assert run.returncode != 0
-    assert "TDO did not read back bist_done = 1" in run.stdout + run.stderr
-    assert "autombist: warning: --bist-cycles 20 is shorter than the BIST" in output
-    pdl = (access / f"{BASE['wrapper_module_name']}_run_mbist.pdl").read_text(encoding="utf-8")
+    assert "TDO did not read back mbist_bist_done = 1" in run.stdout + run.stderr
+    assert "iRunLoop 20 -sck clk" in pdl
     assert "the run loop is shorter, so bist_done reads back 0" in pdl
 
 
-def test_a_config_that_names_no_memory_still_writes_the_pdl(tmp_path: Path) -> None:
-    """A --config without memory_name is treated like no config for the memory
-    model: the run completes, instead of a KeyError after the Verilog is written."""
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(BASE, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest"])
-    assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / BASE["memory_name"]
-    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
-    del snapshot["memory_name"]
-    nameless = tmp_path / "nameless.yml"
-    nameless.write_text(yaml.safe_dump(snapshot, sort_keys=False), encoding="utf-8")
+def test_the_same_render_with_the_full_run_loop_passes(tmp_path: Path) -> None:
+    """Control for the test above: the engine path it uses passes a good memory
+    when the run loop is the BIST's own bound, so only the length made it fail."""
+    out = _generate(tmp_path, BASE)
+    full = tmp_path / "full"
 
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--config", str(nameless)])
+    _render_with_run_loop(out, bist_cycle_bound(_snapshot(out)), full)
+    run = _run(full, HW / "sram_1rw.v")
 
-    assert result.exit_code == 0, result.output
-    top = BASE["wrapper_module_name"]
-    assert (module_outdir / "test-access" / f"{top}_run_mbist.pdl").is_file()
-    run = _run(module_outdir / "test-access", HW / "sram_1rw.v")
     assert run.returncode == 0, run.stdout + run.stderr
+    assert "MBIST RESULT: PASS" in run.stdout
 
 
 def test_jtag_testbench_runs_a_shared_controller(tmp_path: Path) -> None:
     config = {**BASE, "wrapper_module_name": "jb_shb", "topology": "shared-bus",
               "memories": [{"name": "b0"}, {"name": "b1"}]}
-    access, _, _ = _wrap(tmp_path, config)
+    access, _, _ = _wrap(tmp_path, config, top="jb_shb")
 
     run = _run(access, HW / "sram_1rw.v")
 
@@ -165,34 +211,59 @@ def test_jtag_testbench_runs_through_a_self_repair_network(tmp_path: Path) -> No
               "ports": {**P1, "we": "web0"},
               "redundancy": {"num_spare_rows": 2, "num_spare_cols": 0, "onchip_selfrepair": True,
                              "onchip_diagnosis": True, "num_diagnosis_entries": 2}}
-    access, _, _ = _wrap(tmp_path, config)
+    access, _, _ = _wrap(tmp_path, config, top="jb_sr")
 
     run = _run(access, HW / "sram_spares_tiny.v")
 
     assert run.returncode != 0
-    assert "TDO did not read back bist_fail = 0" in run.stdout + run.stderr
+    assert "TDO did not read back mbist_bist_fail = 0" in run.stdout + run.stderr
+    assert "TDO did not read back mbist_bist_done = 1" not in run.stdout + run.stderr
 
 
-def test_without_a_config_the_run_length_comes_from_bist_cycles(tmp_path: Path) -> None:
-    """--source/--top with no config: the PDL/testbench is skipped unless
-    --bist-cycles gives the run loop's length."""
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(BASE, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(tmp_path / "out")])
+_CHIP_TOP = """\
+// A user's own top: the MBIST top inside, every one of its pins passed through
+// under the same name, as jtag.yml's top: needs.
+module {chip} (
+{ports}
+);
+    {mbist} u_mbist (
+{conns}
+    );
+endmodule
+"""
+
+
+def test_add_jtag_inserts_into_the_users_own_top_from_jtag_yml_sources(tmp_path: Path) -> None:
+    """jtag.yml's top: and sources: insert the network into a design of the
+    user's instead of the MBIST top (the spec-flow form of --source/--top). The
+    run length still comes from the build, so the testbench is written and
+    passes a good memory, and fails a stuck bit."""
+    out = _generate(tmp_path, BASE)
+    build = json.loads((out / "build.json").read_text(encoding="utf-8"))
+    ctrl = build["controllers"][0]
+    pins = [("input", "clk", 1), ("input", "rst_n", 1)]
+    pins += [(p["direction"], p["top"], p["width"]) for p in ctrl["pins"] if p["top"] not in ("clk", "rst_n")]
+    chip = out / "chip_top.v"
+    chip.write_text(_CHIP_TOP.format(
+        chip="chip_top", mbist=TOP,
+        ports=",\n".join(f"    {d} wire {f'[{w - 1}:0] ' if w > 1 else ''}{n}" for d, n, w in pins),
+        conns=",\n".join(f"        .{n}({n})" for _, n, _ in pins),
+    ), encoding="utf-8")
+    sources = ["chip_top.v", build["top"], *ctrl["sources"], ctrl["blackbox"]]
+    (out / "jtag.yml").write_text(yaml.safe_dump(
+        {"build": "build.json", "top": "chip_top", "sources": sources, "network": [{"branch": "mbist"}]},
+        sort_keys=False), encoding="utf-8")
+
+    result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / "sram_1rw"
-    sources = ["--source", str(module_outdir / "sram_1rw_mbist.v"), "--source", str(module_outdir / "sram_1rw_bbox.v")]
-    for rtl in sorted((module_outdir / "march_c").glob("*.sv")):
-        sources += ["--source", str(rtl)]
+    access = out / "jtag"
+    assert (access / "chip_top_test_access.v").is_file()
+    assert "module chip_top" in (access / "chip_top_test_access.v").read_text(encoding="utf-8")
 
-    skipped = runner.invoke(app, ["wrap-test-access", *sources, "--top", "jb_ctrl",
-                                  "--out", str(tmp_path / "a")])
-    assert skipped.exit_code == 0, skipped.output
-    assert "PDL/JTAG testbench: skipped" in skipped.output
-    assert not (tmp_path / "a" / "run_tb_jtag.sh").exists()
+    good = _run(access, HW / "sram_1rw.v")
+    stuck = _run(access, _stuck_1rw(tmp_path))
 
-    given = runner.invoke(app, ["wrap-test-access", *sources, "--top", "jb_ctrl",
-                                "--out", str(tmp_path / "b"), "--bist-cycles", "600"])
-    assert given.exit_code == 0, given.output
-    run = _run(tmp_path / "b", HW / "sram_1rw.v")
-    assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
+    assert good.returncode == 0, good.stdout + good.stderr
+    assert "MBIST RESULT: PASS" in good.stdout
+    assert stuck.returncode != 0
+    assert "TDO did not read back mbist_bist_fail = 0" in stuck.stdout + stuck.stderr

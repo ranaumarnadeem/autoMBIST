@@ -27,17 +27,19 @@ spare rows and 5 spare columns:
 autombist yield-sim --array 1024x1024 --spare-rows 5 --spare-cols 5 --defects ohler-d2 --faults 1..15
 ```
 
-On the RTL of the memory in `config.yml` (which must not declare `redundancy`;
-the budget comes from `--spare-rows` and `--spare-cols`):
+On the RTL of one controller's memory in `mbist.yml` (the controller's
+`repair:` block is not used; the budget comes from `--spare-rows` and
+`--spare-cols`):
 
 ```bash
-autombist yield-sweep --config config.yml --faults 1..8 --trials 20 --spare-rows 2
+autombist yield-sweep mbist.yml --faults 1..8 --trials 20 --spare-rows 2
 ```
 
-The chip's own self-repair, with defects allowed in the spares:
+The chip's own self-repair, with defects allowed in the spares. A spec with
+several controllers needs `--controller`:
 
 ```bash
-autombist yield-sweep --config config.yml --faults 1..6 --spare-rows 2 --spare-cols 1 \
+autombist yield-sweep mbist.yml --controller mbist1 --faults 1..6 --spare-rows 2 --spare-cols 1 \
     --self-repair --expose-spares --defects ohler-d2
 ```
 
@@ -267,7 +269,7 @@ and 1 spare column, Ohler's mix d2, defects allowed in the spares, 20 trials per
 point, so each rate is uncertain by several points:
 
 ```bash
-autombist yield-sweep --config config.yml --faults 1..5 --trials 20 --spare-rows 2 --spare-cols 1 \
+autombist yield-sweep mbist.yml --faults 1..5 --trials 20 --spare-rows 2 --spare-cols 1 \
     --self-repair --expose-spares --defects ohler-d2
 ```
 

@@ -125,6 +125,13 @@ def _memory_connection_widths(config: dict[str, Any], flags: dict[str, bool]) ->
     return addr, data
 
 
+def tie_pin_widths(config: dict[str, Any]) -> dict[str, int]:
+    """``tie_pins``' memory pins and their widths, from each sized literal
+    (``4'hF`` is 4 bits): pins the wrapper ties, which every stand-in for the
+    memory must declare too."""
+    return {pin: int(str(lit).split("'", 1)[0]) for pin, lit in (config.get("tie_pins") or {}).items()}
+
+
 def render_memory_stub(config: dict[str, Any]) -> str:
     """Port-only ``(* blackbox *)`` model of the memory the wrapper instantiates,
     for synthesis only. Declares every parameter any wrapper branch may override
@@ -155,6 +162,8 @@ def render_memory_stub(config: dict[str, Any]) -> str:
             add(pdata["spare_wen"], f"input  wire [{spare_w - 1}:0] {pdata['spare_wen']}")
         if ptype in ("r", "rw"):
             add(pdata["dout"], f"output wire [{data_w - 1}:0] {pdata['dout']}")
+    for pin, width in tie_pin_widths(config).items():
+        add(pin, f"input  wire [{width - 1}:0] {pin}")
 
     lines = [
         "`timescale 1ns/1ps",

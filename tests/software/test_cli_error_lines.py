@@ -31,14 +31,11 @@ def _one_error_line(result, expected: str) -> None:
     assert f"autombist: {expected}" in result.output, result.output
 
 
-def test_generate_without_any_config(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    _one_error_line(runner.invoke(app, ["generate"]), "Config file not found")
-
-
-def test_run_without_any_config(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    _one_error_line(runner.invoke(app, ["run"]), "Config file not found")
+@pytest.mark.parametrize("command", ["generate", "run"])
+def test_a_spec_that_does_not_exist(tmp_path: Path, command: str) -> None:
+    missing = tmp_path / "mbist.yml"
+    _one_error_line(runner.invoke(app, [command, str(missing), "--out", str(tmp_path / "out")]), "")
+    assert str(missing) in runner.invoke(app, [command, str(missing)]).output
 
 
 def test_fix_lef_units_on_a_directory(tmp_path: Path) -> None:
@@ -48,7 +45,13 @@ def test_fix_lef_units_on_a_directory(tmp_path: Path) -> None:
 def test_a_config_that_is_not_yaml(tmp_path: Path) -> None:
     config = tmp_path / "config.yml"
     config.write_text("ports: {clk: [unclosed\n", encoding="utf-8")
-    _one_error_line(runner.invoke(app, ["generate", "--config", str(config)]), f"{config} is not valid YAML")
+    _one_error_line(runner.invoke(app, ["convert", str(config)]), f"{config} is not valid YAML")
+
+
+def test_a_spec_that_is_not_yaml(tmp_path: Path) -> None:
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("memories: {ram0: [unclosed\n", encoding="utf-8")
+    _one_error_line(runner.invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")]), "")
 
 
 @pytest.mark.parametrize(("extra", "named"), [({True: 1}, "True"), ({"ports": {0: {"clk": "c"}}}, "0 in ports")])
@@ -58,7 +61,7 @@ def test_a_config_key_that_is_not_a_name(tmp_path: Path, extra: dict, named: str
     config.write_text(yaml.safe_dump({**GOOD, **extra}), encoding="utf-8")
     with pytest.raises(ConfigError, match=f"config key {named}"):
         load_config(config)
-    _one_error_line(runner.invoke(app, ["generate", "--config", str(config)]), "config key")
+    _one_error_line(runner.invoke(app, ["convert", str(config), "--out", str(tmp_path / "mbist.yml")]), "config key")
 
 
 @pytest.mark.parametrize(("specs", "message"), [
@@ -77,24 +80,20 @@ def test_test_with_a_malformed_fault_types_file(tmp_path: Path, specs, message: 
 
 
 @pytest.mark.parametrize(("bad", "named"), [
-    ({"addr_width": None}, "addr_width must be an integer"),
-    ({"addr_width": [4]}, "addr_width must be an integer"),
+    ({"addr_width": None}, "addr_width must be a positive integer"),
+    ({"addr_width": [4]}, "addr_width must be a positive integer"),
     ({"redundancy": 4}, "redundancy must be a mapping"),
-    ({"redundancy": {"onchip_selfrepair": "yes"}}, "redundancy.onchip_selfrepair must be true or false"),
+    ({"redundancy": {"onchip_selfrepair": "yes"}}, "redundancy.onchip_selfrepair must be a boolean"),
 ])
-def test_wrap_test_access_with_a_malformed_config_value(tmp_path: Path, bad: dict, named: str) -> None:
+def test_convert_with_a_malformed_config_value(tmp_path: Path, bad: dict, named: str) -> None:
     config = tmp_path / "config.yml"
     config.write_text(yaml.safe_dump({**GOOD, **bad}), encoding="utf-8")
-    source = tmp_path / "w.v"
-    source.write_text("module sram_1rw_mbist; endmodule\n", encoding="utf-8")
-    result = runner.invoke(app, [
-        "wrap-test-access", "--source", str(source), "--top", "sram_1rw_mbist", "--config", str(config),
-        "--out", str(tmp_path / "ta"),
-    ])
-    _one_error_line(result, f"config {named}")
+    result = runner.invoke(app, ["convert", str(config), "--out", str(tmp_path / "mbist.yml")])
+    _one_error_line(result, "")
+    assert named in result.output
 
 
-def test_wrap_test_access_with_an_empty_snapshot_beside_the_manifest(tmp_path: Path) -> None:
-    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "config.yml").write_text("", encoding="utf-8")
-    _one_error_line(runner.invoke(app, ["wrap-test-access", "--manifest", str(tmp_path)]), str(tmp_path))
+def test_add_jtag_with_an_empty_jtag_yml(tmp_path: Path) -> None:
+    jtag = tmp_path / "jtag.yml"
+    jtag.write_text("", encoding="utf-8")
+    _one_error_line(runner.invoke(app, ["add_jtag", str(jtag)]), "")

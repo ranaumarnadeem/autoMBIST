@@ -1,10 +1,17 @@
-"""`wrap-test-access --manifest DIR` end to end: the JTAG/IJTAG-wrapped netlist keeps
-the memory blackboxed (its stub stands in for the model), and manifest.json's
-test_access block lists every instance of that netlist -- TAP, one SIB per wrapped
-port, one TDR bit per port bit, the MBIST blocks and the memory -- completely enough
-that the block alone drives a per-block synthesis of the wrapped netlist: every
-"separate" module synthesizes standalone from the wrapped file, and the glue
-synthesizes with them blackboxed, leaving exactly the listed instances.
+"""A controller's manifest.json gets a test_access block for its JTAG/IJTAG-wrapped
+netlist: the netlist keeps the memory blackboxed (its stub stands in for the model),
+and the block lists every instance of that netlist -- TAP, one SIB per wrapped port,
+one TDR bit per port bit, the MBIST blocks and the memory -- completely enough that the
+block alone drives a per-block synthesis of the wrapped netlist: every "separate"
+module synthesizes standalone from the wrapped file, and the glue synthesizes with them
+blackboxed, leaving exactly the listed instances.
+
+Each controller is built by `generate mbist.yml` (which writes its manifest.json). No
+CLI command writes the test_access block any more (add_jtag records the chip in
+chip.json instead), so the block is built here by the engine calls the removed
+`wrap-test-access --manifest` made: wrap_test_access, describe_test_access_tap,
+enumerate_test_access_instances, build_test_access_block and
+update_manifest_with_test_access.
 
 Skips without warptap (optional dependency) or Yosys.
 """
@@ -21,7 +28,18 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
-from autombist.testaccess import classify_test_access_ports, test_access_kwargs_from_config
+from autombist.manifest import build_test_access_block, synthesis_sources, update_manifest_with_test_access
+from autombist.spec import convert_config
+from autombist.testaccess import (
+    CHIP_RESET,
+    classify_test_access_ports,
+    describe_test_access_tap,
+    enumerate_test_access_instances,
+    network_access,
+    tap_facts,
+    test_access_kwargs_from_config,
+    wrap_test_access,
+)
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("warptap") is None or shutil.which("yosys") is None,
@@ -32,13 +50,13 @@ runner = CliRunner()
 PORTS = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "web0", "csb": "csb0"}
 CASES = {
     "self-repair + diagnosis": {
-        "memory_name": "sram_spares_tiny", "wrapper_module_name": "sr_ctrl", "addr_width": 3,
+        "memory_name": "sram_spares_tiny", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "ports": PORTS,
         "redundancy": {"num_spare_rows": 2, "num_spare_cols": 0, "onchip_selfrepair": True,
                        "onchip_diagnosis": True, "num_diagnosis_entries": 2},
     },
     "shared-bus self-repair": {
-        "memory_name": "sram_spares_tiny", "wrapper_module_name": "shb_ctrl", "addr_width": 3,
+        "memory_name": "sram_spares_tiny", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "ports": PORTS, "topology": "shared-bus",
         "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "redundancy": {"num_spare_rows": 1, "num_spare_cols": 0, "onchip_selfrepair": True},
@@ -46,7 +64,7 @@ CASES = {
     # Per-memory fuse and diagnosis ports (<port>_bank0, <port>_bank1), each
     # memory's own diagnosis log and retry-capable controller.
     "shared-bus persistence + diagnosis + retry": {
-        "memory_name": "sram_spares_tiny", "wrapper_module_name": "shx_ctrl", "addr_width": 3,
+        "memory_name": "sram_spares_tiny", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "ports": PORTS, "topology": "shared-bus",
         "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "redundancy": {"num_spare_rows": 2, "num_spare_cols": 0, "onchip_selfrepair": True,
@@ -55,7 +73,7 @@ CASES = {
     },
     # Two-port memories on a shared bus.
     "shared-bus march-2rw": {
-        "memory_name": "sram_2rw_dut", "wrapper_module_name": "sh2_ctrl", "addr_width": 3,
+        "memory_name": "sram_2rw_dut", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "topology": "shared-bus",
         "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "ports": {
@@ -68,7 +86,7 @@ CASES = {
     # Two-port self-repair on a shared bus: per-port remaps in each memory's
     # generate block (the manifest check lists every one of them).
     "shared-bus march-2rw 2d self-repair": {
-        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "sh2r_ctrl", "addr_width": 2,
+        "memory_name": "sram_spares_col_tiny_2rw", "addr_width": 2,
         "data_width": 4, "we_active_low": True, "topology": "shared-bus",
         "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "ports": {
@@ -82,7 +100,7 @@ CASES = {
     },
     # Tester-driven: per-memory repair pins (<pin>_bank0, <pin>_bank1) and remaps.
     "shared-bus tester-driven row + column": {
-        "memory_name": "sram_spares_col_tiny", "wrapper_module_name": "sht_ctrl", "addr_width": 2,
+        "memory_name": "sram_spares_col_tiny", "addr_width": 2,
         "data_width": 4, "we_active_low": True, "ports": {**PORTS, "spare_wen": "spare_wen0"},
         "topology": "shared-bus", "memories": [{"name": "bank0"}, {"name": "bank1"}],
         "redundancy": {"num_spare_rows": 1, "num_spare_cols": 1},
@@ -93,7 +111,7 @@ CASES = {
     },
     # Tester-driven repair of a two-port memory: per-port remaps, one pin set.
     "two-port tester-driven row + column": {
-        "memory_name": "sram_spares_col_tiny_2rw", "wrapper_module_name": "tp_ctrl", "addr_width": 2,
+        "memory_name": "sram_spares_col_tiny_2rw", "addr_width": 2,
         "data_width": 4, "we_active_low": True,
         "ports": {
             "porta": {"type": "rw", "clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0",
@@ -110,16 +128,56 @@ CASES = {
 }
 
 
+def _generate(tmp_path: Path, config: dict) -> Path:
+    """`generate mbist.yml` for ``config`` (converted to a spec); returns the
+    controller's directory, holding its manifest.json and config.yml snapshot."""
+    spec = tmp_path / "mbist.yml"
+    algo = "march-2rw" if "porta" in config["ports"] else "march-c"
+    spec.write_text(convert_config({k: v for k, v in config.items() if k != "repair_ports"}, algo),
+                    encoding="utf-8")
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")])
+    assert result.exit_code == 0, result.output
+    build = json.loads((tmp_path / "out" / "build.json").read_text(encoding="utf-8"))
+    module_outdir = (tmp_path / "out" / build["controllers"][0]["config"]).parent
+    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
+    # A tester-driven repair's pins are worked out from the spares by the spec: the
+    # same ones the old config listed.
+    derived = [{k: p[k] for k in ("name", "width", "dir")} for p in snapshot.get("repair_ports", [])]
+    assert derived == config.get("repair_ports", [])
+    return module_outdir
+
+
 def _wrap(tmp_path: Path, config: dict) -> tuple[Path, dict]:
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest",
-                                 "--algo", "march-2rw" if "porta" in config["ports"] else "march-c"])
-    assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / config["wrapper_module_name" if "topology" in config else "memory_name"]
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl"])
-    assert result.exit_code == 0, result.output
+    """The controller wrapped with JTAG/IJTAG (memory blackboxed, ICL and BSDL
+    rendered) into <dir>/test-access/, and its manifest.json updated with the
+    test_access block, as `wrap-test-access --manifest DIR --emit-icl` did."""
+    module_outdir = _generate(tmp_path, config)
+    base = json.loads((module_outdir / "manifest.json").read_text(encoding="utf-8"))
+    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
+    top = base["top_module"]
+    stub = module_outdir / base["sources"]["blackbox_stub"]
+    sources = [*synthesis_sources(snapshot, module_outdir), stub]
+    kwargs = test_access_kwargs_from_config(snapshot)
+    access = network_access()
+
+    verilog, graph, root = wrap_test_access(sources, top, capture_sync=True, chip_reset=CHIP_RESET, **kwargs)
+    description = describe_test_access_tap(graph, root)
+    tap = tap_facts(description=description)
+    out = module_outdir / "test-access"
+    out.mkdir()
+    verilog_path, icl_path, bsdl_path = (out / f"{top}_test_access.{ext}" for ext in ("v", "icl", "bsd"))
+    verilog_path.write_text(verilog, encoding="utf-8")
+    icl_path.write_text(description.icl, encoding="utf-8")
+    bsdl_path.write_text(description.bsdl, encoding="utf-8")
+
+    block = build_test_access_block(
+        base, enumerate_test_access_instances(verilog_path, top, extra_sources=[stub]),
+        [{"name": p.name, "role": p.role, "width": p.width} for p in classify_test_access_ports(**kwargs)],
+        output_verilog=verilog_path, output_dir=out, icl_path=icl_path, bsdl_path=bsdl_path, tap=tap,
+        capture_sync=True, chip_reset=CHIP_RESET, network_instruction=access.instruction,
+        network_opcode=access.opcode, idcode_value=int(tap["idcode"], 16),
+    )
+    update_manifest_with_test_access(module_outdir, block)
     return module_outdir, json.loads((module_outdir / "manifest.json").read_text(encoding="utf-8"))
 
 

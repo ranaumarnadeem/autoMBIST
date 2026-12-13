@@ -1,14 +1,15 @@
 """``programmable:`` in a config, the program ports' test-access classification,
-and the ``autombist program`` command. Pure Python: generate renders text and
-nothing here simulates (tests/integration/test_pmbist_*.py do)."""
+and the program a test.yml entry loads (what ``autombist patterns`` drives).
+Pure Python: generate renders text and nothing here simulates
+(tests/integration/test_pmbist_*.py and test_spec_jtag_e2e.py do)."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
@@ -16,12 +17,12 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from autombist import pmbist  # noqa: E402
-from autombist.cli import app  # noqa: E402
 from autombist.generator import ConfigError, generate_from_config, load_config  # noqa: E402
+from autombist.jtag_bist import ProgramLoadError, program_load  # noqa: E402
+from autombist.jtag_flow import CHIP_FORMAT, JtagFlowError, TestRun, _runs_for, load_test_yml  # noqa: E402
 from autombist.manifest import build_instances, synthesis_sources  # noqa: E402
 from autombist.testaccess import classify_test_access_ports, test_access_kwargs_from_config  # noqa: E402
 
-runner = CliRunner()
 P1 = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}
 BASE = {"memory_name": "sram_1rw", "wrapper_module_name": "pc_ctrl", "addr_width": 4, "data_width": 8,
         "we_active_low": True, "ports": P1}
@@ -135,39 +136,71 @@ def test_kwargs_from_a_programmable_snapshot(tmp_path: Path) -> None:
         test_access_kwargs_from_config({**plain, "programmable_rtl": 5})
 
 
-def test_program_command(tmp_path: Path) -> None:
-    wrapper, _ = _snapshot(tmp_path, {**BASE, "programmable": True})
-    snapshot = wrapper.parent / "config.yml"
-    word = pmbist.encode_program(pmbist.load_program("march_ss"))
-    result = runner.invoke(app, ["program", "march_ss", "--config", str(snapshot), "--background", "f0"])
-    assert result.exit_code == 0, result.output
-    assert f"prog_data         = 188'h{word:x}" in result.output
-    assert "prog_background   = 8'hf0" in result.output
-    cycles = pmbist.program_cycles(pmbist.load_program("march_ss"), 4)
-    assert f"BIST length       = {cycles} clk cycles" in result.output
+def test_program_load(tmp_path: Path) -> None:
+    """What `patterns` loads a programmable controller with, for a test.yml
+    entry: the encoded program word, the background and the pause, and the
+    BIST's length with them."""
+    _, snap = _snapshot(tmp_path, {**BASE, "programmable": True})
+    load, cycles = program_load(snap, "march_ss", 0xF0)
+    assert load.word == pmbist.encode_program(pmbist.load_program("march_ss"))
+    assert load.word < 1 << snap["programmable_rtl"]["width"] and snap["programmable_rtl"]["width"] == 188
+    assert (load.background, load.pause_cycles) == (0xF0, 0)
+    assert cycles == pmbist.program_cycles(pmbist.load_program("march_ss"), 4)
 
     prog = tmp_path / "ret.alg"
     prog.write_text("up w1 @checker\neither t500\nup r1 @checker\n", encoding="utf-8")
-    result = runner.invoke(app, ["program", str(prog), "--config", str(snapshot)])
-    assert result.exit_code == 0, result.output
-    assert "prog_pause_cycles = 16'd500" in result.output
+    load, _ = program_load(snap, str(prog))
+    assert load.pause_cycles == 500 and snap["programmable_rtl"]["pause_bits"] == 16
 
 
 @pytest.mark.parametrize("args, match", [
-    (["nope"], "unknown algorithm"),
-    (["march_c", "--background", "zz"], "hexadecimal"),
-    (["march_c", "--background", "1ff"], "does not fit data_width"),
-    (["march_c", "--pause-cycles", "70000"], "does not fit the 16-bit"),
+    (("nope",), "unknown algorithm"),
+    (("march_c", 0x1FF), "does not fit data_width"),
+    (("march_c", 0, 70000), "does not fit the 16-bit"),
 ])
-def test_program_command_refusals(tmp_path: Path, args: list[str], match: str) -> None:
-    wrapper, _ = _snapshot(tmp_path, {**BASE, "programmable": True})
-    result = runner.invoke(app, ["program", *args, "--config", str(wrapper.parent / "config.yml")])
-    assert result.exit_code != 0
-    assert match in result.output
+def test_program_load_refusals(tmp_path: Path, args: tuple, match: str) -> None:
+    _, snap = _snapshot(tmp_path, {**BASE, "programmable": True})
+    with pytest.raises(ProgramLoadError, match=match):
+        program_load(snap, *args)
 
 
-def test_program_command_needs_a_programmable_snapshot(tmp_path: Path) -> None:
-    wrapper, _ = _snapshot(tmp_path, BASE)
-    result = runner.invoke(app, ["program", "march_c", "--config", str(wrapper.parent / "config.yml")])
-    assert result.exit_code != 0
-    assert "not the snapshot of a programmable wrapper" in result.output
+def _test_yml(tmp_path: Path, entry: dict) -> Path:
+    """A test.yml for a one-controller chip record, as add_jtag writes them."""
+    (tmp_path / "chip.json").write_text(json.dumps({"format": CHIP_FORMAT, "controllers": [{"name": "mbist1"}]}),
+                                        encoding="utf-8")
+    path = tmp_path / "test.yml"
+    path.write_text(yaml.safe_dump({"chip": "chip.json", "controllers": {"mbist1": entry}}), encoding="utf-8")
+    return path
+
+
+def test_test_yml_background_is_a_number(tmp_path: Path) -> None:
+    *_, runs = load_test_yml(_test_yml(tmp_path, {"test": "march_ss", "background": "0xf0"}))
+    assert [(r.controller, r.test, r.background) for r in runs] == [("mbist1", "march_ss", 0xF0)]
+    with pytest.raises(JtagFlowError, match="background must be a number"):
+        load_test_yml(_test_yml(tmp_path, {"test": "march_ss", "background": "zz"}))
+
+
+class _Settings:
+    """The two things _runs_for asks of a chip's settings, for one controller."""
+
+    def __init__(self, snapshot: dict) -> None:
+        self._snapshot = snapshot
+
+    def snapshot(self, name: str) -> dict:
+        return self._snapshot
+
+    def controller(self, name: str) -> dict:
+        return {"test": "march-c"}
+
+
+def test_another_test_needs_a_programmable_controller(tmp_path: Path) -> None:
+    _, plain = _snapshot(tmp_path / "p", BASE)
+    with pytest.raises(JtagFlowError, match="mbist1 is not programmable: it runs only march-c"):
+        _runs_for(_Settings(plain), [TestRun("mbist1", "march_ss")])
+    # its own test still runs, with no program to load
+    ((run,),) = _runs_for(_Settings(plain), [TestRun("mbist1", "default")])
+    assert run.program is None
+
+    _, snap = _snapshot(tmp_path / "q", {**BASE, "programmable": True})
+    ((run,),) = _runs_for(_Settings(snap), [TestRun("mbist1", "march_ss", background=0xF0)])
+    assert run.program == program_load(snap, "march_ss", 0xF0)[0]

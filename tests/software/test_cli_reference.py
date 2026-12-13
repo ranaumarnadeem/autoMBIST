@@ -147,7 +147,8 @@ def test_the_shell_registers_the_commands_its_section_lists() -> None:
 
 @pytest.mark.parametrize("tcl_command", sorted(_shell_commands()))
 def test_a_shell_command_has_the_options_of_its_cli_counterpart(tcl_command: str) -> None:
-    cli_command = tcl_command.replace("_", "-")
+    # add_jtag is spelled the same in both; the older commands are fix-lef-units etc. on the CLI.
+    cli_command = tcl_command if tcl_command in COMMANDS else tcl_command.replace("_", "-")
     assert cli_command in COMMANDS, f"shell command {tcl_command!r} has no CLI counterpart"
     cli = {n for names, _ in COMMANDS[cli_command] for n in names if n.startswith("--")}
     shell = {"-" + flag for flag in _shell_flags(_shell_commands()[tcl_command])}

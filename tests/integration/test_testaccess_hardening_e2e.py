@@ -29,6 +29,7 @@ from typer.testing import CliRunner
 from autombist.cli import app
 from autombist.jtag_bist import SYSTEM_CLOCK, PdlStep, StilTiming, parse_netlist_ports, render_stil
 from autombist.manifest import synthesis_sources
+from autombist.spec import convert_config
 from autombist.testaccess import network_access, test_access_kwargs_from_config, warptap_version_problem, wrap_test_access
 from autombist.testbench import bist_cycle_bound
 
@@ -49,9 +50,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 runner = CliRunner()
-TOP = "hx_ctrl"
-CONFIG = {"memory_name": "sram_1rw", "wrapper_module_name": TOP, "addr_width": 3, "data_width": 4,
-          "we_active_low": True,
+SPEC_NAME = "hx"
+TOP = f"{SPEC_NAME}_mbist"  # the controller's wrapper: <spec name>_<controller>
+CONFIG = {"memory_name": "sram_1rw", "addr_width": 3, "data_width": 4, "we_active_low": True,
           "ports": {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}}
 TIMING = StilTiming(tck_period_ns=100.0, clk_period_ns=100.0)
 APPLY = PdlStep("apply")
@@ -60,15 +61,18 @@ START = [PdlStep("write", "test_mode", 1), APPLY, PdlStep("write", "bist_start",
 
 @pytest.fixture(scope="module")
 def design(tmp_path_factory) -> dict:
-    """A generated design: the sources wrap-test-access --manifest would wrap, its config
-    snapshot and the generated memory model."""
+    """A controller `generate mbist.yml` built: its sources with the memory's blackbox
+    stub, its config snapshot and the generated memory model. Each test wraps the
+    controller itself (testaccess.wrap_test_access), with and without one option."""
     root = tmp_path_factory.mktemp("hardening")
-    path = root / "c.yml"
-    path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
-    made = runner.invoke(app, ["generate", "--config", str(path), "--out", str(root / "out"), "--emit-manifest"])
+    spec = root / "mbist.yml"
+    spec.write_text(convert_config(CONFIG, "march-c", name=SPEC_NAME), encoding="utf-8")
+    made = runner.invoke(app, ["generate", str(spec), "--out", str(root / "out")])
     assert made.exit_code == 0, made.output
-    module_outdir = root / "out" / CONFIG["memory_name"]
+    build = json.loads((root / "out" / "build.json").read_text(encoding="utf-8"))
+    module_outdir = (root / "out" / build["controllers"][0]["config"]).parent
     manifest = json.loads((module_outdir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["top_module"] == TOP
     snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
     return {
         "root": root,

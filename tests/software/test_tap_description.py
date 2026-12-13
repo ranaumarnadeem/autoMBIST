@@ -1,4 +1,4 @@
-"""The ICL and BSDL wrap-test-access writes, and the TAP facts it records.
+"""The ICL and BSDL add_jtag writes, and the TAP facts it records in chip.json.
 
 Built on warptap's pure-Python network model (no Yosys), so these run wherever a
 warptap with BSDL support is installed. The real-RTL side -- the BSDL's opcode
@@ -7,13 +7,15 @@ tests/integration/test_bsdl_e2e.py.
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 
 import pytest
-import typer
+import yaml
 
-from autombist.cli import _parse_idcode
+from autombist.jtag_flow import JtagFlowError, settings_from_data
+from autombist.spec_flow import BUILD_FORMAT
 from autombist.testaccess import (
     DEFAULT_TCK_MAX_FREQ_HZ,
     TestAccessUnavailable,
@@ -183,11 +185,17 @@ def test_the_tap_facts_come_from_warptaps_own_constants() -> None:
     assert custom["idcode"] == "0x5CA1AB1F" and custom["idcode_is_placeholder"] is False
 
 
-def test_parse_idcode_takes_hex_and_decimal_and_refuses_the_rest() -> None:
-    assert _parse_idcode("0x5CA1AB1F") == CUSTOM_IDCODE
-    assert _parse_idcode(str(CUSTOM_IDCODE)) == CUSTOM_IDCODE
-    with pytest.raises(typer.Exit):
-        _parse_idcode("zzz")
+def test_jtag_yml_idcode_takes_hex_and_decimal_and_refuses_the_rest(tmp_path) -> None:
+    (tmp_path / "build.json").write_text(json.dumps({"format": BUILD_FORMAT, "controllers": [{"name": "mbist1"}]}),
+                                         encoding="utf-8")
+
+    def idcode(text: str):
+        return settings_from_data(yaml.safe_load(f"build: build.json\nidcode: {text}\n"), tmp_path, "jtag.yml").idcode
+
+    assert idcode("0x5CA1AB1F") == CUSTOM_IDCODE
+    assert idcode(str(CUSTOM_IDCODE)) == CUSTOM_IDCODE
+    with pytest.raises(JtagFlowError, match="idcode must be a positive integer"):
+        idcode("zzz")
 
 
 def test_a_warptap_without_bsdl_support_is_refused_with_an_upgrade_message(monkeypatch) -> None:

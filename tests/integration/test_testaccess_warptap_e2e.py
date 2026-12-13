@@ -164,8 +164,8 @@ def test_control_ports_are_jtag_exclusive_status_ports_are_not(tmp_path: Path) -
     hand: after wrapping, a CONTROL port's original top-level pin goes completely dead --
     zero fan-out anywhere in the design, only the inserted JTAG network can still set it --
     while a STATUS port's original pin keeps working exactly as before (the SIB only taps
-    it, non-destructively). See cli-reference.md's wrap-test-access section for the
-    user-facing statement of this; this test is what keeps it true.
+    it, non-destructively). See test-access.md for the user-facing statement of this;
+    this test is what keeps it true.
 
     Two structural facts, both about warptap's own primitive library rather than about any
     Yosys-assigned internal wire name (which could shift with formatting/version and would

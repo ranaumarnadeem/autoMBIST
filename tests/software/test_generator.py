@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +53,26 @@ def base_config() -> dict[str, object]:
 
 def _write_yaml(path: Path, content: dict[str, object]) -> None:
     path.write_text(yaml.safe_dump(content, sort_keys=False), encoding="utf-8")
+
+
+needs_yosys = pytest.mark.skipif(shutil.which("yosys") is None,
+                                 reason="generate reads the wrapper's ports with yosys")
+
+
+def _cli_generate(tmp_path: Path, config: dict[str, object], *extra: str, algo: str = "march-c"):
+    """`autombist generate mbist.yml` for the spec convert makes of ``config``.
+    Returns (CLI result, the controller's module directory)."""
+    from autombist.spec import convert_config
+
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(config, algo), encoding="utf-8")
+    outdir = tmp_path / "out"
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(outdir), *extra])
+    return result, outdir / "controllers" / "mbist" / str(config["memory_name"])
+
+
+def _wrapper_text(module_outdir: Path) -> str:
+    return (module_outdir / f"{module_outdir.name}_mbist.v").read_text(encoding="utf-8")
 
 
 def test_generate_wrapper_and_package_rtl(tmp_path: Path, base_config: dict[str, object]) -> None:
@@ -322,7 +343,7 @@ def test_shell_help_does_not_let_rich_markup_eat_the_tcl_command_examples() -> N
     assert result.exit_code == 0
     output = _plain(result.output)
     assert "set cov [simulate -out out]" in output
-    assert "puts [generate -config config.yml -out out]" in output
+    assert "puts [generate mbist.yml -out out]" in output
 
 
 def test_cli_version() -> None:
@@ -332,53 +353,38 @@ def test_cli_version() -> None:
     assert __version__ in result.output
 
 
-def test_cli_generate_uses_local_config_yaml(tmp_path: Path, base_config: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
-    monkeypatch.chdir(tmp_path)
+def test_cli_generate_needs_a_spec() -> None:
+    result = runner.invoke(app, ["generate"])
 
-    result = runner.invoke(app, ["generate", "--out", str(outdir)])
-
-    assert result.exit_code == 0
-    assert (outdir / "sram_1rw" / "sram_1rw_mbist.v").exists()
+    assert result.exit_code == 2
+    assert "SPEC" in _plain(result.output)
 
 
-def test_cli_generate_errors_without_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    result = runner.invoke(app, ["generate", "--out", str(tmp_path / "out")])
+def test_cli_generate_errors_on_a_missing_spec(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["generate", str(tmp_path / "mbist.yml"), "--out", str(tmp_path / "out")])
 
     assert result.exit_code == 1
-    assert "autombist: Config file not found" in result.output  # one line, not a traceback (#59)
+    assert "autombist:" in result.output  # one line, not a traceback (#59)
     assert not isinstance(result.exception, FileNotFoundError)
 
 
+@needs_yosys
 def test_cli_generate_defaults(tmp_path: Path, base_config: dict[str, object]) -> None:
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    result, module_outdir = _cli_generate(tmp_path, base_config)
 
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(outdir)])
-
-    assert result.exit_code == 0
-    assert (outdir / "sram_1rw" / "sram_1rw_mbist.v").exists()
+    assert result.exit_code == 0, result.output
+    assert "march_c_top" in _wrapper_text(module_outdir)
+    assert (tmp_path / "out" / "jtag.yml").exists()
 
 
+@needs_yosys
 def test_cli_generate_test_mode(tmp_path: Path, base_config: dict[str, object]) -> None:
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    result, _ = _cli_generate(tmp_path, base_config, "--test", "--faults", "8", "--seed", "9")
 
-    result = runner.invoke(
-        app,
-        ["generate", "--config", str(config_path), "--out", str(outdir), "--test", "--faults", "8", "--seed", "9"],
-    )
-
-    assert result.exit_code == 0
-    module_outdir = outdir / "sram_1rw"
-    assert (module_outdir / "Makefile").exists()
-    assert (module_outdir / "faults" / "sa0_faults.hex").exists()
+    assert result.exit_code == 0, result.output
+    fault_outdir = tmp_path / "out" / "faults" / "mbist" / "sram_1rw"
+    assert (fault_outdir / "Makefile").exists()
+    assert (fault_outdir / "faults" / "sa0_faults.hex").exists()
 
 
 def test_cli_simulate_reports_summary(
@@ -522,29 +528,16 @@ def test_invalid_fault_type_raises(tmp_path: Path, base_config: dict[str, object
         )
 
 
+@needs_yosys
 def test_cli_transition_fault_flags(tmp_path: Path, base_config: dict[str, object]) -> None:
     """Verify CLI accepts transition fault type and pulse width flags."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    result, _ = _cli_generate(tmp_path, base_config, "--test", "--fault-type", "transition-up",
+                              "--pulse-width-ns", "3", algo="march-raw")
 
-    result = runner.invoke(
-        app,
-        [
-            "generate",
-            "--config", str(config_path),
-            "--out", str(outdir),
-            "--test",
-            "--fault-type", "transition-up",
-            "--pulse-width-ns", "3",
-            "--algo", "march-raw",
-        ],
-    )
-
-    assert result.exit_code == 0
-    module_outdir = outdir / "sram_1rw"
+    assert result.exit_code == 0, result.output
+    module_outdir = tmp_path / "out" / "faults" / "mbist" / "sram_1rw"
     assert (module_outdir / "faults" / "tf_up_faults.hex").exists()
-    assert (module_outdir / "sram_1rw_mbist.v").read_text(encoding="utf-8").count("march_raw_top") == 1
+    assert _wrapper_text(module_outdir).count("march_raw_top") == 1
 
 
 def test_transition_fault_files_have_expected_depth_and_width(
@@ -574,88 +567,40 @@ def test_transition_fault_files_have_expected_depth_and_width(
     assert all(len(line) == expected_hex_width for line in tf_lines)
 
 
+@needs_yosys
 def test_cli_march_raw_algo_accepted(tmp_path: Path, base_config: dict[str, object]) -> None:
-    """Verify CLI accepts march-raw algorithm selection."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    """Verify a spec's controller can name march-raw as its test."""
+    result, module_outdir = _cli_generate(tmp_path, base_config, algo="march-raw")
 
-    result = runner.invoke(
-        app,
-        [
-            "generate",
-            "--config", str(config_path),
-            "--out", str(outdir),
-            "--algo", "march-raw",
-        ],
-    )
-
-    assert result.exit_code == 0
-    wrapper_text = (outdir / "sram_1rw" / "sram_1rw_mbist.v").read_text(encoding="utf-8")
-    assert "march_raw_top" in wrapper_text
+    assert result.exit_code == 0, result.output
+    assert "march_raw_top" in _wrapper_text(module_outdir)
 
 
+@needs_yosys
 def test_cli_march_x_algo_accepted(tmp_path: Path, base_config: dict[str, object]) -> None:
-    """Verify CLI accepts march-x algorithm selection (Workstream B1)."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    """Verify a spec's controller can name march-x as its test."""
+    result, module_outdir = _cli_generate(tmp_path, base_config, algo="march-x")
 
-    result = runner.invoke(
-        app,
-        [
-            "generate",
-            "--config", str(config_path),
-            "--out", str(outdir),
-            "--algo", "march-x",
-        ],
-    )
-
-    assert result.exit_code == 0
-    wrapper_text = (outdir / "sram_1rw" / "sram_1rw_mbist.v").read_text(encoding="utf-8")
-    assert "march_x_top" in wrapper_text
+    assert result.exit_code == 0, result.output
+    assert "march_x_top" in _wrapper_text(module_outdir)
 
 
+@needs_yosys
 def test_cli_mats_plus_algo_accepted(tmp_path: Path, base_config: dict[str, object]) -> None:
-    """Verify CLI accepts mats-plus algorithm selection (Workstream B1)."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    """Verify a spec's controller can name mats-plus as its test."""
+    result, module_outdir = _cli_generate(tmp_path, base_config, algo="mats-plus")
 
-    result = runner.invoke(
-        app,
-        [
-            "generate",
-            "--config", str(config_path),
-            "--out", str(outdir),
-            "--algo", "mats-plus",
-        ],
-    )
-
-    assert result.exit_code == 0
-    wrapper_text = (outdir / "sram_1rw" / "sram_1rw_mbist.v").read_text(encoding="utf-8")
-    assert "mats_plus_top" in wrapper_text
+    assert result.exit_code == 0, result.output
+    assert "mats_plus_top" in _wrapper_text(module_outdir)
 
 
+@needs_yosys
 def test_cli_checkerboard_algo_accepted(tmp_path: Path, base_config: dict[str, object]) -> None:
-    """Verify CLI accepts checkerboard algorithm selection (RTL wrapper-generation path)."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    """Verify a spec's controller can name checkerboard as its test."""
+    result, module_outdir = _cli_generate(tmp_path, base_config, algo="checkerboard")
 
-    result = runner.invoke(
-        app,
-        [
-            "generate",
-            "--config", str(config_path),
-            "--out", str(outdir),
-            "--algo", "checkerboard",
-        ],
-    )
-
-    assert result.exit_code == 0
-    wrapper_text = (outdir / "sram_1rw" / "sram_1rw_mbist.v").read_text(encoding="utf-8")
-    assert "checkerboard_top" in wrapper_text
+    assert result.exit_code == 0, result.output
+    assert "checkerboard_top" in _wrapper_text(module_outdir)
 
 
 def test_invalid_algo_raises(tmp_path: Path, base_config: dict[str, object]) -> None:
@@ -715,7 +660,8 @@ def test_cli_init_creates_scaffold_files(tmp_path: Path) -> None:
     result = runner.invoke(app, ["init", "--out", str(outdir)])
 
     assert result.exit_code == 0
-    assert (outdir / "config.yml").exists()
+    assert (outdir / "mbist.yml").exists()
+    assert not (outdir / "config.yml").exists()
     assert (outdir / "openram.yml").exists()
     assert (outdir / "Makefile").exists()
 
@@ -724,67 +670,10 @@ def test_cli_init_creates_scaffold_files(tmp_path: Path) -> None:
     assert openram_cfg["word_size"] == 32
 
 
-def test_wrap_test_access_config_and_legacy_flags_conflict(tmp_path: Path) -> None:
-    """--config derives the flags itself -- passing both is ambiguous, so it's a hard
-    error rather than silently picking one source, matching this repo's own
-    never-silently-accept-ambiguous-input style. Fails before touching warptap at all
-    (no warptap needed to run this test)."""
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(
-        yaml.safe_dump({"addr_width": 4, "wrapper_module_name": "x"}), encoding="utf-8",
-    )
-    source = tmp_path / "x.v"
-    source.write_text("module x(); endmodule\n", encoding="utf-8")
-
-    result = runner.invoke(
-        app,
-        [
-            "wrap-test-access",
-            "--source", str(source), "--top", "x",
-            "--config", str(config_path), "--onchip-selfrepair",
-        ],
-    )
-    assert result.exit_code == 1
-    assert "--config already derives" in _plain(result.output)
-
-
-def test_wrap_test_access_config_top_mismatch_errors(tmp_path: Path) -> None:
-    """A --config snapshot whose wrapper_module_name disagrees with --top is almost
-    certainly sources/config from two different generate runs -- caught with a clear
-    message before any Yosys/warptap work, not a confusing failure deep inside
-    insertion. Also doesn't need warptap installed."""
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(
-        yaml.safe_dump({"addr_width": 4, "wrapper_module_name": "other_module"}), encoding="utf-8",
-    )
-    source = tmp_path / "x.v"
-    source.write_text("module x(); endmodule\n", encoding="utf-8")
-
-    result = runner.invoke(
-        app,
-        ["wrap-test-access", "--source", str(source), "--top", "x", "--config", str(config_path)],
-    )
-    assert result.exit_code == 1
-    assert "does not match" in _plain(result.output)
-    assert "other_module" in _plain(result.output)
-
-
-def test_wrap_test_access_needs_sources_or_a_manifest() -> None:
-    result = runner.invoke(app, ["wrap-test-access"])
-    assert result.exit_code == 1
-    assert "--source and --top are required unless --manifest is given" in _plain(result.output)
-
-
-def test_wrap_test_access_manifest_dir_without_a_manifest_errors(tmp_path: Path) -> None:
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(tmp_path)])
-    assert result.exit_code == 1
-    assert "generate --emit-manifest" in _plain(result.output)
-
-
 def test_cli_init_refuses_overwrite_without_force(tmp_path: Path) -> None:
     outdir = tmp_path / "starter"
     outdir.mkdir(parents=True)
-    (outdir / "config.yml").write_text("memory_name: keep_me\n", encoding="utf-8")
+    (outdir / "mbist.yml").write_text("name: keep_me\n", encoding="utf-8")
 
     result = runner.invoke(app, ["init", "--out", str(outdir)])
     assert result.exit_code == 1
@@ -794,12 +683,12 @@ def test_cli_init_refuses_overwrite_without_force(tmp_path: Path) -> None:
 def test_cli_init_overwrites_with_force(tmp_path: Path) -> None:
     outdir = tmp_path / "starter"
     outdir.mkdir(parents=True)
-    (outdir / "config.yml").write_text("memory_name: keep_me\n", encoding="utf-8")
+    (outdir / "mbist.yml").write_text("name: keep_me\n", encoding="utf-8")
 
     result = runner.invoke(app, ["init", "--out", str(outdir), "--force"])
     assert result.exit_code == 0
-    rendered = yaml.safe_load((outdir / "config.yml").read_text(encoding="utf-8"))
-    assert rendered["memory_name"] == "sram_1rw"
+    rendered = yaml.safe_load((outdir / "mbist.yml").read_text(encoding="utf-8"))
+    assert "sram_1rw" in rendered["memories"]
 
 
 def test_cli_ram_synth_uses_config_file(
@@ -1053,16 +942,20 @@ def test_cli_grade_controller_faultflow_error_exits_1(
     assert "autombist: boom" in result.output
 
 
+@needs_yosys
 def test_cli_run_with_faultflow_flag_invokes_grading(
     tmp_path: Path, base_config: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The 'run --faultflow' path: generate + fake-simulate + fake controller grading."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    from autombist.spec import convert_config
 
-    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None) -> None:
-        return None
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(base_config), encoding="utf-8")
+    outdir = tmp_path / "out"
+
+    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None,
+                      **kwargs):
+        return {"status": "pass"}, True
 
     fake_coverage = {
         "coverage_percent": 91.0,
@@ -1080,7 +973,7 @@ def test_cli_run_with_faultflow_flag_invokes_grading(
 
     result = runner.invoke(
         app,
-        ["run", "--config", str(config_path), "--out", str(outdir), "--faultflow"],
+        ["run", str(spec), "--out", str(outdir), "--faultflow"],
     )
 
     assert result.exit_code == 0
@@ -1088,6 +981,7 @@ def test_cli_run_with_faultflow_flag_invokes_grading(
     assert "9/10" in result.output
 
 
+@needs_yosys
 def test_cli_run_faultflow_json_keeps_stdout_as_pure_json(
     tmp_path: Path, base_config: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1097,15 +991,15 @@ def test_cli_run_faultflow_json_keeps_stdout_as_pure_json(
     non-faultflow case."""
     import json as json_module
 
-    import typer
+    from autombist.spec import convert_config
 
-    config_path = tmp_path / "config.yml"
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(base_config), encoding="utf-8")
     outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
 
-    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None) -> None:
-        if json_output:
-            typer.echo(json_module.dumps({"status": "pass"}))
+    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None,
+                      **kwargs):
+        return {"status": "pass"}, True
 
     def fake_run_controller_grading(module_outdir: Path, opts, *, run: bool = True):
         return {"coverage_percent": 91.0, "detected": 9, "denominator": 10, "excluded_blackbox": 0}
@@ -1115,27 +1009,31 @@ def test_cli_run_faultflow_json_keeps_stdout_as_pure_json(
 
     result = runner.invoke(
         app,
-        ["run", "--config", str(config_path), "--out", str(outdir), "--faultflow", "--json"],
+        ["run", str(spec), "--out", str(outdir), "--faultflow", "--json"],
     )
 
     assert result.exit_code == 0
     payload = json_module.loads(result.output)
-    assert payload == {"status": "pass"}
+    assert payload == {"mbist": {"status": "pass"}}
     assert "Controller structural coverage" not in result.output
 
 
+@needs_yosys
 def test_cli_run_faultflow_quiet_suppresses_coverage_echo(
     tmp_path: Path, base_config: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """'-q run --faultflow': -q's 'suppress routine status lines' contract
     must cover the FaultFlow coverage echo too, not just generate/simulate's
     own status lines."""
-    config_path = tmp_path / "config.yml"
-    outdir = tmp_path / "out"
-    _write_yaml(config_path, base_config)
+    from autombist.spec import convert_config
 
-    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None) -> None:
-        return None
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(base_config), encoding="utf-8")
+    outdir = tmp_path / "out"
+
+    def fake_simulate(module_outdir: Path, verbose: bool, min_coverage=None, json_output=False, memory_model=None,
+                      **kwargs):
+        return {"status": "pass"}, True
 
     def fake_run_controller_grading(module_outdir: Path, opts, *, run: bool = True):
         return {"coverage_percent": 91.0, "detected": 9, "denominator": 10, "excluded_blackbox": 0}
@@ -1145,7 +1043,7 @@ def test_cli_run_faultflow_quiet_suppresses_coverage_echo(
 
     result = runner.invoke(
         app,
-        ["-q", "run", "--config", str(config_path), "--out", str(outdir), "--faultflow"],
+        ["-q", "run", str(spec), "--out", str(outdir), "--faultflow"],
     )
 
     assert result.exit_code == 0

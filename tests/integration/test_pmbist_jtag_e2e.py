@@ -1,5 +1,6 @@
-"""Loading a program over JTAG: ``wrap-test-access --program`` on a
-programmable wrapper, played through the TAP by the generated testbench.
+"""Loading a program over JTAG: a programmable controller from ``generate
+mbist.yml``, ``add_jtag`` for the default run, and ``patterns test.yml`` with
+another test loaded, played through the TAP by the generated testbench.
 
 The control that shows the program is really loaded: a run loop long enough
 for the default (March C-) but not for the loaded March SS fails the
@@ -10,6 +11,7 @@ Skips without warptap, Yosys or Icarus Verilog, like test_jtag_bist_e2e.py.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shutil
 import subprocess
@@ -21,6 +23,7 @@ from typer.testing import CliRunner
 
 from autombist import pmbist
 from autombist.cli import app
+from autombist.spec import convert_config
 from autombist.testbench import bist_cycle_bound, cycle_bound
 
 pytestmark = pytest.mark.skipif(
@@ -31,23 +34,41 @@ pytestmark = pytest.mark.skipif(
 
 runner = CliRunner()
 HW = Path(__file__).resolve().parents[1] / "hardware"
+TOP = "pj_ctrl"
 P1 = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}
 BASE = {"memory_name": "sram_1rw", "wrapper_module_name": "pj_ctrl", "addr_width": 3,
         "data_width": 4, "we_active_low": True, "ports": P1,
         "programmable": {"max_elements": 6, "max_ops": 5, "pause_bits": 8}}
 
 
-def _wrap(tmp_path: Path, *extra: str) -> tuple[Path, dict, str]:
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(BASE, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest", "--algo", "march-c"])
+def _generate(tmp_path: Path, config: dict = BASE) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(config, "march-c", name=TOP), encoding="utf-8")
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / BASE["memory_name"]
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl", *extra])
+    return out
+
+
+def _snapshot(out: Path) -> dict:
+    build = json.loads((out / "build.json").read_text(encoding="utf-8"))
+    return yaml.safe_load((out / build["controllers"][0]["config"]).read_text(encoding="utf-8"))
+
+
+def _wrap(tmp_path: Path, config: dict = BASE) -> tuple[Path, Path, dict]:
+    """generate + add_jtag; returns (out, out/jtag, the controller's snapshot)."""
+    out = _generate(tmp_path, config)
+    result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert result.exit_code == 0, result.output
-    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
-    return module_outdir / "test-access", snapshot, result.output
+    return out, out / "jtag", _snapshot(out)
+
+
+def _patterns(out: Path, entry: dict):
+    test = out / "test.yml"
+    test.write_text(yaml.safe_dump({"chip": "jtag/chip.json", "controllers": {"mbist": entry}}, sort_keys=False),
+                    encoding="utf-8")
+    return runner.invoke(app, ["patterns", str(test)])
 
 
 def _run(access: Path, *models: Path) -> subprocess.CompletedProcess[str]:
@@ -62,23 +83,60 @@ def _stuck(tmp_path: Path) -> Path:
     return stuck
 
 
+def _render_with_run_loop(out: Path, run_cycles: int, program: str | None, dest: Path) -> None:
+    """add_jtag's network and run procedure with a run loop of ``run_cycles``,
+    loading ``program`` first when given. Nothing in the spec flow sets the run
+    loop (wrap-test-access --bist-cycles did), so the engine is called directly."""
+    from autombist.jtag_bist import (
+        DEFAULT_STIL_CLK_PERIOD_NS,
+        ControllerRun,
+        StilTiming,
+        program_load,
+        render_jtag_bist,
+        schedule_steps,
+        write_jtag_bist,
+    )
+    from autombist.jtag_flow import _idle_high, insert, load_jtag_spec
+    from autombist.testaccess import network_access
+
+    settings = load_jtag_spec(out / "jtag.yml")
+    inserted = insert(settings)
+    top = settings.top
+    load = None
+    if program is not None:
+        load, _ = program_load(_snapshot(out), program)
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / f"{top}_test_access.v").write_text(inserted.verilog, encoding="utf-8")
+    rendered = render_jtag_bist(
+        dest, top=top, graph=inserted.graph, root=inserted.root, wrapped_verilog=inserted.verilog,
+        wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
+        icl_file=f"{top}_test_access.icl", access=network_access(settings.access_instruction),
+        bsdl_file=f"{top}_test_access.bsd",
+        stil=StilTiming(tck_period_ns=100.0, clk_period_ns=DEFAULT_STIL_CLK_PERIOD_NS),
+        steps=schedule_steps([[ControllerRun("mbist_", run_cycles, load)]]), idle_high=_idle_high(settings),
+        tool="add_jtag", memory_label="the memory's model",
+    )
+    write_jtag_bist(rendered)
+
+
 def test_default_program_runs_without_a_load(tmp_path: Path) -> None:
-    access, snapshot, _ = _wrap(tmp_path)
-    top = BASE["wrapper_module_name"]
-    pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
+    _, access, _ = _wrap(tmp_path)
+    pdl = (access / f"{TOP}_run_mbist.pdl").read_text(encoding="utf-8")
     assert "prog_data" not in pdl
-    icl = (access / f"{top}_test_access.icl").read_text(encoding="utf-8")
+    icl = (access / f"{TOP}_test_access.icl").read_text(encoding="utf-8")
     for name in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles", "bist_pausing"):
-        assert name in icl
+        assert f"mbist_{name}" in icl
     run = _run(access, HW / "sram_1rw.v")
     assert run.returncode == 0, run.stdout + run.stderr
     assert "MBIST RESULT: PASS" in run.stdout
 
 
 def test_loaded_program_passes_and_catches_a_stuck_bit(tmp_path: Path) -> None:
-    access, snapshot, _ = _wrap(tmp_path, "--program", "march_ss", "--background", "5")
-    top = BASE["wrapper_module_name"]
-    pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
+    out, _, _ = _wrap(tmp_path)
+    result = _patterns(out, {"test": "march-ss", "background": 5})
+    assert result.exit_code == 0, result.output
+    patterns = out / "patterns" / "test"
+    pdl = (patterns / f"{TOP}_run_mbist.pdl").read_text(encoding="utf-8")
     fmt = pmbist.ProgramFormat(max_elements=6, max_ops=5)
     word = pmbist.encode_program(pmbist.load_program("march_ss"), fmt)
     assert re.search(rf"iWrite \S*prog_data\.DR 0b{format(word, f'0{fmt.width}b')}\n", pdl)
@@ -86,43 +144,35 @@ def test_loaded_program_passes_and_catches_a_stuck_bit(tmp_path: Path) -> None:
     cycles = pmbist.program_cycles(pmbist.load_program("march_ss"), 3)
     assert f"iRunLoop {cycle_bound(cycles)} -sck clk" in pdl
 
-    good = _run(access, HW / "sram_1rw.v")
-    stuck = _run(access, _stuck(tmp_path))
+    good = _run(patterns, HW / "sram_1rw.v")
+    stuck = _run(patterns, _stuck(tmp_path))
     assert good.returncode == 0, good.stdout + good.stderr
     assert "MBIST RESULT: PASS" in good.stdout
     assert stuck.returncode != 0
-    assert "TDO did not read back bist_fail = 0" in stuck.stdout + stuck.stderr
+    assert "TDO did not read back mbist_bist_fail = 0" in stuck.stdout + stuck.stderr
 
 
 def test_the_load_really_changes_the_algorithm(tmp_path: Path) -> None:
     """A run loop sized for March C- passes the default and fails the loaded
     March SS on bist_done: the BIST ran the longer program."""
-    plain_dir = tmp_path / "plain"
-    plain_dir.mkdir()
-    _, snapshot, _ = _wrap(plain_dir)
-    loop = str(bist_cycle_bound(snapshot))
-    assert pmbist.program_cycles(pmbist.load_program("march_ss"), 3) > int(loop)
+    out = _generate(tmp_path)
+    loop = bist_cycle_bound(_snapshot(out))
+    assert pmbist.program_cycles(pmbist.load_program("march_ss"), 3) > loop
 
-    default_dir = tmp_path / "default"
-    default_dir.mkdir()
-    access, _, _ = _wrap(default_dir, "--bist-cycles", loop)
-    assert _run(access, HW / "sram_1rw.v").returncode == 0
+    _render_with_run_loop(out, loop, None, tmp_path / "default")
+    default = _run(tmp_path / "default", HW / "sram_1rw.v")
+    assert default.returncode == 0, default.stdout + default.stderr
 
-    loaded_dir = tmp_path / "loaded"
-    loaded_dir.mkdir()
-    access, _, _ = _wrap(loaded_dir, "--program", "march_ss", "--bist-cycles", loop)
-    run = _run(access, HW / "sram_1rw.v")
+    _render_with_run_loop(out, loop, "march_ss", tmp_path / "loaded")
+    assert "prog_data" in (tmp_path / "loaded" / f"{TOP}_run_mbist.pdl").read_text(encoding="utf-8")
+    run = _run(tmp_path / "loaded", HW / "sram_1rw.v")
     assert run.returncode != 0
-    assert "TDO did not read back bist_done = 1" in run.stdout + run.stderr
+    assert "TDO did not read back mbist_bist_done = 1" in run.stdout + run.stderr
 
 
-def test_program_options_need_a_programmable_wrapper(tmp_path: Path) -> None:
+def test_a_program_needs_a_programmable_controller(tmp_path: Path) -> None:
     config = {key: value for key, value in BASE.items() if key != "programmable"}
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    assert runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(tmp_path / "out"),
-                               "--emit-manifest"]).exit_code == 0
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(tmp_path / "out" / "sram_1rw"),
-                                 "--program", "march_ss"])
+    out, _, _ = _wrap(tmp_path, config)
+    result = _patterns(out, {"test": "march-ss"})
     assert result.exit_code != 0
-    assert "programmable wrapper" in result.output
+    assert "mbist is not programmable" in result.output

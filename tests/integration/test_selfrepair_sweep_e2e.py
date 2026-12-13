@@ -39,6 +39,20 @@ def _config(tmp_path: Path, addr_width: int, data_width: int) -> Path:
     return path
 
 
+def _spec(tmp_path: Path, addr_width: int, data_width: int) -> Path:
+    """The same memory as _config, as the mbist.yml the yield-sweep command reads."""
+    path = tmp_path / "mbist.yml"
+    path.write_text(yaml.safe_dump({
+        "name": "top",
+        "memories": {"ram0": {
+            "module": "sram_sweep", "addr_width": addr_width, "data_width": data_width, "we_active_low": True,
+            "ports": {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "web0", "csb": "csb0"},
+        }},
+        "controllers": {"mbist1": {"memories": ["ram0"], "test": "march-c"}},
+    }, sort_keys=False), encoding="utf-8")
+    return path
+
+
 def test_one_defect_is_repaired_with_a_spare_row_and_the_build_is_reused(tmp_path: Path) -> None:
     engine = SelfRepairEngine(_config(tmp_path, 2, 4), tmp_path / "work", num_spare_rows=2)
     first = engine.run_stuck({(3, 1): 1})
@@ -93,7 +107,7 @@ def test_more_faulty_rows_than_log_entries_overflow_the_diagnosis_log(tmp_path: 
 def test_a_cli_sweep_with_defects_in_the_spares(tmp_path: Path) -> None:
     out = tmp_path / "out"
     result = CliRunner().invoke(app, [
-        "yield-sweep", "--config", str(_config(tmp_path, 3, 4)), "--out", str(out),
+        "yield-sweep", str(_spec(tmp_path, 3, 4)), "--out", str(out),
         "--faults", "1..2", "--trials", "2", "--spare-rows", "2", "--spare-cols", "1",
         "--self-repair", "--expose-spares", "--json",
     ])

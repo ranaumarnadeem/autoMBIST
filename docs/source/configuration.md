@@ -1,41 +1,63 @@
 # Configuration reference
 
-Every key `generate` and `run` read from `config.yml`, with its type,
-default and validation rule. For how to use them, follow the guide links:
-{doc}`configuring`, {doc}`redundancy`, {doc}`multi-port-guide`,
-{doc}`shared-bus`.
+Every key of the MBIST spec, `mbist.yml`, that `generate`, `run` and
+`yield-sweep` read, with its type, default and validation rule. For how to use
+them, follow the guide links: {doc}`spec-flow`, {doc}`configuring`,
+{doc}`redundancy`, {doc}`multi-port-guide`, {doc}`shared-bus`,
+{doc}`programmable`. The keys of `jtag.yml` and `test.yml` are in
+{doc}`spec-flow` and {doc}`cli-reference`.
+
+```yaml
+name: chip_mbist
+memories:
+  ram0: { model: macros/sky130_sram_32b256w.v, read_latency: 0, tie: { wmask0: all-ones } }
+  ram1: { model: macros/sky130_sram_32b256w.v, read_latency: 0, tie: { wmask0: all-ones } }
+controllers:
+  mbist1:
+    memories: [ram0, ram1]
+    test: march-c
+    repair: { num_spare_rows: 1, words_per_row: 4, onchip_selfrepair: true }
+```
 
 ## Top-level keys
 
-| Key | Type | Default | Rule | Guide |
-|---|---|---|---|---|
-| `memory_name` | string | required | non-empty; the memory's module name. Under `topology: shared-bus`, the module every memory instantiates | {doc}`configuring` |
-| `wrapper_module_name` | string | required | non-empty; the wrapper's module name | {doc}`configuring` |
-| `addr_width` | integer | required | at least 1; logical address width, spares excluded | {doc}`configuring` |
-| `data_width` | integer | required | at least 1; logical word width, spares excluded | {doc}`configuring` |
-| `we_active_low` | boolean | required | `true` if the memory writes while `we` is low | {doc}`configuring` |
-| `ports` | mapping | required | flat or named form, see [ports](#ports) | {doc}`configuring` |
-| `read_latency` | integer | `1` | at least 0; cycles from read issue to sampling `dout` | {doc}`configuring` |
-| `memory_has_fixed_geometry` | boolean | `false` | `true`: instantiate the memory without a parameter block | {doc}`configuring` |
-| `topology` | string | `dedicated` | `dedicated` or `shared-bus` | {doc}`shared-bus` |
-| `memories` | list | none | only with `topology: shared-bus`, where it is required; see [memories](#memories) | {doc}`shared-bus` |
-| `redundancy` | mapping | none | see [redundancy](#redundancy) | {doc}`redundancy` |
-| `repair_ports` | list | none | see [repair_ports](#repair_ports) | {doc}`redundancy` |
-| `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
+| Key | Type | Default | Rule |
+|---|---|---|---|
+| `name` | string | `mbist_top` | a Verilog identifier; the MBIST top's module name, and the prefix of every wrapper's module name (`<name>_<controller>`) |
+| `memories` | mapping | required | at least one memory; each key is a Verilog identifier, see [memories](#memories) |
+| `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
 
 Rules for the whole file:
 
-- An unknown key is refused, with a suggestion when one is close.
-- A duplicate key is refused.
-- Every key must be a string. YAML reads unquoted `on`, `off`, `yes`, `no`
-  and numbers as other types; quote such keys.
-- `algo` and `fault_type` are not config keys. Pass `--algo` and
-  `--fault-type`. A config that sets either to a value different from the
-  option is refused.
-- The `config.yml` snapshot `generate` writes into the output directory also
-  carries generated keys (`normalized_ports`, `algo_dir`, run options and
-  more). They are accepted when a snapshot is passed back as `--config`, and
-  are described in {doc}`reports`.
+- An unknown key is refused, with a suggestion when one is close. The same
+  holds in every block below.
+- Every memory is tested by exactly one controller.
+- `algo`, `fault_type`, `topology` and `repair_ports` are not spec keys. The
+  test is a controller's `test:`; the fault type is `generate --fault-type`;
+  a controller with several memories is a shared bus; the repair pins follow
+  from `repair:`.
+
+## memories
+
+Each memory names its Verilog model, or gives its pins and size by hand.
+Anything written next to `model:` wins over what the model says.
+
+| Key | Type | Default | Rule | Guide |
+|---|---|---|---|---|
+| `model` | path | none | the memory's Verilog model, relative to `mbist.yml`. Read with Yosys for the module, pins, size and write-enable polarity. Without it, give `ports`, `addr_width`, `data_width` and `we_active_low` | {doc}`spec-flow` |
+| `module` | string | the model's module; without a model, the memory's name | the memory's module name; needed when the model file holds several modules | {doc}`spec-flow` |
+| `ports` | mapping | read from the model | flat or named form, see [ports](#ports) | {doc}`configuring` |
+| `addr_width` | integer | read from the model | at least 1; logical address width, spares excluded | {doc}`configuring` |
+| `data_width` | integer | read from the model | at least 1; logical word width, spares excluded | {doc}`configuring` |
+| `we_active_low` | boolean | from the pin name (`web0` is active low) | `true` if the memory writes while `we` is low. Required when the pin name doesn't say (`we0`) | {doc}`configuring` |
+| `read_latency` | integer | `1` | at least 0; cycles from read issue to sampling `dout` | {doc}`configuring` |
+| `memory_has_fixed_geometry` | boolean | `true` with a model, unless `addr_width` or `data_width` is written over it; `false` without a model | `true`: instantiate the memory without a parameter block | {doc}`configuring` |
+| `tie` | mapping | none | pin name to `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`. Every model pin with no MBIST role (a write mask) must be tied; only such pins can be | {doc}`spec-flow` |
+
+The model's pins are found by name: `clk0`, `csb0`, `web0` (or `we0`),
+`addr0`, `din0`, `dout0`, `spare_wen0`, and the same with `1` for a second
+port. An OpenRAM model's header gives the memory's logical size even when its
+pins are wider for spare rows and columns.
 
 ## ports
 
@@ -75,9 +97,9 @@ Keys other than `type` and the type's roles are ignored.
 
 - A pin name may play one role only across all ports (the same pin as `clk`
   on two ports is allowed; as `clk` on one and `we` on the other is not).
-- The port count must fit `--algo` (checked at `generate`):
+- The port count must fit the controller's test (checked at `generate`):
 
-| `--algo` | Ports |
+| `test` | Ports |
 |---|---|
 | `march-c`, `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard` | exactly 1, any type |
 | `march-1r1w` | one `r` and one `w` |
@@ -85,25 +107,26 @@ Keys other than `type` and the type's roles are ignored.
 
 Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 
-## memories
+## controllers
 
-Required with `topology: shared-bus`, refused otherwise.
+| Key | Type | Default | Rule | Guide |
+|---|---|---|---|---|
+| `memories` | list | required | at least one memory from `memories:`, none twice. Several memories make a shared bus: they are tested one after another and must have the same module, size, pins and ties | {doc}`shared-bus` |
+| `test` | string | `march-1r1w` for an `r` + `w` memory, `march-2rw` for two `rw` ports, else `march-c` | a built-in test: `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`, `march-c-plus` | {doc}`configuring` |
+| `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
+| `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
 
-| Key | Type | Default | Rule |
-|---|---|---|---|
-| `memories` | list of mappings | required | at least 2 entries |
-| `memories[].name` | string | required | a Verilog identifier, unique in the list; names the instance `u_mem_<name>` and the per-memory ports |
+A controller's memories are instantiated in its wrapper as `u_sram` (one
+memory) or `u_mem_<memory>` (several).
 
-Guide: {doc}`shared-bus`.
-
-## redundancy
+## repair
 
 | Key | Type | Default | Rule | Guide section |
 |---|---|---|---|---|
 | `num_spare_rows` | integer | `0` | at least 1 when the block is present | [The redundancy block](redundancy.md#the-redundancy-block) |
 | `num_spare_cols` | integer | `0` | 0 to `data_width` | [Tester-driven column repair](redundancy.md#tester-driven-column-repair) |
 | `words_per_row` | integer | `1` | a power of two; `num_spare_rows * words_per_row` at most `2**addr_width` | [Column-muxed memories](redundancy.md#column-muxed-memories-words_per_row) |
-| `onchip_selfrepair` | boolean | `false` | not with `repair_ports` | [On-chip self-repair](redundancy.md#on-chip-self-repair) |
+| `onchip_selfrepair` | boolean | `false` | without it, the repair is driven by the tester through repair pins | [On-chip self-repair](redundancy.md#on-chip-self-repair) |
 | `onchip_col_repair` | boolean | `false` | needs `onchip_selfrepair` and `num_spare_cols` above 0 | [On-chip column repair](redundancy.md#on-chip-column-repair) |
 | `onchip_analyzer` | string | `greedy` | `greedy` or `deferred`; `deferred` needs `onchip_col_repair` | [Analyzer modes](redundancy.md#analyzer-modes-onchip_analyzer) |
 | `onchip_spare_retry` | boolean | `false` | needs `onchip_selfrepair` | [Retiring a faulty spare](redundancy.md#retiring-a-faulty-spare-onchip_spare_retry) |
@@ -111,48 +134,30 @@ Guide: {doc}`shared-bus`.
 | `num_diagnosis_entries` | integer | `0` | at least 1 when `onchip_diagnosis` is true | [On-chip diagnosis log](redundancy.md#on-chip-diagnosis-log-onchip_diagnosis) |
 | `onchip_repair_persistence` | boolean | `false` | needs `onchip_selfrepair` | [Persisting the repair](redundancy.md#persisting-the-repair-onchip_repair_persistence) |
 
-An unknown key in the block is refused with a suggestion.
+These are the keys of the generator's `redundancy:` block; the generated
+`config.yml` snapshot shows them under that name. Rules across keys:
 
-Rules across keys:
-
-- The block needs `repair_ports` or `onchip_selfrepair: true`, not both.
 - `num_spare_cols` above 0 needs the `spare_wen` role on the memory's port.
   On a `march-2rw` memory it is needed on both `rw` ports; on `march-1r1w`,
   on the `w` port.
 - `num_spare_cols` above 0 with `onchip_selfrepair: true` needs
   `onchip_col_repair: true`.
-- A two-port memory takes a `redundancy:` block only with the port shape of
+- A two-port memory takes `repair:` only with the port shape of
   `march-1r1w` (`r` + `w`) or `march-2rw` (two `rw` ports).
 
-## repair_ports
+### Repair pins
 
-Tester-driven repair pins. Requires a `redundancy:` block without
-`onchip_selfrepair`.
-
-| Key | Type | Default | Rule |
-|---|---|---|---|
-| `repair_ports` | list of mappings | none | non-empty when present |
-| `[].name` | string | required | a Verilog identifier, unique, not a reserved wrapper pin |
-| `[].width` | integer | `1` | at least 1; must match the table below |
-| `[].dir` | string | `input` | `input` or `output`; every repair pin must be `input` |
-
-Required pins:
+Without `onchip_selfrepair`, the wrapper gets tester-driven repair pins. Their
+widths follow from the spares and the memory's size:
 
 | Name | Width | When |
 |---|---|---|
 | `row_repair_en` | `num_spare_rows` | always |
 | `faulty_row_addr` | `num_spare_rows * addr_width` | always |
-| `col_repair_en` | `num_spare_cols` | `num_spare_cols` above 0; refused otherwise |
-| `faulty_bit` | `num_spare_cols * ceil(log2(data_width * words_per_row))` | `num_spare_cols` above 0; refused otherwise |
+| `col_repair_en` | `num_spare_cols` | `num_spare_cols` above 0 |
+| `faulty_bit` | `num_spare_cols * ceil(log2(data_width * words_per_row))` | `num_spare_cols` above 0 |
 
-Each pin connects to a remap port of the same name; declare no others.
-Under `topology: shared-bus` each pin appears once per memory as
-`<name>_<memory>`.
-
-Reserved names: `clk`, `rst_n`, `test_mode`, `bist_start`, `bist_done`,
-`bist_fail`, `func_csb`, `func_addr`, `func_din`, `func_we`, `func_dout`,
-`self_repair_start`, `self_repair_done`, `self_repair_fail`,
-`self_repair_busy`, `ADDR_WIDTH`, `DATA_WIDTH`.
+On a shared bus each pin appears once per memory as `<name>_<memory>`.
 
 Guide: [Tester-driven row repair](redundancy.md#tester-driven-row-repair).
 
@@ -163,13 +168,13 @@ builds the fixed controller.
 
 | Key | Type | Default | Rule |
 |---|---|---|---|
-| `max_elements` | integer | `8` | 2 to 16; march elements a program can have |
-| `max_ops` | integer | `8` | 2 to 8; ops per element. Single-port only: refused for `march-1r1w` and `march-2rw` |
+| `fits` | list | none | tests the controller must hold: built-in names or `.alg` files (relative to `mbist.yml`). The controller is sized to the largest of them and its own `test` |
+| `max_elements` | integer | the smallest that holds `fits` and `test`, at least 2 | 2 to 16; march elements a program can have. A value below what `fits` needs is refused |
+| `max_ops` | integer | the smallest that holds `fits` and `test`, at least 2 | 2 to 8; ops per element. Single-port only: refused for `march-1r1w` and `march-2rw` |
 | `pause_bits` | integer | `16` | 1 to 32; width of `prog_pause_cycles` |
-| `words_per_row` | integer | `redundancy.words_per_row`, else `1` | power of two, below 2^`addr_width`; must equal `redundancy.words_per_row` when both are set |
+| `words_per_row` | integer | `repair.words_per_row`, else `1` | power of two, below 2^`addr_width`; must equal `repair.words_per_row` when both are set |
 
-`generate` also refuses a size too small for the `--algo` algorithm, which the
-controller holds as its default program.
+`programmable: true` sizes the controller to its own test only.
 
 Guide: {doc}`programmable`.
 
@@ -180,19 +185,22 @@ and `run`, after the file loads:
 
 | Check | Refused when |
 |---|---|
-| Port shape | the ports do not fit `--algo` (see [ports](#ports)) |
-| Port coupling | `--fault-type port-coupling` without `--algo march-1r1w` and its `r` + `w` ports |
-| Fault injection | `--test` with a `redundancy:` block |
-| Run options in the file | `algo:` or `fault_type:` differs from `--algo` / `--fault-type` |
+| Port shape | the ports do not fit the controller's `test` (see [ports](#ports)) |
+| Port coupling | `--fault-type port-coupling` on a controller whose test is not `march-1r1w` with its `r` + `w` ports |
+| Fault injection | `--test` with a controller that has `repair:` |
 
 ## Output naming
 
-| Topology | Output directory | Wrapper file |
-|---|---|---|
-| `dedicated` | `<out>/<memory_name>/` | `<memory_name>_mbist.v` |
-| `shared-bus` | `<out>/<wrapper_module_name>/` | `<wrapper_module_name>_mbist.v` |
+Each controller's wrapper module is `<name>_<controller>`.
 
-The rest of the output layout is in {doc}`reports`.
+| Controller | Output directory | Wrapper file |
+|---|---|---|
+| one memory | `<out>/controllers/<controller>/<module>/` | `<module>_mbist.v` |
+| several memories | `<out>/controllers/<controller>/<name>_<controller>/` | `<name>_<controller>_mbist.v` |
+
+`<module>` is the memory's module name. A `--test` build uses
+`<out>/faults/<controller>/` in the same way. The rest of the output layout is
+in {doc}`reports`.
 
 ## openram.yml
 

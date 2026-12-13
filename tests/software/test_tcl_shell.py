@@ -13,11 +13,11 @@ which is also the idiom any real Tcl/EDA user would reach for.
 """
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
@@ -138,45 +138,64 @@ def shell() -> TclShell:
     return TclShell()
 
 
-def test_generate_command_calls_generate_from_config(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    wrapper_path = tmp_path / "out" / "sram_1rw" / "sram_1rw_mbist.v"
+def _stub_generate_spec(
+    monkeypatch, tmp_path: Path, *, calls: list[str] | None = None, captured: dict[str, object] | None = None,
+) -> tuple[Path, Path]:
+    """A stand-in for autombist.spec_flow.generate_spec (what the shell's generate
+    and run call): one controller, mbist1, testing ram0, its module directory
+    under out/controllers (and, with a fault build, under out/faults). Records
+    each call's arguments in ``captured``. Returns (spec path, module directory)."""
+    from types import SimpleNamespace as NS
+
+    out = tmp_path / "out"
+    module_dir = out / "controllers" / "mbist1" / "sram_1rw"
+
+    def fake_generate_spec(spec, out_dir, *, faults=None, tool_version="", **kwargs):
+        if calls is not None:
+            calls.append("generate")
+        if captured is not None:
+            captured.update(spec=spec, out=out_dir, faults=faults, tool_version=tool_version)
+        module_dir.mkdir(parents=True, exist_ok=True)
+        fault_dirs = {}
+        if faults is not None:
+            fault_dirs["mbist1"] = out / "faults" / "mbist1" / "sram_1rw"
+            fault_dirs["mbist1"].mkdir(parents=True, exist_ok=True)
+        return NS(
+            spec=NS(controllers={"mbist1": NS(memories=("ram0",))}, memories={"ram0": NS(model=None)}),
+            out=out, top=out / "top.v", jtag=out / "jtag.yml", fault_dirs=fault_dirs,
+            controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
+        )
+
+    monkeypatch.setattr("autombist.spec_flow.generate_spec", fake_generate_spec)
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n", encoding="utf-8")
+    return spec, module_dir
+
+
+def test_generate_command_calls_generate_spec(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    from autombist import __version__
 
     captured: dict[str, object] = {}
+    spec, _ = _stub_generate_spec(monkeypatch, tmp_path, captured=captured)
 
-    def fake_generate_from_config(config, out, **kwargs):
-        captured["config"] = config
-        captured["out"] = out
-        captured["kwargs"] = kwargs
-        return wrapper_path
+    result = shell.eval(f"generate {_q(spec)} -out {_q(tmp_path / 'out')}")
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
-
-    result = shell.eval(f"generate -config {_q(config_path)} -out {_q(tmp_path / 'out')} -algo march-raw")
-
-    assert result == str(wrapper_path)
-    assert captured["config"] == config_path
-    assert captured["kwargs"]["algo"] == "march-raw"
-    assert captured["kwargs"]["use_saboteur"] is False
+    assert result == str(tmp_path / "out" / "top.v")  # the MBIST top
+    assert captured["spec"] == spec
+    assert captured["out"] == tmp_path / "out"
+    assert captured["faults"] is None  # no fault-injection build without -test
+    assert captured["tool_version"] == __version__
 
 
-def test_generate_command_test_flag_sets_use_saboteur(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
+def test_generate_command_test_flag_builds_for_fault_injection(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    from autombist.spec_flow import FaultBuild
+
     captured: dict[str, object] = {}
+    spec, _ = _stub_generate_spec(monkeypatch, tmp_path, captured=captured)
 
-    def fake_generate_from_config(config, out, **kwargs):
-        captured["kwargs"] = kwargs
-        return tmp_path / "wrapper.v"
+    shell.eval(f"generate {_q(spec)} -test -faults 20 -seed 7")
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
-
-    shell.eval(f"generate -config {_q(config_path)} -test -faults 20 -seed 7")
-
-    assert captured["kwargs"]["use_saboteur"] is True
-    assert captured["kwargs"]["faults"] == 20
-    assert captured["kwargs"]["fault_seed"] == 7
+    assert captured["faults"] == FaultBuild(faults=20, seed=7, fault_type="stuck-at", pulse_width_ns=2)
 
 
 def test_simulate_command_calls_run_simulation_and_returns_coverage(
@@ -262,17 +281,8 @@ def test_simulate_command_min_coverage_gate_fails_when_coverage_was_never_report
 
 
 def test_run_command_generates_then_simulates(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    module_outdir = tmp_path / "out" / "sram_1rw"
-    wrapper_path = module_outdir / "sram_1rw_mbist.v"
-
     calls: list[str] = []
-
-    def fake_generate_from_config(config, out, **kwargs):
-        calls.append("generate")
-        module_outdir.mkdir(parents=True, exist_ok=True)
-        return wrapper_path
+    spec, module_outdir = _stub_generate_spec(monkeypatch, tmp_path, calls=calls)
 
     class _FakeResult:
         memory_model = None
@@ -281,50 +291,60 @@ def test_run_command_generates_then_simulates(shell: TclShell, tmp_path: Path, m
     def fake_run_simulation(outdir, **kwargs):
         calls.append("simulate")
         assert outdir == module_outdir
+        assert kwargs["memory_model"] is None  # no model: in the spec, the default model
         return _FakeResult()
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
     monkeypatch.setattr(tcl_shell_mod, "run_simulation", fake_run_simulation)
     monkeypatch.setattr(tcl_shell_mod, "format_simulation_summary", lambda report: "SUMMARY")
 
-    result = shell.eval(f"run -config {_q(config_path)} -out {_q(tmp_path / 'out')}")
+    result = shell.eval(f"run {_q(spec)} -out {_q(tmp_path / 'out')}")
 
     assert calls == ["generate", "simulate"]
     assert result == "100.0"
 
 
-_REAL_CONFIG = """\
-memory_name: sram_1rw
-wrapper_module_name: sram_1rw_mbist
-addr_width: 4
-data_width: 8
-we_active_low: true
-ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+_REAL_SPEC = """\
+name: top
+memories:
+  ram0:
+    module: sram_1rw
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
 """
+# The default controller of ram0 is mbist_ram0; its module directory:
+_REAL_MODULE = Path("controllers") / "mbist_ram0" / "sram_1rw"
+
+_needs_yosys = pytest.mark.skipif(
+    shutil.which("yosys") is None,
+    reason="generate reads the generated wrapper's ports with yosys",
+)
 
 
-def test_generate_command_emit_manifest_writes_the_manifest(shell: TclShell, tmp_path: Path) -> None:
-    """-emit-manifest is the CLI's --emit-manifest: generate for real, then
-    manifest.json from the config.yml snapshot next to the wrapper."""
+@_needs_yosys
+def test_generate_command_always_writes_the_manifest(shell: TclShell, tmp_path: Path) -> None:
+    """generate writes each controller's manifest.json (what -emit-manifest
+    used to add): generate for real, then read it beside the wrapper."""
     import json
 
     from autombist import __version__
 
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(_REAL_CONFIG, encoding="utf-8")
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(_REAL_SPEC, encoding="utf-8")
 
-    plain = shell.eval(f"generate -config {_q(config_path)} -out {_q(tmp_path / 'plain')}")
-    assert not (Path(plain).parent / "manifest.json").exists()
+    result = shell.eval(f"generate {_q(spec)} -out {_q(tmp_path / 'out')}")
 
-    result = shell.eval(f"generate -config {_q(config_path)} -out {_q(tmp_path / 'out')} -emit-manifest")
-    manifest = json.loads((Path(result).parent / "manifest.json").read_text(encoding="utf-8"))
+    assert result == str(tmp_path / "out" / "top.v")
+    manifest = json.loads((tmp_path / "out" / _REAL_MODULE / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["tool_version"] == __version__
     assert any(i["hierarchical_path"].endswith("u_algo_top") for i in manifest["instances"])
 
 
-def test_run_command_emit_manifest_writes_it_after_simulating(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(_REAL_CONFIG, encoding="utf-8")
+@_needs_yosys
+def test_run_command_writes_the_manifest_and_simulates(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(_REAL_SPEC, encoding="utf-8")
 
     class _FakeResult:
         memory_model = None
@@ -333,25 +353,27 @@ def test_run_command_emit_manifest_writes_it_after_simulating(shell: TclShell, t
     monkeypatch.setattr(tcl_shell_mod, "run_simulation", lambda outdir, **kwargs: _FakeResult())
     monkeypatch.setattr(tcl_shell_mod, "format_simulation_summary", lambda report: "SUMMARY")
 
-    result = shell.eval(f"run -config {_q(config_path)} -out {_q(tmp_path / 'out')} -emit-manifest")
+    result = shell.eval(f"run {_q(spec)} -out {_q(tmp_path / 'out')}")
 
     assert result == "100.0"
-    assert (tmp_path / "out" / "sram_1rw" / "manifest.json").is_file()
+    assert (tmp_path / "out" / _REAL_MODULE / "manifest.json").is_file()
 
 
-def test_emit_manifest_without_a_config_snapshot_is_a_tcl_error(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    module_outdir = tmp_path / "out" / "sram_1rw"
+def test_generate_without_a_config_snapshot_is_a_tcl_error(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    """The config.yml snapshot beside the wrapper is what the manifest is built
+    from; a generate that left none is one Tcl error naming it."""
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(_REAL_SPEC, encoding="utf-8")
 
     def fake_generate_from_config(config, out, **kwargs):
+        module_outdir = Path(out) / "sram_1rw"
         module_outdir.mkdir(parents=True, exist_ok=True)
         return module_outdir / "sram_1rw_mbist.v"
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
+    monkeypatch.setattr("autombist.generator.generate_from_config", fake_generate_from_config)
 
     caught = shell.eval(
-        f"if {{[catch {{generate -config {_q(config_path)} -out {_q(tmp_path / 'out')} -emit-manifest}} err]}}"
+        f"if {{[catch {{generate {_q(spec)} -out {_q(tmp_path / 'out')}}} err]}}"
         " { set result $err } else { set result {NO ERROR} }"
     )
     assert caught.startswith("generate: ") and "config.yml" in caught
@@ -360,17 +382,8 @@ def test_emit_manifest_without_a_config_snapshot_is_a_tcl_error(shell: TclShell,
 def test_run_command_faultflow_grades_controller_after_simulate(
     shell: TclShell, tmp_path: Path, monkeypatch
 ) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    module_outdir = tmp_path / "out" / "sram_1rw"
-    wrapper_path = module_outdir / "sram_1rw_mbist.v"
-
     calls: list[str] = []
-
-    def fake_generate_from_config(config, out, **kwargs):
-        calls.append("generate")
-        module_outdir.mkdir(parents=True, exist_ok=True)
-        return wrapper_path
+    spec, _ = _stub_generate_spec(monkeypatch, tmp_path, calls=calls)
 
     class _FakeResult:
         memory_model = None
@@ -384,12 +397,11 @@ def test_run_command_faultflow_grades_controller_after_simulate(
         calls.append("grade")
         return {"coverage_percent": 91.0, "detected": 9, "denominator": 10}
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
     monkeypatch.setattr(tcl_shell_mod, "run_simulation", fake_run_simulation)
     monkeypatch.setattr(tcl_shell_mod, "format_simulation_summary", lambda report: "SUMMARY")
     monkeypatch.setattr(tcl_shell_mod, "run_controller_grading", fake_run_controller_grading)
 
-    result = shell.eval(f"run -config {_q(config_path)} -out {_q(tmp_path / 'out')} -faultflow")
+    result = shell.eval(f"run {_q(spec)} -out {_q(tmp_path / 'out')} -faultflow")
 
     assert calls == ["generate", "simulate", "grade"]
     # -faultflow is a side effect (mirrors the CLI); `run` still returns the
@@ -758,16 +770,16 @@ def test_wrap_prints_traceback_for_unexpected_exception_but_not_runtimeerror(
     """A RuntimeError (the convention every _cmd_* uses for already-clean,
     expected domain errors) must not dump a traceback. Anything else escaping
     unrewrapped is a genuine surprise and should still be diagnosable."""
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n", encoding="utf-8")
 
-    def raise_type_error(config, out, **kwargs):
+    def raise_type_error(spec, out, **kwargs):
         raise TypeError("boom: unexpected argument shape")
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", raise_type_error)
+    monkeypatch.setattr("autombist.spec_flow.generate_spec", raise_type_error)
 
     caught = shell.eval(
-        f"if {{[catch {{generate -config {_q(config_path)}}} err]}} "
+        f"if {{[catch {{generate {_q(spec)}}} err]}} "
         "{ set result $err } else { set result {NO ERROR} }"
     )
     assert "boom: unexpected argument shape" in caught
@@ -786,7 +798,7 @@ def test_wrap_does_not_print_traceback_for_a_typo_d_flag(
     These are ordinary user-input mistakes and must produce a clean message
     with no traceback, matching every other _cmd_* domain error."""
     caught = shell.eval(
-        "if {[catch {generate -config c.yml -tets} err]} { set result $err } else { set result {NO ERROR} }"
+        "if {[catch {generate mbist.yml -tets} err]} { set result $err } else { set result {NO ERROR} }"
     )
     assert caught == "generate: unknown flag(s): -tets"
     stderr = capsys.readouterr().err
@@ -913,10 +925,10 @@ def _module_outdir(tmp_path: Path) -> Path:
     return module_outdir
 
 
-def _config(tmp_path: Path) -> Path:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text("memory_name: sram_1rw\n", encoding="utf-8")
-    return config_path
+def _spec(tmp_path: Path) -> Path:
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n", encoding="utf-8")
+    return spec
 
 
 def _raise(exc: BaseException):
@@ -948,12 +960,20 @@ def test_generate_command_config_error_is_a_clean_tcl_error(
     shell: TclShell, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(
-        tcl_shell_mod, "generate_from_config", _raise(tcl_shell_mod.ConfigError("addr_width must be > 0"))
+        "autombist.spec_flow.generate_spec", _raise(tcl_shell_mod.ConfigError("addr_width must be > 0"))
     )
 
-    caught = _tcl_error(shell, f"generate -config {_q(_config(tmp_path))}")
+    caught = _tcl_error(shell, f"generate {_q(_spec(tmp_path))}")
 
     assert caught == "generate: addr_width must be > 0"
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_generate_command_spec_error_is_a_clean_tcl_error(shell: TclShell, tmp_path: Path, capsys) -> None:
+    """A spec that names no memory, read for real: one line, no traceback."""
+    caught = _tcl_error(shell, f"generate {_q(_spec(tmp_path))} -out {_q(tmp_path / 'out')}")
+
+    assert caught.startswith("generate: memories: list at least one memory")
     assert "Traceback" not in capsys.readouterr().err
 
 
@@ -972,45 +992,49 @@ def test_simulate_command_simulation_error_is_a_tcl_error(shell: TclShell, tmp_p
 
 
 def test_run_command_generate_error_stops_before_simulating(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", _raise(ValueError("unknown algo 'march-q'")))
+    monkeypatch.setattr("autombist.spec_flow.generate_spec", _raise(ValueError("unknown algo 'march-q'")))
     monkeypatch.setattr(
         tcl_shell_mod, "run_simulation", _raise(AssertionError("run must not simulate after a failed generate"))
     )
 
-    caught = _tcl_error(shell, f"run -config {_q(_config(tmp_path))}")
+    caught = _tcl_error(shell, f"run {_q(_spec(tmp_path))}")
 
     assert caught == "run: unknown algo 'march-q'"
 
 
-def test_emit_manifest_snapshot_that_is_not_a_mapping_is_a_tcl_error(
+def test_config_snapshot_that_is_not_a_mapping_is_a_tcl_error(
     shell: TclShell, tmp_path: Path, monkeypatch
 ) -> None:
-    module_outdir = tmp_path / "out" / "sram_1rw"
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(_REAL_SPEC, encoding="utf-8")
 
     def fake_generate_from_config(config, out, **kwargs):
+        module_outdir = Path(out) / "sram_1rw"
         module_outdir.mkdir(parents=True, exist_ok=True)
         (module_outdir / "config.yml").write_text("- not\n- a mapping\n", encoding="utf-8")
         return module_outdir / "sram_1rw_mbist.v"
 
-    monkeypatch.setattr(tcl_shell_mod, "generate_from_config", fake_generate_from_config)
+    monkeypatch.setattr("autombist.generator.generate_from_config", fake_generate_from_config)
 
-    caught = _tcl_error(shell, f"generate -config {_q(_config(tmp_path))} -out {_q(tmp_path / 'out')} -emit-manifest")
+    caught = _tcl_error(shell, f"generate {_q(spec)} -out {_q(tmp_path / 'out')}")
 
     assert caught.startswith("generate: ") and caught.endswith("must be a YAML mapping")
 
 
-def test_emit_manifest_build_error_is_a_tcl_error(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+def test_manifest_build_error_is_a_tcl_error(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    """generate always builds each controller's manifest.json; a failure there
+    is one Tcl error naming the controller."""
     from autombist.manifest import ManifestError
 
-    config_path = tmp_path / "real.yml"
-    config_path.write_text(_REAL_CONFIG, encoding="utf-8")
+    spec = tmp_path / "real.yml"
+    spec.write_text(_REAL_SPEC, encoding="utf-8")
     monkeypatch.setattr(
         "autombist.manifest.build_instance_manifest", _raise(ManifestError("no u_algo_top in the wrapper"))
     )
 
-    caught = _tcl_error(shell, f"generate -config {_q(config_path)} -out {_q(tmp_path / 'out')} -emit-manifest")
+    caught = _tcl_error(shell, f"generate {_q(spec)} -out {_q(tmp_path / 'out')}")
 
-    assert caught == "generate: no u_algo_top in the wrapper"
+    assert caught == "generate: mbist_ram0: manifest.json: no u_algo_top in the wrapper"
 
 
 def test_test_command_writes_the_report_and_the_diagnosis(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
@@ -1405,17 +1429,14 @@ def test_run_batch_without_a_path_reads_stdin(shell: TclShell, monkeypatch) -> N
     assert shell.eval("set piped") == "3"
 
 
-def test_generate_defaults_config_to_config_yml_like_the_cli(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
-    """#62: -config was required, so `generate -out out` failed in an
-    `autombist init` project, where the CLI reads ./config.yml."""
-    config = {
-        "memory_name": "sram_1rw", "wrapper_module_name": "sram_1rw_mbist", "addr_width": 4, "data_width": 8,
-        "we_active_low": True,
-        "ports": {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "web0", "csb": "csb0"},
-    }
-    (tmp_path / "config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+@_needs_yosys
+def test_generate_defaults_the_spec_to_mbist_yml(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
+    """#62: the input file was required, so `generate -out out` failed in an
+    `autombist init` project; the shell reads ./mbist.yml when none is given."""
+    (tmp_path / "mbist.yml").write_text(_REAL_SPEC, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    assert shell.eval("generate -out out").endswith("sram_1rw_mbist.v")
+    assert shell.eval("generate -out out") == str(Path("out") / "top.v")
+    assert (tmp_path / "out" / _REAL_MODULE / "manifest.json").is_file()
 
 
 def test_help_lists_the_commands(shell: TclShell) -> None:

@@ -2,14 +2,17 @@
 
 warptap is an optional dependency that CI's environment does not have, so the code that
 wraps it (entity-name fallback, error mapping, IDCODE passthrough, the manifest's TAP
-facts, the CLI's validate-before-writing order) is tested here with fakes for the few
+facts, add_jtag's validate-before-writing order) is tested here with fakes for the few
 warptap names it calls. These do not replace the tests against the real warptap
 (test_tap_description.py, tests/integration/test_bsdl_e2e.py): they pin what autoMBIST
-does with whatever warptap returns, and they run with or without warptap installed.
+does with whatever warptap returns, and they run with or without warptap installed
+(the add_jtag ones need yosys, which generate uses to read the wrapper's ports).
 """
 from __future__ import annotations
 
 import enum
+import json
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -428,136 +431,164 @@ def test_an_unrelated_spec_typeerror_is_not_hidden(fake_specs, monkeypatch) -> N
         testaccess.build_instrument_specs(PORTS)
 
 
-# --- the CLI: validation first, nothing written on a failure -------------------
+# --- add_jtag: validation first, nothing written on a failure ------------------
+#
+# A real `generate mbist.yml` build (yosys reads the generated wrapper's ports),
+# then `autombist add_jtag` with warptap's insertion and the PDL/vector/STIL
+# rendering stood in for: what is checked is what add_jtag passes to them from
+# jtag.yml, and that a refusal leaves no jtag/ directory.
 
-def _wrap_cli(tmp_path: Path, *args: str):
-    source = tmp_path / "a.v"
-    source.write_text("module t(); endmodule\n", encoding="utf-8")
-    return runner.invoke(app, ["wrap-test-access", "--source", str(source), "--top", "t",
-                               "--out", str(tmp_path / "out"), *args])
+@pytest.fixture
+def spec_build(tmp_path: Path) -> Path:
+    if shutil.which("yosys") is None:
+        pytest.skip("generate mbist.yml needs yosys on PATH")
+    from autombist.spec_flow import generate_spec
 
-
-def test_cli_refuses_a_tck_limit_without_emit_icl(tmp_path: Path) -> None:
-    result = _wrap_cli(tmp_path, "--tck-max-freq-mhz", "25")
-
-    assert result.exit_code == 1 and "needs --emit-icl" in result.output
-    assert not (tmp_path / "out").exists()
-
-
-@pytest.mark.parametrize("bad", ["0", "-5", "nan", "inf"])
-def test_cli_refuses_an_unusable_tck_limit(tmp_path: Path, bad: str) -> None:
-    result = _wrap_cli(tmp_path, "--emit-icl", "--tck-max-freq-mhz", bad)
-
-    assert result.exit_code == 1 and "finite number > 0" in result.output
-    assert not (tmp_path / "out").exists()
-
-
-def test_cli_refuses_an_idcode_that_is_not_a_number(tmp_path: Path) -> None:
-    result = _wrap_cli(tmp_path, "--idcode", "zzz")
-
-    assert result.exit_code == 1 and "not a number" in result.output
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(
+        "name: top\n"
+        "memories:\n"
+        "  ram0: {module: sram_1rw, addr_width: 3, data_width: 4, we_active_low: true,\n"
+        "         ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}\n"
+        "controllers:\n"
+        "  mbist1: {memories: [ram0], test: march-c}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    generate_spec(spec, out, area=False)
+    return out
 
 
-def test_cli_says_so_when_warptap_is_not_installed(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(testaccess, "_warptap_insert_test_access", None, raising=False)
-
-    result = _wrap_cli(tmp_path)
-
-    assert result.exit_code == 1 and "warptap is not installed" in result.output
+def _add_jtag(out: Path, settings: str = ""):
+    jtag = out / "jtag.yml"
+    jtag.write_text("build: build.json\n" + settings, encoding="utf-8")
+    return runner.invoke(app, ["add_jtag", str(jtag)])
 
 
 @pytest.fixture
-def faked_wrap(monkeypatch):
-    seen = SimpleNamespace(wrap=None, describe=None, access=None)
+def faked_insert(fake_warptap, monkeypatch):
+    """warptap's insertion and the run-procedure rendering stood in for; the ICL,
+    BSDL and TAP facts are autoMBIST's own, over fake_warptap's emitters."""
+    from autombist import jtag_bist, jtag_flow
 
-    def wrap(sources, top, **kwargs):
+    seen = SimpleNamespace(wrap=None, capture_sync=[], describe=None)
+    real_describe = testaccess.describe_test_access_tap
+
+    def insert(sources, top, specs, **kwargs):
         seen.wrap = kwargs
-        return "module t(); endmodule\n", SimpleNamespace(chain=[]), _root(top)
+        return "module top(); endmodule\n", SimpleNamespace(chain=[]), _root(top)
 
-    def describe(graph, root, *, tck_max_freq_hz, idcode_value, access_instruction):
-        seen.describe = (tck_max_freq_hz, idcode_value)
-        seen.access = access_instruction
-        return TapDescription("ICL TEXT", "BSDL TEXT", "t", tck_max_freq_hz)
+    def describe(graph, root, **kwargs):
+        seen.describe = kwargs
+        return real_describe(graph, root, **kwargs)
 
-    def access(choice):
-        return (testaccess.NetworkAccess("IJTAG_ACCESS", 0b1100, 4) if choice == "ijtag-access"
-                else testaccess.NetworkAccess("EXTEST", 0, 4))
+    def specs(ports, *, capture_sync=True):
+        seen.capture_sync.append(capture_sync)
+        return []
 
-    monkeypatch.setattr(testaccess, "wrap_test_access", wrap)
+    monkeypatch.setitem(sys.modules, "warptap.sib_plan",
+                        types.SimpleNamespace(HierarchySpec=lambda name, specs: (name, specs)))
+    monkeypatch.setattr(testaccess, "_warptap_insert_test_access", insert, raising=False)
+    monkeypatch.setattr(testaccess, "build_instrument_specs", specs)
     monkeypatch.setattr(testaccess, "describe_test_access_tap", describe)
-    monkeypatch.setattr(testaccess, "network_access", access)
-    monkeypatch.setattr(testaccess, "tap_facts", lambda **kw: {
-        "idcode": f"0x{(kw['idcode_value'] or PLACEHOLDER):08X}",
-        "idcode_is_placeholder": kw["idcode_value"] is None})
+    monkeypatch.setattr(jtag_flow, "_render", lambda inserted, out, runs, tool: out)
+    monkeypatch.setattr(jtag_bist, "write_jtag_bist", lambda out: SimpleNamespace(
+        pdl=out / "top_run_mbist.pdl", vectors=out / "top_run_mbist.vec", stil=out / "top_run_mbist.stil",
+        testbench=out / "tb_top_jtag.sv", run_script=out / "run_tb_jtag.sh"))
     return seen
 
 
-def test_cli_writes_the_netlist_icl_and_bsdl_and_reports_the_assumptions(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--emit-icl")
+@pytest.mark.parametrize(("bad", "message"), [
+    ("0", "tck_max_freq_mhz must be a positive finite number"),
+    ("-5", "tck_max_freq_mhz must be a positive finite number"),
+    (".nan", "tck_max_freq_mhz must be a positive finite number"),
+    (".inf", "tck_max_freq_mhz must be a positive finite number"),
+])
+def test_add_jtag_refuses_an_unusable_tck_limit(spec_build: Path, faked_insert, bad: str, message: str) -> None:
+    result = _add_jtag(spec_build, f"tck_max_freq_mhz: {bad}\n")
 
-    out = tmp_path / "out"
+    assert result.exit_code == 1 and message in result.output, result.output
+    assert not (spec_build / "jtag").exists()
+
+
+def test_add_jtag_refuses_an_idcode_that_is_not_a_number(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build, "idcode: zzz\n")
+
+    assert result.exit_code == 1 and "idcode must be a positive integer" in result.output
+    assert faked_insert.wrap is None and not (spec_build / "jtag").exists()
+
+
+def test_add_jtag_says_so_when_warptap_is_not_installed(spec_build: Path, monkeypatch) -> None:
+    monkeypatch.setattr(testaccess, "_warptap_insert_test_access", None, raising=False)
+
+    result = _add_jtag(spec_build)
+
+    assert result.exit_code == 1 and "warptap is not installed" in result.output
+    assert not (spec_build / "jtag").exists()
+
+
+def test_add_jtag_writes_the_netlist_icl_and_bsdl_and_reports_the_placeholder(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build)
+
+    out = spec_build / "jtag"
     assert result.exit_code == 0, result.output
-    assert (out / "t_test_access.v").read_text() == "module t(); endmodule\n"
-    assert (out / "t_test_access.icl").read_text() == "ICL TEXT"
-    assert (out / "t_test_access.bsd").read_text() == "BSDL TEXT"
-    # the defaults are stated, not silent
-    assert "TCK max 10 MHz -- assumed" in result.output
+    assert (out / "top_test_access.v").read_text() == "module top(); endmodule\n"
+    assert "Module top {" in (out / "top_test_access.icl").read_text()
+    assert (out / "top_test_access.bsd").read_text().startswith(f"BSDL top {DEFAULT_TCK_MAX_FREQ_HZ}")
+    # the placeholder IDCODE is stated, not silent
     assert "0x1A5A5003 (warptap placeholder" in result.output
-    assert faked_wrap.describe == (DEFAULT_TCK_MAX_FREQ_HZ, None)
-    assert faked_wrap.wrap["idcode_value"] is None
+    assert faked_insert.describe["tck_max_freq_hz"] == DEFAULT_TCK_MAX_FREQ_HZ
+    assert faked_insert.describe["idcode_value"] is None and "idcode_value" not in faked_insert.wrap
 
 
-def test_cli_passes_the_options_through_and_stops_calling_them_assumptions(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--emit-icl", "--tck-max-freq-mhz", "25", "--idcode", hex(CUSTOM))
-
-    assert result.exit_code == 0, result.output
-    assert faked_wrap.describe == (25e6, CUSTOM) and faked_wrap.wrap["idcode_value"] == CUSTOM
-    assert "TCK max 25 MHz)" in result.output and "assumed" not in result.output
-    assert "0x5CA1AB1F (set by --idcode)" in result.output
-
-
-def test_cli_without_emit_icl_writes_no_icl_or_bsdl(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--idcode", hex(CUSTOM))
-
-    out = tmp_path / "out"
-    assert result.exit_code == 0, result.output
-    assert (out / "t_test_access.v").is_file()
-    assert not list(out.glob("*.icl")) and not list(out.glob("*.bsd"))
-    assert faked_wrap.describe is None  # nothing rendered
-
-
-def test_cli_hardens_the_network_by_default_and_says_how(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--emit-icl")
+def test_add_jtag_passes_the_options_through(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build, f"tck_max_freq_mhz: 25\nidcode: {hex(CUSTOM)}\n")
 
     assert result.exit_code == 0, result.output
-    assert faked_wrap.wrap["capture_sync"] is True and faked_wrap.wrap["chip_reset"] == "rst_n"
-    assert faked_wrap.wrap["access_instruction"] == faked_wrap.access == "ijtag-access"
-    assert "two-flop TCK synchronizer" in result.output and "cleared by rst_n" in result.output
-    assert "IJTAG_ACCESS (IR 1100); EXTEST, SAMPLE and PRELOAD select BYPASS" in result.output
+    assert faked_insert.describe["tck_max_freq_hz"] == 25e6 and faked_insert.describe["idcode_value"] == CUSTOM
+    assert faked_insert.wrap["idcode_value"] == CUSTOM
+    assert "0x5CA1AB1F" in result.output and "placeholder" not in result.output
+    tap = json.loads((spec_build / "jtag" / "chip.json").read_text())["tap"]
+    assert tap["idcode"] == "0x5CA1AB1F" and tap["tck_max_freq_hz"] == 25e6
 
 
-def test_cli_can_put_the_network_behind_extest_and_says_what_that_means(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--emit-icl", "--access-instruction", "extest")
+def test_add_jtag_hardens_the_network_by_default(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build)
 
     assert result.exit_code == 0, result.output
-    assert faked_wrap.wrap["access_instruction"] == faked_wrap.access == "extest"
-    assert "EXTEST (IR 0000) -- a board-level EXTEST also reaches the network" in result.output
+    assert faked_insert.capture_sync and all(faked_insert.capture_sync)
+    assert faked_insert.wrap["chip_reset"] == "rst_n"
+    assert faked_insert.wrap["ijtag_access_opcode"] == 0b1100
+    assert faked_insert.describe["access_instruction"] == "ijtag-access"
+    tap = json.loads((spec_build / "jtag" / "chip.json").read_text())["tap"]
+    assert tap["network_access_instruction"] == "IJTAG_ACCESS"
 
 
-def test_cli_refuses_an_unknown_access_instruction_before_anything(tmp_path: Path, faked_wrap) -> None:
-    result = _wrap_cli(tmp_path, "--access-instruction", "sample")
+def test_add_jtag_can_put_the_network_behind_extest(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build, "access_instruction: extest\n")
+
+    assert result.exit_code == 0, result.output
+    assert faked_insert.wrap["ijtag_access_opcode"] is None  # warptap's default is IJTAG_ACCESS
+    assert faked_insert.describe["access_instruction"] == "extest"
+    tap = json.loads((spec_build / "jtag" / "chip.json").read_text())["tap"]
+    assert tap["network_access_instruction"] == "EXTEST"
+
+
+def test_add_jtag_refuses_an_unknown_access_instruction_before_anything(spec_build: Path, faked_insert) -> None:
+    result = _add_jtag(spec_build, "access_instruction: sample\n")
 
     assert result.exit_code == 1 and "must be one of ijtag-access, extest" in result.output
-    assert faked_wrap.wrap is None and not (tmp_path / "out").exists()
+    assert faked_insert.wrap is None and not (spec_build / "jtag").exists()
 
 
-def test_cli_renders_before_writing_so_a_failure_leaves_no_output(tmp_path: Path, faked_wrap, monkeypatch) -> None:
+def test_add_jtag_renders_before_writing_so_a_failure_leaves_no_output(spec_build: Path, faked_insert,
+                                                                     monkeypatch) -> None:
     def refuse(graph, root, **kwargs):
         raise ValueError("no BSDL entity name works")
 
     monkeypatch.setattr(testaccess, "describe_test_access_tap", refuse)
 
-    result = _wrap_cli(tmp_path, "--emit-icl")
+    result = _add_jtag(spec_build)
 
     assert result.exit_code == 1 and "no BSDL entity name works" in result.output
-    assert not (tmp_path / "out").exists()
+    assert not (spec_build / "jtag").exists()

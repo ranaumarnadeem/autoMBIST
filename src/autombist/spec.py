@@ -1,0 +1,581 @@
+"""The MBIST spec (``mbist.yml``): which memories, which controllers, what they
+test.
+
+One file describes every controller of a design. This module reads it, reads
+each memory's model (:mod:`autombist.macro_reader`), and turns each controller
+into the per-controller config dict the generator already takes, so the
+engine below is unchanged::
+
+    name: mychip_mbist
+    memories:
+      ram0: { model: macros/sram_32x256.v, tie: { wmask0: all-ones } }
+      ram1: { model: macros/sram_32x256.v, tie: { wmask0: all-ones } }
+      fb0:  { model: macros/rf_2p_16x64.v }
+    controllers:
+      mbist1: { memories: [ram0, ram1], test: march-c,
+                programmable: { fits: [march-ss] }, repair: { num_spare_rows: 2 } }
+      mbist2: { memories: [fb0] }
+
+``controllers`` may be left out: each memory then gets a controller of its own.
+
+Plain data in, plain data out: :func:`load_spec` returns a :class:`Spec`, and
+:func:`controller_builds` the config dicts. Nothing here writes files.
+"""
+
+from __future__ import annotations
+
+import copy
+import difflib
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from autombist.macro_reader import MacroReadError, MemoryShape, read_model
+
+
+class SpecError(ValueError):
+    """The spec is wrong; the message says where and what to write instead."""
+
+
+_TOP_KEYS = ("name", "memories", "controllers")
+_MEMORY_KEYS = (
+    "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
+    "memory_has_fixed_geometry", "tie",
+)
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair")
+_PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
+_TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_TIE_WORDS = {"all-ones": "ones", "all-zeros": "zeros"}
+
+
+@dataclass(frozen=True)
+class MemorySpec:
+    name: str
+    module: str
+    addr_width: int
+    data_width: int
+    we_active_low: bool
+    ports: dict[str, Any]          # today's config shape: flat, or named multi-port
+    port_types: tuple[str, ...]    # e.g. ("rw",) or ("r", "w")
+    model: Path | None = None
+    read_latency: int | None = None
+    memory_has_fixed_geometry: bool | None = None
+    tie: tuple[tuple[str, str], ...] = ()  # (pin, sized Verilog literal)
+
+
+@dataclass(frozen=True)
+class ControllerSpec:
+    name: str
+    memories: tuple[str, ...]
+    test: str
+    programmable: dict[str, Any] | None = None   # the sized block, or None
+    repair: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class Spec:
+    name: str
+    memories: dict[str, MemorySpec]
+    controllers: dict[str, ControllerSpec]
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class ControllerBuild:
+    """One controller, ready for the generator: ``config`` is the per-controller
+    config dict and ``algo`` the built-in test (``generate --algo``)."""
+
+    name: str
+    wrapper: str
+    algo: str
+    memories: tuple[str, ...]
+    config: dict[str, Any]
+
+
+def _check_keys(block: dict[str, Any], allowed: tuple[str, ...], where: str) -> None:
+    for key in block:
+        if key in allowed:
+            continue
+        guess = difflib.get_close_matches(str(key), allowed, n=1)
+        hint = f" -- did you mean {guess[0]!r}?" if guess else ""
+        raise SpecError(f"{where}: unknown key {key!r}{hint}. Allowed: {', '.join(allowed)}")
+
+
+def _ident(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not _IDENT.match(value):
+        raise SpecError(f"{where}: {value!r} is not a valid name (letters, digits and _, not starting with a digit)")
+    return value
+
+
+def _mapping(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise SpecError(f"{where} must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _positive_int(value: Any, where: str, low: int = 1) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < low:
+        raise SpecError(f"{where} must be an integer of at least {low}, got {value!r}")
+    return value
+
+
+def _ports_from_shape(shape: MemoryShape) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """A single read/write port in today's flat form (so existing configs and
+    their outputs match), else named ports ``p0``, ``p1``, ..."""
+    if len(shape.ports) == 1 and shape.ports[0].type == "rw":
+        return dict(shape.ports[0].signals), ("rw",)
+    named = {}
+    for i, port in enumerate(shape.ports):
+        named[f"p{port.index or i}"] = {"type": port.type, **port.signals}
+    return named, tuple(p.type for p in shape.ports)
+
+
+def _port_types(ports: dict[str, Any], where: str) -> tuple[str, ...]:
+    if "clk" in ports:  # the flat single-port form
+        return ("rw",)
+    types = []
+    for name, port in ports.items():
+        port = _mapping(port, f"{where}.{name}")
+        types.append(str(port.get("type", "rw")))
+    return tuple(types)
+
+
+_SIZED = re.compile(r"^[1-9][0-9]*'[hdb][0-9a-fA-F_]+$")
+
+
+def _tie(value: Any, where: str, widths: dict[str, int]) -> tuple[tuple[str, str], ...]:
+    """Each tied pin as (pin, sized Verilog literal). all-ones, all-zeros and
+    integers take the pin's width from the model; a sized literal (4'hF) is
+    used as written."""
+    value = _mapping(value, where)
+    out = []
+    for pin, level in value.items():
+        pin = str(pin)
+        text = str(level).strip().lower()
+        if isinstance(level, str) and _SIZED.match(level.strip()):
+            out.append((pin, level.strip()))
+            continue
+        number = None
+        if text in _TIE_WORDS:
+            number = _TIE_WORDS[text]
+        elif isinstance(level, int) and not isinstance(level, bool) and level >= 0:
+            number = level
+        if number is None:
+            raise SpecError(
+                f"{where}.{pin}: tie a pin to all-ones, all-zeros, a non-negative integer or a sized "
+                f"literal like 4'hF, not {level!r}"
+            )
+        if pin not in widths:
+            raise SpecError(f"{where}.{pin}: the model has no such extra pin; give a sized literal like 4'hF")
+        width = widths[pin]
+        if number == "ones":
+            number = (1 << width) - 1
+        elif number == "zeros":
+            number = 0
+        if number >= 1 << width:
+            raise SpecError(f"{where}.{pin}: {level} doesn't fit in its {width} bits")
+        out.append((pin, f"{width}'h{number:X}"))
+    return tuple(out)
+
+
+def _load_memory(name: str, block: Any, base: Path, read: Callable[..., MemoryShape]) -> MemorySpec:
+    where = f"memories.{name}"
+    block = _mapping(block, where)
+    _check_keys(block, _MEMORY_KEYS, where)
+    model = block.get("model")
+    model_path = (base / str(model)).resolve() if model is not None else None
+    shape = None
+    if model_path is not None:
+        try:
+            shape = read(model_path, block.get("module"))
+        except MacroReadError as exc:
+            raise SpecError(f"{where}: {exc}") from None
+    elif "ports" not in block:
+        raise SpecError(f"{where}: give a model: (its Verilog file), or its ports:, addr_width, data_width and we_active_low")
+
+    if "ports" in block:
+        ports = _mapping(block["ports"], f"{where}.ports")
+        types = _port_types(ports, f"{where}.ports")
+    else:
+        assert shape is not None
+        ports, types = _ports_from_shape(shape)
+
+    def pick(key: str, from_model: Any) -> Any:
+        if key in block:
+            return block[key]
+        if from_model is None:
+            raise SpecError(f"{where}: add {key}: (it can't be read from the model)")
+        return from_model
+
+    addr_width = _positive_int(pick("addr_width", shape.logical_addr_width if shape else None), f"{where}.addr_width")
+    data_width = _positive_int(pick("data_width", shape.logical_data_width if shape else None), f"{where}.data_width")
+    polarity = shape.we_active_low if shape else None
+    if "we_active_low" not in block and polarity is None and any(t != "r" for t in types):
+        pin = next((p.signals.get("we") for p in shape.ports if "we" in p.signals), "we") if shape else "we"
+        raise SpecError(
+            f"{where}: the write-enable pin {pin} doesn't say whether it is active-low; "
+            f"add we_active_low: true or false"
+        )
+    we_active_low = block.get("we_active_low", polarity if polarity is not None else True)
+    if not isinstance(we_active_low, bool):
+        raise SpecError(f"{where}.we_active_low must be true or false, got {we_active_low!r}")
+
+    unplaced = shape.unplaced if shape else ()
+    widths = dict(zip(shape.unplaced, shape.unplaced_widths)) if shape else {}
+    tie = _tie(block.get("tie", {}), f"{where}.tie", widths)
+    loose = [pin for pin in unplaced if pin not in dict(tie)]
+    if loose:
+        raise SpecError(
+            f"{where}: {', '.join(loose)} on {shape.module if shape else name} has no MBIST role; "
+            f"say what drives it, e.g. tie: {{ {loose[0]}: all-ones }}"
+        )
+    read_latency = block.get("read_latency")
+    if read_latency is not None:
+        _positive_int(read_latency, f"{where}.read_latency", low=0)
+    fixed = block.get("memory_has_fixed_geometry")
+    if fixed is not None and not isinstance(fixed, bool):
+        raise SpecError(f"{where}.memory_has_fixed_geometry must be true or false")
+    if fixed is None and shape is not None and ("addr_width" in block or "data_width" in block):
+        # A size written over the model's: the model is resized through its
+        # ADDR_WIDTH/DATA_WIDTH parameters to match.
+        fixed = False
+    module = block.get("module") or (shape.module if shape else name)
+    return MemorySpec(
+        name=name, module=_ident(module, f"{where}.module"), addr_width=addr_width, data_width=data_width,
+        we_active_low=we_active_low, ports=ports, port_types=types, model=model_path,
+        read_latency=read_latency, memory_has_fixed_geometry=fixed, tie=tie,
+    )
+
+
+def _default_test(types: tuple[str, ...]) -> str:
+    if sorted(types) == ["r", "w"]:
+        return "march-1r1w"
+    if types == ("rw", "rw"):
+        return "march-2rw"
+    return "march-c"
+
+
+def _size_programmable(value: Any, test: str, base: Path, where: str) -> dict[str, Any]:
+    """``programmable: true`` or a block; ``fits`` becomes the smallest
+    max_elements/max_ops that hold every listed program and the built-in test."""
+    from autombist import pmbist
+    from autombist.generator import RTL_ALGORITHMS
+
+    if value is True:
+        value = {}
+    block = _mapping(value, where)
+    _check_keys(block, _PROGRAMMABLE_KEYS, where)
+    fits = block.get("fits", [])
+    if not isinstance(fits, list):
+        raise SpecError(f"{where}.fits must be a list of tests (built-in names or .alg files)")
+    shape = _TWO_PORT_TESTS.get(test)
+    names = [str(f) for f in fits]
+
+    def resolve(name: str) -> str:
+        path = base / name
+        return str(path) if path.is_file() else name
+
+    elements = 2
+    ops = 2
+    try:
+        if shape is None:
+            programs = [pmbist.default_program(RTL_ALGORITHMS[test])]
+            programs += [pmbist.load_program(resolve(n)) for n in names]
+            for program in programs:
+                elements = max(elements, len(program.elements))
+                ops = max(ops, max(len(e.ops) for e in program.elements))
+        else:
+            if "max_ops" in block:
+                raise SpecError(f"{where}.max_ops: a two-port controller's steps have a fixed size; leave it out")
+            programs2 = [pmbist.default_two_port_program(shape)]
+            programs2 += [pmbist.load_two_port_program(resolve(n), shape) for n in names]
+            for program2 in programs2:
+                elements = max(elements, len(program2.elements))
+    except pmbist.PmbistError as exc:
+        raise SpecError(f"{where}.fits: {exc}") from None
+
+    sized: dict[str, Any] = {}
+    for key, needed in (("max_elements", elements), ("max_ops", ops if shape is None else None)):
+        if needed is None:
+            continue
+        given = block.get(key)
+        if given is not None and given < needed:
+            raise SpecError(f"{where}.{key} is {given}, but the listed tests need {needed}")
+        sized[key] = given if given is not None else needed
+    if sized["max_elements"] > 16:
+        raise SpecError(f"{where}: the listed tests need {sized['max_elements']} elements; a controller holds 16")
+    for key in ("pause_bits", "words_per_row"):
+        if key in block:
+            sized[key] = block[key]
+    return sized
+
+
+def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], base: Path) -> ControllerSpec:
+    from autombist.generator import RTL_ALGORITHMS, _REDUNDANCY_KEYS
+
+    where = f"controllers.{name}"
+    block = _mapping(block, where)
+    _check_keys(block, _CONTROLLER_KEYS, where)
+    listed = block.get("memories")
+    if not isinstance(listed, list) or not listed:
+        raise SpecError(f"{where}.memories must list at least one memory")
+    for mem in listed:
+        if mem not in memories:
+            guess = difflib.get_close_matches(str(mem), memories, n=1)
+            hint = f" -- did you mean {guess[0]!r}?" if guess else ""
+            raise SpecError(f"{where}.memories: no memory {mem!r}{hint}")
+    if len(set(listed)) != len(listed):
+        raise SpecError(f"{where}.memories lists a memory twice")
+    first = memories[listed[0]]
+    if len(listed) > 1:
+        for mem in listed[1:]:
+            other = memories[mem]
+            if (other.module, other.addr_width, other.data_width, other.ports, other.tie) != (
+                first.module, first.addr_width, first.data_width, first.ports, first.tie
+            ):
+                raise SpecError(
+                    f"{where}: one controller tests memories of one type; {listed[0]} is {first.module} "
+                    f"and {mem} is {other.module} (or they differ in size or pins). Give {mem} its own controller"
+                )
+    test = str(block.get("test", _default_test(first.port_types))).strip().lower()
+    if test not in RTL_ALGORITHMS:
+        guess = difflib.get_close_matches(test, RTL_ALGORITHMS, n=1)
+        hint = f" -- did you mean {guess[0]!r}?" if guess else ""
+        raise SpecError(f"{where}.test: {test!r} is not a built-in test{hint}. One of: {', '.join(RTL_ALGORITHMS)}")
+    programmable = None
+    if block.get("programmable") not in (None, False):
+        programmable = _size_programmable(block["programmable"], test, base, f"{where}.programmable")
+    repair = block.get("repair")
+    if repair is not None:
+        repair = dict(_mapping(repair, f"{where}.repair"))
+        _check_keys(repair, tuple(sorted(_REDUNDANCY_KEYS)), f"{where}.repair")
+    return ControllerSpec(
+        name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
+    )
+
+
+def load_spec(path: Path, *, read: Callable[..., MemoryShape] = read_model) -> Spec:
+    """Read and check ``path``. ``read`` reads one memory model (``read_model``,
+    or a stand-in in tests)."""
+    path = Path(path)
+    if not path.is_file():
+        raise SpecError(f"spec not found: {path}")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SpecError(f"{path}: not valid YAML: {exc}") from None
+    return spec_from_data(data or {}, base=path.parent, read=read, path=path)
+
+
+def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = read_model,
+                   path: Path | None = None) -> Spec:
+    data = _mapping(data, "the spec")
+    _check_keys(data, _TOP_KEYS, "the spec")
+    name = _ident(data.get("name", "mbist_top"), "name")
+    raw_memories = data.get("memories")
+    if not isinstance(raw_memories, dict) or not raw_memories:
+        raise SpecError("memories: list at least one memory, e.g. ram0: { model: macros/sram.v }")
+    memories = {
+        _ident(mem, f"memories.{mem}"): _load_memory(mem, block, base, read)
+        for mem, block in raw_memories.items()
+    }
+    raw_controllers = data.get("controllers")
+    if raw_controllers is None:
+        raw_controllers = {f"mbist_{mem}": {"memories": [mem]} for mem in memories}
+    raw_controllers = _mapping(raw_controllers, "controllers")
+    controllers = {
+        _ident(ctrl, f"controllers.{ctrl}"): _load_controller(ctrl, block, memories, base)
+        for ctrl, block in raw_controllers.items()
+    }
+    owner: dict[str, str] = {}
+    for ctrl in controllers.values():
+        for mem in ctrl.memories:
+            if mem in owner:
+                raise SpecError(f"memory {mem} is in both {owner[mem]} and {ctrl.name}; give it to one controller")
+            owner[mem] = ctrl.name
+    untested = [m for m in memories if m not in owner]
+    if untested:
+        raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
+    return Spec(name=name, memories=memories, controllers=controllers, path=path)
+
+
+_STARTER_HEADER = """\
+# MBIST spec, written by `autombist init`. Check the lines marked CHECK, then run
+#   autombist generate {file}
+#
+# memories:     each memory and its Verilog model. Its size and pins are read from
+#               the model; a value written here wins over the model.
+# controllers:  which memories each controller tests, and the built-in test it runs
+#               (march-c, march-ss, ...). Memories on one controller are tested one
+#               after another and must be the same type.
+name: {name}
+
+memories:
+"""
+
+
+def memory_name_from_file(path: Path, taken: set[str]) -> str:
+    """A spec name for the memory in ``path``: its file stem as an identifier,
+    made unique against ``taken``."""
+    base = re.sub(r"[^A-Za-z0-9_]", "_", path.stem) or "mem"
+    if not _IDENT.match(base):
+        base = f"m_{base}"
+    name, n = base, 2
+    while name in taken:
+        name, n = f"{base}_{n}", n + 1
+    taken.add(name)
+    return name
+
+
+def starter_spec_text(entries: list[tuple[str, str, MemoryShape]], *, name: str = "mbist_top",
+                      file: str = "mbist.yml") -> str:
+    """The commented spec ``init`` writes: one memory and one controller per
+    model, with what the model can't say marked CHECK. ``entries`` are
+    (memory name, model path as written in the spec, the model's shape)."""
+    lines = [_STARTER_HEADER.format(file=file, name=name)]
+    for mem, model, shape in entries:
+        kind = " + ".join(p.type for p in shape.ports)
+        words = 1 << shape.logical_addr_width
+        lines.append(f"  {mem}:\n")
+        lines.append(f"    model: {model}    # {shape.module}: {kind} port(s), {words} words x {shape.logical_data_width} bits\n")
+        writes = any(p.type != "r" for p in shape.ports)
+        if writes and shape.we_active_low is None:
+            pin = next(p.signals["we"] for p in shape.ports if "we" in p.signals)
+            lines.append(f"    we_active_low: true    # CHECK: the pin name {pin} doesn't say. true = writes when {pin} is 0\n")
+        if shape.words:  # OpenRAM's header: registered on the rising edge, read on the falling one
+            lines.append("    read_latency: 0    # CHECK: OpenRAM macros give the data in the cycle of the read\n")
+        else:
+            lines.append("    read_latency: 1    # CHECK: clock cycles from a read to its data (0 if the same cycle)\n")
+        if shape.unplaced:
+            ties = ", ".join(f"{pin}: all-ones" for pin in shape.unplaced)
+            lines.append(f"    tie: {{ {ties} }}    # CHECK: no MBIST role. all-ones suits a write mask\n")
+    lines.append("\ncontrollers:\n")
+    for mem, _, shape in entries:
+        lines.append(f"  mbist_{mem}:\n")
+        lines.append(f"    memories: [{mem}]\n")
+        lines.append(f"    test: {_default_test(tuple(p.type for p in shape.ports))}\n")
+        lines.append("    # programmable: { fits: [march-ss] }    # load other tests after tape-out\n")
+        lines.append("    # repair: { num_spare_rows: 2 }          # repair with spare rows\n")
+    return "".join(lines)
+
+
+def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str = "mbist_top",
+                   controller: str = "mbist") -> str:
+    """An old one-controller config (or a generate config.yml snapshot) as a
+    spec: the memory's pins written out (an old config names no model), its
+    redundancy as ``repair``, and the test ``algo`` (else the snapshot's own,
+    else march-c). The controller generated from it is the same hardware;
+    only the wrapper's module name changes, to ``<name>_<controller>``."""
+    from autombist.generator import _DERIVED_REDUNDANCY_KEYS
+
+    memory: dict[str, Any] = {"module": config["memory_name"]}
+    for key in ("addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry"):
+        if key in config:
+            memory[key] = config[key]
+    memory["ports"] = config["ports"]
+    if config.get("tie_pins"):
+        memory["tie"] = dict(config["tie_pins"])
+    names = [str(m["name"]) for m in config.get("memories") or []] if config.get("topology") == "shared-bus" else []
+    names = names or [str(config["memory_name"])]
+    test = (algo or config.get("algo") or "march-c").strip().lower()
+    ctrl: dict[str, Any] = {"memories": names, "test": test}
+    redundancy = config.get("redundancy")
+    if redundancy:
+        ctrl["repair"] = {k: v for k, v in redundancy.items() if k not in _DERIVED_REDUNDANCY_KEYS}
+    programmable = config.get("programmable")
+    if programmable is not None and programmable is not False:
+        # An old `programmable: true` meant the generator's defaults, not the
+        # smallest size that fits; written out so the hardware stays the same.
+        sized = {} if programmable is True else dict(programmable)
+        sized.setdefault("max_elements", 8)
+        if test not in _TWO_PORT_TESTS:
+            sized.setdefault("max_ops", 8)
+        ctrl["programmable"] = sized
+    data = {
+        "name": name,
+        "memories": {n: copy.deepcopy(memory) for n in names},  # copies: no YAML anchors
+        "controllers": {controller: ctrl},
+    }
+    header = (
+        "# MBIST spec converted from a one-controller config by `autombist convert`.\n"
+        "# The memory's pins are written out; replace them with model: <its Verilog\n"
+        "# model> to have them read from the model instead.\n"
+    )
+    return header + yaml.safe_dump(data, sort_keys=False)
+
+
+def _tester_repair_ports(repair: dict[str, Any], mem: MemorySpec) -> list[dict[str, Any]]:
+    """The pins a tester drives the repair through, when it isn't computed on
+    chip. Their widths follow from the spares and the memory's size, so the
+    spec never states them."""
+    from autombist.repair.types import SpareGeometry, SpareGeometryError
+
+    if repair.get("onchip_selfrepair"):
+        return []
+    rows = int(repair.get("num_spare_rows", 0) or 0)
+    cols = int(repair.get("num_spare_cols", 0) or 0)
+    if rows == 0 and cols == 0:
+        return []
+    ports = [
+        {"name": "row_repair_en", "width": rows, "dir": "input"},
+        {"name": "faulty_row_addr", "width": rows * mem.addr_width, "dir": "input"},
+    ]
+    if cols:
+        try:
+            bit_index = SpareGeometry(
+                base_words=1 << mem.addr_width, word_size=mem.data_width, num_spare_rows=rows,
+                num_spare_cols=cols, words_per_row=int(repair.get("words_per_row", 1) or 1),
+            ).bit_index_width
+        except SpareGeometryError as exc:
+            raise SpecError(f"repair: {exc}") from None
+        ports += [
+            {"name": "col_repair_en", "width": cols, "dir": "input"},
+            {"name": "faulty_bit", "width": cols * bit_index, "dir": "input"},
+        ]
+    return ports
+
+
+def controller_builds(spec: Spec) -> list[ControllerBuild]:
+    """Each controller as the config dict the generator takes."""
+    builds = []
+    for ctrl in spec.controllers.values():
+        mem = spec.memories[ctrl.memories[0]]
+        wrapper = f"{spec.name}_{ctrl.name}"
+        config: dict[str, Any] = {
+            "memory_name": mem.module,
+            "wrapper_module_name": wrapper,
+            "addr_width": mem.addr_width,
+            "data_width": mem.data_width,
+            "we_active_low": mem.we_active_low,
+            "ports": mem.ports,
+        }
+        if mem.read_latency is not None:
+            config["read_latency"] = mem.read_latency
+        # A memory read from its model is instantiated as the model is, never
+        # resized through parameters: the widths were read from it.
+        fixed = mem.memory_has_fixed_geometry
+        if fixed is None and mem.model is not None:
+            fixed = True
+        if fixed is not None:
+            config["memory_has_fixed_geometry"] = fixed
+        if len(ctrl.memories) > 1:
+            config["topology"] = "shared-bus"
+            config["memories"] = [{"name": m} for m in ctrl.memories]
+        if ctrl.repair is not None:
+            config["redundancy"] = dict(ctrl.repair)
+            ports = _tester_repair_ports(ctrl.repair, mem)
+            if ports:
+                config["repair_ports"] = ports
+        if ctrl.programmable is not None:
+            config["programmable"] = dict(ctrl.programmable)
+        if mem.tie:
+            config["tie_pins"] = {pin: level for pin, level in mem.tie}
+        builds.append(ControllerBuild(
+            name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
+        ))
+    return builds
