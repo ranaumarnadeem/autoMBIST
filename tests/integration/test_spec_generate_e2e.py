@@ -8,6 +8,7 @@ may fail."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -178,7 +179,9 @@ def test_a_stuck_bit_fails_only_its_own_controller(tmp_path):
 def test_a_spec_names_each_controllers_test_so_generate_has_no_algo_option(tmp_path):
     result = CliRunner().invoke(app, ["generate", str(_spec(tmp_path)), "--out", str(tmp_path / "o"),
                                       "--algo", "march-x"])
-    assert result.exit_code == 2 and "--algo" in result.output
+    # CI forces colour on, and Rich splits "--algo" with escape codes.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert result.exit_code == 2 and "--algo" in plain
 
 
 def test_generate_test_builds_every_controller_for_fault_injection(tmp_path):
