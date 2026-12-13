@@ -1,36 +1,50 @@
 # Programmable MBIST
 
-A generated controller normally runs one march algorithm, fixed in its RTL
-when you run `generate --algo`. With `programmable:` in the config, the
-controller reads its algorithm from input pins instead. After tape-out you can
-load a different march test, a data background and retention pauses over JTAG,
+A generated controller normally runs one march test, fixed in its RTL by the
+controller's `test:` in `mbist.yml`. With `programmable:`, the controller
+reads its test from input pins instead. After tape-out you can load a
+different march test, a data background and retention pauses over JTAG,
 without a respin.
 
-With the pins idle, the controller runs the `--algo` algorithm exactly as the
+With the pins idle, the controller runs its built-in `test:` exactly as the
 fixed controller would: the same memory accesses in the same clock cycles.
 Power-on BIST therefore needs no load.
 
 ## Turning it on
 
-```yaml
-programmable: true
-```
-
-or, to size the controller:
+List the tests the controller must be able to run after tape-out under
+`fits:`. The controller is sized to the largest of them and its own test:
 
 ```yaml
-programmable:
-  max_elements: 8     # march elements a program can have (2-16, default 8)
-  max_ops: 8          # ops per element, single-port only (2-8, default 8)
-  pause_bits: 16      # width of the pause counter (1-32, default 16)
-  words_per_row: 4    # column-mux factor, for row-fast order and physical patterns
+controllers:
+  mbist1:
+    memories: [ram0]
+    test: march-c
+    programmable: { fits: [march-ss, retention.alg] }
 ```
 
-`words_per_row` defaults to `redundancy.words_per_row`, or 1. When both are
-given they must agree.
+`programmable: true` sizes it to its own test only. The size can also be set
+by hand:
 
-`generate` refuses a size that cannot hold the `--algo` algorithm: March SS
-has five ops per element, so it needs `max_ops: 5` or more.
+```yaml
+controllers:
+  mbist1:
+    memories: [ram0]
+    programmable:
+      max_elements: 8     # march elements a program can have (2-16)
+      max_ops: 8          # ops per element, single-port only (2-8)
+      pause_bits: 16      # width of the pause counter (1-32, default 16)
+      words_per_row: 4    # column-mux factor, for row-fast order and physical patterns
+```
+
+A size given by hand that cannot hold the tests in `fits:` or the built-in
+test is refused: March SS has five ops per element, so it needs `max_ops: 5`
+or more. `words_per_row` defaults to `repair.words_per_row`, or 1. When both
+are given they must agree.
+
+`generate` writes each programmable controller's cell count next to the same
+controller built fixed into `out/report.txt`, so you see the cost before
+tape-out.
 
 Every shape works with it: single-port, `march-1r1w`, `march-2rw`, shared bus,
 tester-driven and on-chip repair, diagnosis, and `--test` fault injection.
@@ -39,15 +53,15 @@ tester-driven and on-chip repair, diagnosis, and `--test` fault injection.
 
 | Pin | Direction | Width | Meaning |
 |---|---|---|---|
-| `prog_en` | in | 1 | 0: run the `--algo` algorithm. 1: run `prog_data` |
+| `prog_en` | in | 1 | 0: run the built-in test. 1: run `prog_data` |
 | `prog_data` | in | program width | The encoded program (see [Encoding](#encoding)) |
 | `prog_background` | in | `data_width` | XORed into every written and expected word while `prog_en` is 1 |
 | `prog_pause_cycles` | in | `pause_bits` | Length of every pause, in clk cycles |
 | `bist_pausing` | out | 1 | High while the controller pauses |
 
 The controller has no program storage of its own. Hold all four inputs steady
-from `bist_start` until `bist_done`. After `wrap-test-access`, the test data
-registers hold them; they reset to 0, which selects the default algorithm.
+from `bist_start` until `bist_done`. After `add_jtag`, the test data
+registers hold them; they reset to 0, which selects the built-in test.
 
 `bist_pausing` lets the chip or the tester act during a pause, for example to
 lower the array supply for a retention test. The pause length comes only
@@ -90,8 +104,8 @@ either r0 @checker
   address up or down.
 - **Pauses.** `t<N>` alone on a line pauses once after the element before it.
   The pause length is `prog_pause_cycles`, so every pause in a program has
-  the same length; `N` is only the default that `autombist program` and
-  `wrap-test-access --program` load. This differs from the research engine,
+  the same length; `N` is only the default that `patterns` loads when
+  `test.yml` gives no `pause_cycles`. This differs from the research engine,
   which runs a wait once per address.
 
 ### Two-port programs
@@ -114,35 +128,37 @@ down r1.0 r1.1        # both read the same address
 - On a 1r1w memory, port 0 only reads and port 1 only writes.
 - Port 1 cannot read while port 0 writes.
 
-`autombist program` refuses anything outside these rules. The controller
-also masks it in hardware, so a bad word cannot make the ports collide or
-pass a memory falsely.
+`generate` (for `fits:`) and `patterns` refuse anything outside these rules.
+The controller also masks it in hardware, so a bad word cannot make the ports
+collide or pass a memory falsely.
 
 ## Loading a program
 
-Over JTAG, after `wrap-test-access`:
+Over JTAG: `add_jtag` writes `test.yml` next to `jtag.yml`. Name the program
+for the controller there and run `patterns`:
+
+```yaml
+chip: jtag/chip.json
+controllers:
+  mbist1: { test: retention.alg, pause_cycles: 200000, schedule: 0 }
+```
 
 ```bash
-autombist generate --config config.yml --emit-manifest
-autombist wrap-test-access --manifest out/sram_1rw --emit-icl --emit-stil \
-    --program retention.alg --pause-cycles 200000
+autombist patterns out/test.yml
 ```
+
+| `test.yml` key | Meaning |
+|---|---|
+| `test` | `default` (the built-in test), a built-in name such as `march-ss`, or a program file, relative to `test.yml` |
+| `background` | The data background, a number such as `0x55`; default 0 |
+| `pause_cycles` | The pause length in clk cycles; default the program's own `t<N>`, else 0 |
 
 The `run_mbist` PDL, the vectors, the JTAG testbench and the STIL all write
 the program registers and set `prog_en` before starting the BIST, clear
 `prog_en` at the end, and size the run loop for the loaded program.
-
-To drive the pins some other way, for example from an on-chip processor,
-`autombist program` prints the values and the BIST's length:
-
-```console
-$ autombist program march_ss --config out/sram_1rw/config.yml
-prog_en           = 1
-prog_data         = 188'h...
-prog_background   = 8'h0
-prog_pause_cycles = 16'd0
-BIST length       = ... clk cycles
-```
+`patterns` refuses a test on a controller that is not programmable, and a
+program with more elements or ops than the controller holds, or a background
+or pause that does not fit its registers. See {doc}`spec-flow`.
 
 ## Encoding
 
@@ -162,10 +178,10 @@ Single-port, with P = ceil(log2(`max_elements`)) and S = ceil(log2(`max_ops`)):
 | element `[4 +: S]` | number of ops minus 1 |
 | then one 2-bit field per op | `[0]` write (else read), `[1]` value |
 
-At the default size this is 188 bits.
+At 8 elements of 8 ops this is 188 bits.
 
 Two-port: the same header, then `max_elements` elements of 12 bits (100 bits
-at the default size):
+at 8 elements):
 
 | Element bits | Field |
 |---|---|
@@ -190,8 +206,8 @@ A loaded program takes:
   port 1 writes.
 
 On a shared bus, multiply by the number of memories. This is the same model
-as the fixed controllers' (see {doc}`reports`), and `autombist program` and
-`wrap-test-access --program` use it.
+as the fixed controllers', and `add_jtag` and `patterns` size the run loop
+with it.
 
 ## Area
 
@@ -202,7 +218,7 @@ pattern generator and a pause counter. Measured with Yosys generic cells
 | Controller | Cells | Flip-flops |
 |---|---|---|
 | Fixed March C- (`march_c_top`) | 395 | 50 |
-| Programmable, default size (`march_prog_top`) | 957 | 69 |
+| Programmable, 8 elements of 8 ops (`march_prog_top`) | 957 | 69 |
 
 On a small memory the decoding is a larger share. For the whole 16 × 8
 wrapper (`tests/golden/metrics.yml`, same cell count), `programmable-march-c`
@@ -211,8 +227,10 @@ both.
 
 The program itself is not in these numbers: it lives in the test-access
 registers, one flip-flop per bit of `prog_data`, `prog_background` and
-`prog_pause_cycles` (188 + 32 + 16 at the default size). Smaller
-`max_elements` and `max_ops` shrink both.
+`prog_pause_cycles` (188 + 32 + 16 at 8 elements of 8 ops). Smaller
+`max_elements` and `max_ops` shrink both; sizing by `fits:` keeps them as
+small as the listed tests allow. `out/report.txt` gives the cell count of
+each programmable controller you generate.
 
 ## Verification
 

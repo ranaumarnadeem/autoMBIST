@@ -5,10 +5,22 @@ commands that write them are in {doc}`cli-reference`.
 
 ## Output directory layout
 
-`autombist generate --out out` writes one module directory,
-`out/<memory_name>/`. Under `topology: shared-bus` the directory and the
-wrapper are named after `wrapper_module_name` instead, since several memories
-share the one controller.
+`autombist generate mbist.yml --out out` writes:
+
+| Path | Contents |
+|---|---|
+| `out/controllers/<controller>/<module>/` | One module directory per controller (below). `<module>` is the memory's module name; for a controller with several memories it is the wrapper's module name, `<name>_<controller>` |
+| `out/controllers/<controller>/spec_config.yml` | The config the spec gave this controller, as the generator read it |
+| `out/faults/<controller>/<module>/` | With `--test`: the same controller built for fault injection |
+| `out/<name>.v` | The MBIST top: one instance `u_<controller>` per controller |
+| `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
+| `out/build.json` | The record of what was built, which `add_jtag` reads |
+| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's |
+
+`add_jtag` then writes `out/jtag/` and `out/test.yml`, and `patterns` writes
+`out/patterns/<test file name>/` (see [jtag/](#jtag)).
+
+A module directory holds:
 
 | Path | Written | Contents |
 |---|---|---|
@@ -23,7 +35,7 @@ share the one controller.
 | `<memory_name>_saboteur.v` | `--test` | Fault-injection wrapper around the memory model |
 | `faults/*.hex` | `--test` | Fault masks: `sa0_faults.hex` and `sa1_faults.hex`, `tf_up_faults.hex`, `tf_down_faults.hex`, or `pc_mask.hex`, by `--fault-type` |
 | `Makefile` | `--test` | Fault-simulation Makefile that `simulate` runs |
-| `manifest.json` | `--emit-manifest` | Synthesis plan (below) |
+| `manifest.json` | without `--test` | Synthesis plan (below) |
 
 Later commands add to the same directory:
 
@@ -33,17 +45,19 @@ Later commands add to the same directory:
 | `reports/latest.json`, `reports/results.json` | `simulate`, `run` | The simulation report (below); the two files are identical |
 | `reports/report.txt` | `simulate`, `run` | Plain-text rendering of the same report |
 | `faultflow/` | `grade-controller`, `run --faultflow` | FaultFlow bundle: `manifest.json`, `options.ofs`, `run_faultflow.sh`; after a run also `synth/`, `run/`, `run.log`; `clean/` for a `--test` build |
-| `test-access/` | `wrap-test-access --manifest` | The wrapped design, see below |
 
-`simulate`, `run` and `grade-controller` accept either the module directory or
-its parent as `--out`; a parent must hold exactly one generated directory.
+`simulate` and `grade-controller` accept either the module directory or
+its parent, `out/controllers/<controller>`, as `--out`; a parent must hold
+exactly one generated directory.
 
-### test-access/
+### jtag/
 
-`wrap-test-access` writes to `--out` (default `<manifest dir>/test-access`
-with `--manifest`, else `out/test-access`): the wrapped netlist
-`<top>_test_access.v`, and on request the ICL, BSDL, `run_mbist` PDL,
-vectors, JTAG testbench and STIL. The file list and when each is written are
+`add_jtag` writes to `--out` (default `jtag/` next to `jtag.yml`): the
+inserted netlist `<top>_test_access.v`, its ICL and BSDL, the `run_mbist` PDL,
+vectors, JTAG testbench with `run_tb_jtag.sh`, STIL, and `chip.json` (below).
+It also writes `test.yml` next to `jtag.yml`, unless one exists. `patterns`
+writes the PDL, vectors, testbench, `run_tb_jtag.sh`, STIL and a copy of the
+netlist to `patterns/<test file name>/` next to `test.yml`. The file list is
 in [test access: outputs](test-access.md#outputs).
 
 ## Simulation report
@@ -89,8 +103,8 @@ when it is missing.
 
 ## manifest.json
 
-`generate --emit-manifest` (or `run --emit-manifest`) writes `manifest.json`
-in the module directory. It tells an external synthesis tool such as FaultFlow
+`generate` writes `manifest.json` in each controller's module directory. It
+tells an external synthesis tool such as FaultFlow
 how to synthesize the generated design without reading autoMBIST's config.
 `format` is `autombist_instance_manifest`; `schema_version` is `1.1.0`.
 Changes within 1.x are additive, so a reader of an older 1.x version can ignore
@@ -106,7 +120,7 @@ fields it does not know.
 | `module_outdir` | Absolute path of the module directory |
 | `sources` | `wrapper` (`<name>_mbist.v`) and `blackbox_stub` (`<memory_name>_bbox.v`) |
 | `instances` | Every instance in the wrapper (below) |
-| `test_access` | `null` until `wrap-test-access --manifest` fills it in |
+| `test_access` | `null`. The JTAG network is recorded in `chip.json` instead (below) |
 
 Each entry of `instances`:
 
@@ -131,36 +145,32 @@ How to use the hints:
   instrument boundary. Instances with the same `module_type` and `parameters`
   are one synthesized block.
 
-### The test_access block
+## chip.json
 
-After `wrap-test-access --manifest DIR`, `test_access` describes the wrapped
-netlist:
+`add_jtag` writes `chip.json` next to the inserted netlist: the record of the
+chip that was built. Keep it with the tape-out data; `patterns` reads it.
+`format` is `autombist-chip`; `schema_version` is `1`.
 
-| Field | Contents |
+| Key | Contents |
 |---|---|
-| `wrapped` | `true` |
-| `top_module`, `output_verilog`, `output_dir` | The wrapped top and where it was written |
-| `icl_path`, `bsdl_path` | With `--emit-icl`, else `null` |
-| `stil` | With `--emit-stil`: `path`, `tck_period_ns`, `clk_period_ns`; else `null` |
-| `tap` | `idcode`, `idcode_is_placeholder`, `instruction_length`, `network_access_instruction`, `network_access_opcode`; with the BSDL also `bsdl_entity`, `tck_max_freq_hz` |
-| `boundary_ports` | `tck`, `tms`, `tdi`, `tdo`, `trst_n` |
-| `network_instruction`, `network_opcode` | The instruction that selects the network and its opcode |
-| `idcode_value` | The IDCODE as an integer |
-| `chip_reset` | `{"port", "active": "low"}` when control registers also clear on the chip reset, else `null` |
-| `memory_blackboxed` | `true` when the memory stub stood in for its model |
-| `instances` | Every instance of the wrapped top. Modules are as named in `output_verilog`, already parameter-specialized, so there are no `parameters`. warptap cells have categories `jtag_tap`, `ijtag_sib`, `ijtag_tdr` or `ijtag_scan_mux` and `hierarchy_hint` `separate` |
-| `instruments` | Each wrapped port: `name`, `role` (`control` or `status`), `width`, `sib`, `tdr_bits`, `capture_sync` |
+| `format`, `schema_version` | `"autombist-chip"`, `1` |
+| `name` | The top the network was inserted into |
+| `jtag` | The `jtag.yml` settings used: `build`, `top`, `sources`, `idcode`, `tck_max_freq_mhz`, `clk_period_ns`, `access_instruction`, `network` (each branch with its `controllers`). Paths are relative to `chip.json` |
+| `files` | `verilog`, `icl`, `bsdl`: each `{"path", "sha256"}` |
+| `tap` | `idcode`, `idcode_is_placeholder`, `instruction_length`, `network_access_instruction`, `network_access_opcode`, `bsdl_entity`, `tck_max_freq_hz` |
+| `controllers` | Each controller: `name`, `test` (its built-in test), `memories`, and `programmable` (the programmable controller's size and shape, or `null` for a fixed controller) |
 
-`wrap-test-access` refuses to write the block when a port's SIB or TDR cells
-in the netlist do not match its role and width. Specialized module names look
-like `\$paramod$<hash>\march_c_top`; pass names that start with `\` to Yosys
-verbatim. See {doc}`test-access`.
+`patterns` rebuilds the netlist, ICL and BSDL from the build `jtag.build`
+names and refuses to write patterns if any hash differs. See {doc}`spec-flow`
+and {doc}`test-access`.
 
 ## config.yml snapshot
 
 `generate` writes the resolved config to `<module>/config.yml`. It holds every
-key of the input config, with validation's derived values filled in, plus the
-run's parameters:
+key of the config the spec gave the controller (`spec_config.yml`: the
+memory's pins and widths, `redundancy` from `repair:`, `repair_ports`,
+`programmable`, `topology` and `memories` for several memories), with
+validation's derived values filled in, plus the run's parameters:
 
 | Key | Contents |
 |---|---|
@@ -171,10 +181,9 @@ run's parameters:
 | `sa0_faults_file`, `sa1_faults_file`, `tf_up_faults_file`, `tf_down_faults_file`, `pc_faults_file` | `--test` only: absolute paths of the fault masks |
 | `redundancy.mem_addr_width`, `redundancy.mem_data_width`, and other derived widths | With redundancy: the physical memory's widths |
 
-The snapshot is what `simulate`, `grade-controller`, `wrap-test-access
---config` and `--manifest` read. It is also a valid `--config` for `generate`,
-which reproduces the same design; the run parameters in it are then replaced
-by the new command's options.
+The snapshot is what `simulate`, `grade-controller`, `add_jtag` and
+`patterns` read. `autombist convert` turns a snapshot into a one-controller
+spec that generates the same controller.
 
 ## Other reports
 

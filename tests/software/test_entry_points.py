@@ -62,7 +62,7 @@ def test_tcl_shell_loads_as_a_plain_file(monkeypatch) -> None:
     names = runpy.run_path(str(PACKAGE_DIR / "tcl_shell.py"), run_name="tcl_shell_as_a_file")
 
     assert names["__package__"] == ""
-    assert {"TclShell", "generate_from_config", "run_simulation", "normalize_lef_units"} <= names.keys()
+    assert {"TclShell", "run_simulation", "normalize_lef_units"} <= names.keys()
 
 
 def _imported_names(statements: list[ast.stmt]) -> set[tuple[str, str]]:

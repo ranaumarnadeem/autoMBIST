@@ -5,6 +5,9 @@ other `--json` test either mocks run_simulation (fast, cli-wiring-only) or
 drives the research engine via Verilator (test_cli_json_output.py); this file
 is the one place that proves the array-fault path's --json plumbing works
 against a real Icarus Verilog + cocotb run.
+
+The spec is CONFIG converted with ``spec.convert_config``: one controller,
+``mbist``, its module directory ``out/controllers/mbist/sram_1rw``.
 """
 from __future__ import annotations
 
@@ -13,15 +16,15 @@ import shutil
 from pathlib import Path
 
 import pytest
-import yaml
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.skipif(
-    shutil.which("iverilog") is None or shutil.which("make") is None,
-    reason="needs Icarus Verilog + make on PATH (Linux/WSL only)",
+    any(shutil.which(tool) is None for tool in ("iverilog", "make", "yosys")),
+    reason="needs Icarus Verilog + make on PATH (Linux/WSL only), and yosys (generate reads the wrapper's ports)",
 )
 
 from autombist.main import app  # noqa: E402
+from autombist.spec import convert_config  # noqa: E402
 
 runner = CliRunner()
 
@@ -35,33 +38,34 @@ CONFIG = {
 }
 
 
-def test_cli_run_json_prints_parseable_report(tmp_path: Path) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
+def _spec(directory: Path) -> Path:
+    spec = directory / "mbist.yml"
+    spec.write_text(convert_config(CONFIG), encoding="utf-8")
+    return spec
 
-    result = runner.invoke(
-        app,
-        ["run", "--config", str(config_path), "--out", str(tmp_path / "out"), "--json"],
-    )
+
+def test_cli_run_json_prints_parseable_report(tmp_path: Path) -> None:
+    spec = _spec(tmp_path)
+
+    result = runner.invoke(app, ["run", str(spec), "--out", str(tmp_path / "out"), "--json"])
 
     assert result.exit_code == 0, result.output
+    # One document, {controller: report}: generate's own status lines stay out of it.
     payload = json.loads(result.output)
-    assert payload["status"] == "pass"
-    assert payload["config"]["memory_name"] == "sram_1rw"
-    assert "Generated MBIST wrapper" not in result.output
+    assert list(payload) == ["mbist"]
+    assert payload["mbist"]["status"] == "pass"
+    assert payload["mbist"]["config"]["memory_name"] == "sram_1rw"
+    assert "MBIST top:" not in result.output
 
 
 def test_cli_simulate_json_prints_parseable_report(tmp_path: Path) -> None:
-    config_path = tmp_path / "config.yml"
-    config_path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
+    spec = _spec(tmp_path)
     out_dir = tmp_path / "out"
 
-    generate_result = runner.invoke(
-        app, ["generate", "--config", str(config_path), "--out", str(out_dir)]
-    )
+    generate_result = runner.invoke(app, ["generate", str(spec), "--out", str(out_dir)])
     assert generate_result.exit_code == 0, generate_result.output
 
-    result = runner.invoke(app, ["simulate", "--out", str(out_dir), "--json"])
+    result = runner.invoke(app, ["simulate", "--out", str(out_dir / "controllers" / "mbist"), "--json"])
 
     assert result.exit_code == 0, result.output
     # The WHOLE of stdout must be one parseable JSON document -- not "JSON plus
@@ -86,10 +90,10 @@ def test_relative_out_works_across_separate_generate_and_simulate_invocations(
     this path -- this one drives the CLI with a relative --out from a chdir'd
     cwd, matching a fresh checkout followed literally."""
     monkeypatch.chdir(tmp_path)
-    Path("config.yml").write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
+    _spec(tmp_path)
 
-    generate_result = runner.invoke(app, ["generate", "--config", "config.yml", "--out", "out"])
+    generate_result = runner.invoke(app, ["generate", "mbist.yml", "--out", "out"])
     assert generate_result.exit_code == 0, generate_result.output
 
-    result = runner.invoke(app, ["simulate", "--out", "out"])
+    result = runner.invoke(app, ["simulate", "--out", "out/controllers/mbist"])
     assert result.exit_code == 0, result.output

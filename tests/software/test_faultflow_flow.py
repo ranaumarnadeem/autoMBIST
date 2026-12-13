@@ -160,8 +160,8 @@ def test_emit_bundle_writes_all_files(tmp_path: Path) -> None:
     bundle = emit_bundle(module_outdir, _config(), FaultFlowOptions(repo=repo))
     for name in ("manifest.json", "options.ofs", "run_faultflow.sh", "README.txt"):
         assert (bundle / name).exists(), f"missing {name}"
-    # the output directory's own manifest.json (generate --emit-manifest,
-    # wrap-test-access) is never touched
+    # the output directory's own manifest.json (the one `generate mbist.yml`
+    # writes for each controller) is never touched
     assert not (module_outdir / "manifest.json").exists()
     run = (bundle / "run_faultflow.sh").read_text(encoding="utf-8")
     assert "synthesize_from_manifest" in run

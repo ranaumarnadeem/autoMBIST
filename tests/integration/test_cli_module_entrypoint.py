@@ -28,8 +28,8 @@ def test_python_dash_m_autombist_dot_cli_actually_runs(tmp_path: Path) -> None:
         capture_output=True, text=True, check=False, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "Created starter MBIST config" in result.stdout, result.stdout
-    assert (tmp_path / "config.yml").is_file(), (
+    assert "Created starter MBIST spec" in result.stdout, result.stdout
+    assert (tmp_path / "mbist.yml").is_file(), (
         "the command reported success but created no files -- this is the "
         "exact silent no-op this test exists to catch"
     )

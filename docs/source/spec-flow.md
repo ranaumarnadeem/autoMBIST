@@ -66,7 +66,7 @@ controller of its own.
 | `memories` | The memories it tests |
 | `test` | The built-in test: `march-c` (default for one read/write port), `march-ss`, `march-1r1w`, `march-2rw`, ... |
 | `programmable` | Load other tests after tape-out ({doc}`programmable`). `fits:` lists the tests it must hold, and the controller is sized to the largest. `true` means sized to its own test only |
-| `repair` | Spare rows and columns, and on-chip repair: the `redundancy` keys in {doc}`configuration`. For repair driven by a tester, the repair pins are worked out for you |
+| `repair` | Spare rows and columns, and on-chip repair: the keys in {doc}`configuration`. For repair driven by a tester, the repair pins are worked out for you |
 
 Mistakes are refused with the key to write, for example
 `memories.ram0: the write-enable pin we0 doesn't say whether it is active-low;
@@ -82,8 +82,8 @@ and marked `CHECK`.
 autombist generate mbist.yml [--out out]
 ```
 
-It builds each controller as before, under `out/controllers/<controller>/`,
-then writes:
+It builds each controller under `out/controllers/<controller>/` (see
+{doc}`reports`), then writes:
 
 - **`out/<name>.v`, the MBIST top.** One instance of each controller. `clk`
   and `rst_n` are shared. Each controller's test pins are named
@@ -106,6 +106,12 @@ then writes:
 - **`out/jtag.yml`.** The proposed JTAG network, to review (next section).
 - **`out/build.json`.** The record of what was built, which `add_jtag` reads.
 
+`autombist simulate --out out/controllers/<controller>` simulates one
+controller; `autombist run mbist.yml` generates and simulates every
+controller with its memories' models. With `--test`, `generate` also builds
+each controller for fault injection under `out/faults/<controller>/`
+({doc}`configuring`).
+
 ## 3. The JTAG network: jtag.yml and add_jtag
 
 `generate` proposes one branch per controller:
@@ -124,6 +130,8 @@ so the path stays short. You can reorder the branches, put several
 controllers behind one (`- { branch: mem, controllers: [mbist1, mbist2] }`),
 and set the IDCODE, the TCK limit (`tck_max_freq_mhz`) and the STIL's clock
 period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
+`access_instruction`, and inserting into your own design instead of the MBIST
+top (`top`, `sources`), are in [the CLI reference](cli-reference.md#add_jtag).
 
 ```bash
 autombist add_jtag out/jtag.yml
@@ -178,6 +186,6 @@ start a few TCK cycles apart, one register write each.
 
 - Every controller runs on the one `clk` of the MBIST top.
 - The network has one level of branches.
-- `generate mbist.yml` has no fault-injection build: use
-  `generate --config ... --test` on one controller for that ({doc}`configuring`).
+- `add_jtag` always inserts an IJTAG network behind the TAP; plain JTAG test
+  data registers without IJTAG are not available yet.
 - Patterns are proven in RTL simulation and STIL replay, not on a tester.

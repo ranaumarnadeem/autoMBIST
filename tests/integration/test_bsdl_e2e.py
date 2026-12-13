@@ -1,14 +1,16 @@
-"""`wrap-test-access --emit-icl` writes the BSDL its ICL AccessLink points at, and
-the values the BSDL states are the ones the wrapped hardware has.
+"""`add_jtag jtag.yml` writes the BSDL its ICL AccessLink points at, and the
+values the BSDL states are the ones the inserted hardware has.
 
 The checks that give it teeth:
-  * the BSDL's EXTEST opcode and instruction length equal the IR load the retargeted
-    vectors actually play -- two outputs built from different warptap sources;
-  * `--idcode` is read back from the wrapped RTL through TDO, by the same testbench
-    that plays the BIST vectors, and the BSDL and the manifest state that value;
+  * the BSDL's access-instruction opcode and instruction length equal the IR load the
+    retargeted vectors actually play -- two outputs built from different warptap sources;
+  * jtag.yml's `idcode` is read back from the inserted RTL through TDO, by the same
+    testbench that plays the BIST vectors, and the BSDL and chip.json state that value;
   * the same read-back fails when it expects the wrong IDCODE;
-  * UrJTAG, a BSDL parser independent of warptap, reads the file as the manifest states
+  * UrJTAG, a BSDL parser independent of warptap, reads the file as chip.json states
     it, and refuses a damaged copy.
+
+The spec is an old one-controller config converted with ``spec.convert_config``.
 
 Skips without a warptap that has BSDL and IDCODE support, Yosys or Icarus Verilog.
 """
@@ -27,6 +29,7 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
+from autombist.spec import convert_config
 
 
 def _warptap_supports(module: str, attribute: str) -> bool:
@@ -49,21 +52,28 @@ HW = Path(__file__).resolve().parents[1] / "hardware"
 CONFIG = {"memory_name": "sram_1rw", "wrapper_module_name": "bd_ctrl", "addr_width": 3, "data_width": 4,
           "we_active_low": True,
           "ports": {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}}
+TOP = "bd_ctrl"
 CUSTOM_IDCODE = 0x5CA1AB1F
 
 
-def _wrap(tmp_path: Path, *extra: str, expect_ok: bool = True):
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(tmp_path / "out"),
-                                 "--emit-manifest"])
+def _wrap(tmp_path: Path, expect_ok: bool = True, **jtag):
+    """generate + add_jtag, with ``jtag`` set in jtag.yml. Returns add_jtag's
+    result, out/jtag, and chip.json (None when add_jtag failed)."""
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(CONFIG, "march-c", name=TOP), encoding="utf-8")
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
-    module_outdir = tmp_path / "out" / CONFIG["memory_name"]
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl", *extra])
+    if jtag:
+        data = yaml.safe_load((out / "jtag.yml").read_text(encoding="utf-8"))
+        data.update(jtag)
+        (out / "jtag.yml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
+    access = out / "jtag"
     if expect_ok:
         assert result.exit_code == 0, result.output
-    manifest = json.loads((module_outdir / "manifest.json").read_text(encoding="utf-8"))
-    return result, module_outdir / "test-access", manifest
+        return result, access, json.loads((access / "chip.json").read_text(encoding="utf-8"))
+    return result, access, None
 
 
 def _opcode(bsdl: str, instruction: str) -> str:
@@ -112,24 +122,26 @@ def _run_idcode_read(access: Path, expected: int) -> subprocess.CompletedProcess
                           capture_output=True, text=True)
 
 
-def test_emit_icl_writes_a_bsdl_the_icl_the_pdl_and_the_manifest_point_at(tmp_path: Path) -> None:
-    result, access, manifest = _wrap(tmp_path)
-    top = "bd_ctrl"
+def test_add_jtag_writes_a_bsdl_the_icl_the_pdl_and_chip_json_point_at(tmp_path: Path) -> None:
+    from autombist.testaccess import network_access
+
+    result, access, chip = _wrap(tmp_path)
+    top = TOP
     bsdl_path = access / f"{top}_test_access.bsd"
     bsdl = bsdl_path.read_text(encoding="utf-8")
     icl = (access / f"{top}_test_access.icl").read_text(encoding="utf-8")
     pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
-    block = manifest["test_access"]
-    tap = block["tap"]
+    tap = chip["tap"]
 
-    assert f"BSDL:             {bsdl_path}" in result.output and "assumed" in result.output
+    assert f"BSDL:        {bsdl_path}" in result.output
+    assert "IDCODE:      0x" in result.output and "warptap placeholder" in result.output
     assert f"entity {top} is" in bsdl and f"BSDLEntity {top};" in icl
     assert "IJTAG_ACCESS { ScanInterface {" in icl
-    # the AccessLink lists one client interface per wrapped port's top-level SIB
-    assert len(re.findall(r"^\s*\w+\.client;$", icl, re.MULTILINE)) == len(block["instruments"])
+    # the AccessLink lists one client interface per top-level SIB: one per jtag.yml branch
+    assert len(re.findall(r"^\s*\w+\.client;$", icl, re.MULTILINE)) == len(chip["jtag"]["network"]) == 1
     assert f"# BSDL: {bsdl_path.name}" in pdl and f"# ICL: {top}_test_access.icl" in pdl
-    assert Path(block["bsdl_path"]) == bsdl_path
-    assert Path(block["icl_path"]).name == f"{top}_test_access.icl"
+    assert chip["files"]["bsdl"]["path"] == bsdl_path.name
+    assert chip["files"]["icl"]["path"] == f"{top}_test_access.icl"
 
     # every clock the PDL's run loop counts is a clock port of the ICL's top module (IEEE
     # 1687 needs an iRunLoop -sck port to be one)
@@ -138,53 +150,56 @@ def test_emit_icl_writes_a_bsdl_the_icl_the_pdl_and_the_manifest_point_at(tmp_pa
     assert sck == {"clk"} and all(f"ClockPort {port};" in top_module for port in sck), (sck, top_module[:400])
 
     # the BSDL's IJTAG_ACCESS and instruction length are what the vectors really load, and
-    # what the manifest tells FaultFlow
+    # what chip.json records
     length = int(tap["instruction_length"])
     assert f"INSTRUCTION_LENGTH of {top} : entity is {length};" in bsdl
     loaded = _ir_loaded_by((access / f"{top}_run_mbist.vec").read_text(encoding="utf-8"), length)
     assert format(loaded, f"0{length}b") == _opcode(bsdl, "IJTAG_ACCESS") == tap["network_access_opcode"]
-    assert tap["network_access_instruction"] == block["network_instruction"] == "IJTAG_ACCESS"
-    assert block["network_opcode"] == loaded
+    assert tap["network_access_instruction"] == "IJTAG_ACCESS"
+    assert network_access(chip["jtag"]["access_instruction"]).opcode == loaded
     assert '"BYPASS (EXTEST, SAMPLE, PRELOAD)"' in bsdl
     assert tap["bsdl_entity"] == top
     assert tap["tck_max_freq_hz"] == 10e6 and "1.000000e+07, BOTH" in bsdl
 
 
-def test_behind_extest_the_bsdl_icl_vectors_and_manifest_all_say_extest(tmp_path: Path) -> None:
-    result, access, manifest = _wrap(tmp_path, "--access-instruction", "extest")
-    top = "bd_ctrl"
+def test_behind_extest_the_bsdl_icl_vectors_and_chip_json_all_say_extest(tmp_path: Path) -> None:
+    from autombist.testaccess import network_access
+
+    _, access, chip = _wrap(tmp_path, access_instruction="extest")
+    top = TOP
     bsdl = (access / f"{top}_test_access.bsd").read_text(encoding="utf-8")
     icl = (access / f"{top}_test_access.icl").read_text(encoding="utf-8")
-    block = manifest["test_access"]
+    pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
 
     assert "EXTEST { ScanInterface {" in icl and "IJTAG_ACCESS" not in bsdl
     loaded = _ir_loaded_by((access / f"{top}_run_mbist.vec").read_text(encoding="utf-8"), 4)
-    assert format(loaded, "04b") == _opcode(bsdl, "EXTEST") == block["tap"]["network_access_opcode"] == "0000"
-    assert (block["network_instruction"], block["network_opcode"]) == ("EXTEST", 0)
-    assert "a board-level EXTEST also reaches the network" in result.output
+    assert format(loaded, "04b") == _opcode(bsdl, "EXTEST") == chip["tap"]["network_access_opcode"] == "0000"
+    assert chip["tap"]["network_access_instruction"] == "EXTEST"
+    assert chip["jtag"]["access_instruction"] == "extest" and network_access("extest").opcode == loaded == 0
+    assert "EXTEST (IR 4'b0000)" in pdl
 
 
-def test_the_tck_limit_and_idcode_options_reach_the_bsdl_and_the_manifest(tmp_path: Path) -> None:
-    result, access, manifest = _wrap(tmp_path, "--tck-max-freq-mhz", "25", "--idcode", hex(CUSTOM_IDCODE))
-    bsdl = (access / "bd_ctrl_test_access.bsd").read_text(encoding="utf-8")
-    tap = manifest["test_access"]["tap"]
+def test_jtag_yml_tck_limit_and_idcode_reach_the_bsdl_and_chip_json(tmp_path: Path) -> None:
+    result, access, chip = _wrap(tmp_path, tck_max_freq_mhz=25, idcode=CUSTOM_IDCODE)
+    bsdl = (access / f"{TOP}_test_access.bsd").read_text(encoding="utf-8")
+    tap = chip["tap"]
 
     assert "2.500000e+07, BOTH" in bsdl and tap["tck_max_freq_hz"] == 25e6
     assert _idcode(bsdl) == CUSTOM_IDCODE and tap["idcode"] == "0x5CA1AB1F"
-    assert manifest["test_access"]["idcode_value"] == CUSTOM_IDCODE  # as FaultFlow reads it
+    assert chip["jtag"]["idcode"] == CUSTOM_IDCODE and chip["jtag"]["tck_max_freq_mhz"] == 25
     assert tap["idcode_is_placeholder"] is False
-    assert "set by --idcode" in result.output and "assumed" not in result.output
+    assert "IDCODE:      0x5CA1AB1F" in result.output and "placeholder" not in result.output
 
 
-@pytest.mark.parametrize("idcode", [None, hex(CUSTOM_IDCODE)], ids=["default", "custom"])
-def test_the_idcode_is_read_back_from_the_wrapped_rtl_and_matches_the_bsdl(tmp_path: Path, idcode) -> None:
+@pytest.mark.parametrize("idcode", [None, CUSTOM_IDCODE], ids=["default", "custom"])
+def test_the_idcode_is_read_back_from_the_inserted_rtl_and_matches_the_bsdl(tmp_path: Path, idcode) -> None:
     from warptap.tap_model import IDCODE_VALUE
 
-    extra = () if idcode is None else ("--idcode", idcode)
-    _, access, manifest = _wrap(tmp_path, *extra)
+    extra = {} if idcode is None else {"idcode": idcode}
+    _, access, chip = _wrap(tmp_path, **extra)
     value = IDCODE_VALUE if idcode is None else CUSTOM_IDCODE
-    bsdl = (access / "bd_ctrl_test_access.bsd").read_text(encoding="utf-8")
-    assert _idcode(bsdl) == value and manifest["test_access"]["tap"]["idcode"] == f"0x{value:08X}"
+    bsdl = (access / f"{TOP}_test_access.bsd").read_text(encoding="utf-8")
+    assert _idcode(bsdl) == value and chip["tap"]["idcode"] == f"0x{value:08X}"
 
     run = _run_idcode_read(access, value)
 
@@ -196,7 +211,7 @@ def test_the_idcode_read_back_fails_when_it_expects_the_wrong_value(tmp_path: Pa
     """Control: the read-back above is a real comparison, not a test that always passes."""
     from warptap.tap_model import IDCODE_VALUE
 
-    _, access, _ = _wrap(tmp_path, "--idcode", hex(CUSTOM_IDCODE))
+    _, access, _ = _wrap(tmp_path, idcode=CUSTOM_IDCODE)
 
     run = _run_idcode_read(access, IDCODE_VALUE)
 
@@ -205,31 +220,22 @@ def test_the_idcode_read_back_fails_when_it_expects_the_wrong_value(tmp_path: Pa
 
 
 def test_an_idcode_without_bit_0_is_refused_before_any_output_is_written(tmp_path: Path) -> None:
-    result, access, _ = _wrap(tmp_path, "--idcode", "0x1A5A5002", expect_ok=False)
+    result, access, _ = _wrap(tmp_path, expect_ok=False, idcode=0x1A5A5002)
 
     assert result.exit_code == 1
     assert "bit 0" in result.output
     assert not access.exists()
+    assert not (tmp_path / "out" / "test.yml").exists()
 
 
-@pytest.mark.parametrize("bad", ["0", "-5", "nan"])
-def test_an_unusable_tck_limit_is_refused(tmp_path: Path, bad: str) -> None:
-    result, access, _ = _wrap(tmp_path, "--tck-max-freq-mhz", bad, expect_ok=False)
+@pytest.mark.parametrize("bad", [0, -5, float("nan"), float("inf")], ids=["0", "-5", "nan", "inf"])
+def test_an_unusable_tck_limit_is_refused(tmp_path: Path, bad: float) -> None:
+    result, access, _ = _wrap(tmp_path, expect_ok=False, tck_max_freq_mhz=bad)
 
-    assert result.exit_code != 0
+    assert result.exit_code == 1, result.output
+    assert "tck_max_freq_mhz" in result.output or "TCK" in result.output, result.output
     assert not access.exists()
 
-
-def test_the_tck_limit_needs_emit_icl(tmp_path: Path) -> None:
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(CONFIG, sort_keys=False), encoding="utf-8")
-    assert runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(tmp_path / "out"),
-                               "--emit-manifest"]).exit_code == 0
-
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(tmp_path / "out" / "sram_1rw"),
-                                 "--tck-max-freq-mhz", "25"])
-
-    assert result.exit_code == 1 and "needs --emit-icl" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -268,13 +274,13 @@ def _urjtag(command: str, bsdl_path: Path) -> str:
 
 
 @needs_urjtag
-@pytest.mark.parametrize("extra", [(), ("--access-instruction", "extest"), ("--idcode", hex(CUSTOM_IDCODE))],
+@pytest.mark.parametrize("extra", [{}, {"access_instruction": "extest"}, {"idcode": CUSTOM_IDCODE}],
                          ids=["ijtag-access", "extest", "custom-idcode"])
-def test_urjtag_reads_the_bsdl_as_the_manifest_states_it(tmp_path: Path, extra) -> None:
-    _, access, manifest = _wrap(tmp_path, *extra)
-    bsdl_path = access / "bd_ctrl_test_access.bsd"
+def test_urjtag_reads_the_bsdl_as_chip_json_states_it(tmp_path: Path, extra) -> None:
+    _, access, chip = _wrap(tmp_path, **extra)
+    bsdl_path = access / f"{TOP}_test_access.bsd"
     bsdl = bsdl_path.read_text(encoding="utf-8")
-    tap = manifest["test_access"]["tap"]
+    tap = chip["tap"]
 
     checked = _urjtag("test", bsdl_path)
     assert "passed BSDL stage correctly" in checked and "-E-" not in checked, checked

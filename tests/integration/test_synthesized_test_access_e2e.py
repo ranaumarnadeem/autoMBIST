@@ -1,28 +1,35 @@
-"""Gate-level proof that the JTAG/IJTAG test-access network survives synthesis:
-`wrap-test-access` hands over a netlist with the TAP, the SIBs, the TDRs and
-their TCK synchronizers inserted around the MBIST controller; this synthesizes
-it with Yosys (memory blackboxed, hierarchy kept), checks every network
-instance is still there as the same module, and plays the JTAG testbench
-against the gate-level netlist instead.
+"""Gate-level proof that the JTAG/IJTAG test-access network works on synthesized
+logic, in the two orders a downstream flow can take:
+
+  * inserted, then synthesized: `add_jtag` hands over the MBIST top with the
+    TAP, the SIBs, the TDRs and their TCK synchronizers inserted; this
+    synthesizes it with Yosys (memory blackboxed, hierarchy kept), checks every
+    network instance is still there as the same module, and plays the JTAG
+    testbench against the gate-level netlist instead.
+  * synthesized, then inserted: the MBIST top is synthesized first, and
+    `add_jtag` inserts the network into that netlist through jtag.yml's
+    `top:` and `sources:`.
 
 The JTAG testbench checks only TDO, so it sees exactly what a tester would.
 Each pass has a matching failure to show the TDO compare still discriminates
 after synthesis:
 
   * run_mbist over a good memory passes, over a stuck bit fails the bist_fail
-    read; the IDCODE reads back through the gate-level TAP;
+    read (both orders); the IDCODE reads back through the gate-level TAP;
   * a shared-bus controller's network passes run_mbist;
   * on-chip self-repair started and read back over JTAG (with the diagnosis
     log's wide status registers on the chain) repairs one defect and reports
     two as unrepairable;
   * a tester-driven repair signature written over JTAG through the wide
-    repair-pin TDRs makes a defective memory pass, and not writing it fails.
+    repair-pin TDRs makes a defective memory pass, and not writing it fails
+    (both orders).
 
 Skips without warptap, Yosys or Icarus Verilog.
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shutil
 import subprocess
@@ -34,6 +41,7 @@ from synth_netlist import instances, synthesize
 from typer.testing import CliRunner
 
 from autombist.cli import app
+from autombist.spec import convert_config
 from autombist.testbench import bist_cycle_bound
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -46,77 +54,121 @@ pytestmark = pytest.mark.skipif(
 
 runner = CliRunner()
 HW = TESTS / "hardware"
+TOP = "gt_top"   # the MBIST top `generate mbist.yml` writes and add_jtag inserts into
+CTRL = "mbist"   # convert_config's controller: its test pins are mbist_<pin> on the MBIST top
 P1 = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "we0", "csb": "csb0"}
-BASE = {"memory_name": "sram_1rw", "wrapper_module_name": "gt_ctrl", "addr_width": 3,
-        "data_width": 4, "we_active_low": True, "ports": P1}
+BASE = {"memory_name": "sram_1rw", "addr_width": 3, "data_width": 4, "we_active_low": True, "ports": P1}
 SPARES = {**BASE, "memory_name": "sram_spares_tiny", "addr_width": 2, "ports": {**P1, "we": "web0"}}
 NETWORK = "warptap_"  # the prefix of every instance warptap inserts
+ORDERS = ["inserted-then-synthesized", "synthesized-then-inserted"]
 
 
 class Wrapped:
-    """A design after `generate` + `wrap-test-access`, its inserted netlist
-    replaced by the synthesized one."""
+    """A design after `generate mbist.yml` + `add_jtag`, its inserted netlist
+    gate-level in either order."""
 
-    def __init__(self, access: Path, top: str, snapshot: dict, graph, root) -> None:
-        self.access, self.top, self.snapshot, self.graph, self.root = access, top, snapshot, graph, root
+    def __init__(self, jtag: Path, inserted) -> None:
+        self.jtag, self.inserted = jtag, inserted
+        self.graph, self.root, self.settings = inserted.graph, inserted.root, inserted.settings
+        self.snapshot = self.settings.snapshot(CTRL)
 
     def run(self, *models: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["bash", str(self.access / "run_tb_jtag.sh"), *map(str, models)],
+        return subprocess.run(["bash", str(self.jtag / "run_tb_jtag.sh"), *map(str, models)],
                               capture_output=True, text=True)
 
     def use_procedure(self, steps, labels: list[str]) -> None:
         """Replace run_mbist's vectors (and the testbench's names for its reads)
         with ``steps``, retargeted through this network."""
         from autombist.jtag_bist import parse_netlist_ports, render_jtag_testbench, retarget
+        from autombist.jtag_flow import _idle_high
         from autombist.testaccess import network_access
 
         access = network_access("ijtag-access")
         vectors = retarget(self.graph, self.root, steps, access=access)
-        vec = self.access / f"{self.top}_run_mbist.vec"
+        vec = self.jtag / f"{TOP}_run_mbist.vec"
         vec.write_text("".join(v.line() + "\n" for v in vectors), encoding="utf-8")
-        netlist = (self.access / f"{self.top}_test_access.v").read_text(encoding="utf-8")
-        tb = render_jtag_testbench(self.top, parse_netlist_ports(netlist, self.top), vectors_file=vec.name,
-                                   pdl_file=f"{self.top}_run_mbist.pdl", read_labels=labels,
-                                   instruction=access.instruction)
-        (self.access / f"tb_{self.top}_jtag.sv").write_text(tb, encoding="utf-8")
+        netlist = (self.jtag / f"{TOP}_test_access.v").read_text(encoding="utf-8")
+        tb = render_jtag_testbench(TOP, parse_netlist_ports(netlist, TOP), vectors_file=vec.name,
+                                   pdl_file=f"{TOP}_run_mbist.pdl", read_labels=labels,
+                                   instruction=access.instruction, idle_high=_idle_high(self.settings))
+        (self.jtag / f"tb_{TOP}_jtag.sv").write_text(tb, encoding="utf-8")
 
 
-def _wrap_and_synthesize(tmp_path: Path, config: dict, monkeypatch: pytest.MonkeyPatch) -> Wrapped:
-    import autombist.testaccess as testaccess
+def _generate(tmp_path: Path, config: dict) -> Path:
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config({k: v for k, v in config.items() if k != "repair_ports"}, "march-c", name=TOP),
+                    encoding="utf-8")
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    return out
+
+
+def _add_jtag(out: Path, monkeypatch: pytest.MonkeyPatch):
+    """`add_jtag out/jtag.yml`; returns the insertion it made (its network graph)."""
+    import autombist.jtag_flow as jtag_flow
 
     captured = {}
-    real = testaccess.wrap_test_access
+    real = jtag_flow.insert
 
-    def capture(*args, **kwargs):
-        captured["result"] = real(*args, **kwargs)
-        return captured["result"]
+    def capture(settings):
+        captured["inserted"] = real(settings)
+        return captured["inserted"]
 
-    monkeypatch.setattr(testaccess, "wrap_test_access", capture)
-
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    result = runner.invoke(app, ["generate", "--config", str(config_path), "--out",
-                                 str(tmp_path / "out"), "--emit-manifest"])
+    monkeypatch.setattr(jtag_flow, "insert", capture)
+    result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert result.exit_code == 0, result.output
-    top = config["wrapper_module_name"]
-    module_outdir = tmp_path / "out" / (top if "topology" in config else config["memory_name"])
-    result = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir), "--emit-icl"])
-    assert result.exit_code == 0, result.output
-    _, graph, root = captured["result"]
+    return captured["inserted"]
 
-    access = module_outdir / "test-access"
-    inserted_path = access / f"{top}_test_access.v"
-    inserted = inserted_path.read_text(encoding="utf-8")
-    gate = synthesize([inserted_path], top=top, out=access / "gate.v", flatten=False,
-                      blackboxes=[module_outdir / f"{config['memory_name']}_bbox.v"])
 
-    network = instances(inserted, prefix=NETWORK)
-    assert {"tap_core", "sib_cell"} <= set(network.values()), network
-    assert instances(gate, prefix=NETWORK) == network, "synthesis dropped or changed part of the network"
-    inserted_path.write_text(gate, encoding="utf-8")  # play the vectors against the gates
+def _wrap_and_synthesize(tmp_path: Path, config: dict, monkeypatch: pytest.MonkeyPatch,
+                         order: str = ORDERS[0]) -> Wrapped:
+    out = _generate(tmp_path, config)
+    build = json.loads((out / "build.json").read_text(encoding="utf-8"))
+    (ctrl,) = build["controllers"]
+    # A tester-driven repair's pins are worked out from the spares by the spec:
+    # the same ones the old config listed.
+    snapshot = yaml.safe_load((out / ctrl["config"]).read_text(encoding="utf-8"))
+    derived = [{k: p[k] for k in ("name", "width", "dir")} for p in snapshot.get("repair_ports", [])]
+    assert derived == config.get("repair_ports", [])
+    bbox = out / ctrl["blackbox"]
+    inserted_path = out / "jtag" / f"{TOP}_test_access.v"
 
-    snapshot = yaml.safe_load((module_outdir / "config.yml").read_text(encoding="utf-8"))
-    return Wrapped(access, top, snapshot, graph, root)
+    if order == "inserted-then-synthesized":
+        inserted = _add_jtag(out, monkeypatch)
+        rtl = inserted_path.read_text(encoding="utf-8")
+        gate = synthesize([inserted_path], top=TOP, out=out / "jtag" / "gate.v", flatten=False, blackboxes=[bbox])
+        network = instances(rtl, prefix=NETWORK)
+        assert {"tap_core", "sib_cell"} <= set(network.values()), network
+        assert instances(gate, prefix=NETWORK) == network, "synthesis dropped or changed part of the network"
+        inserted_path.write_text(gate, encoding="utf-8")  # play the vectors against the gates
+    else:
+        # The MBIST top synthesized first, then the network inserted into that netlist.
+        gate_dir = out / "gate"
+        gate_dir.mkdir()
+        gate = synthesize([*(out / s for s in ctrl["sources"]), out / build["top"]], top=TOP,
+                          out=gate_dir / f"{TOP}_gate.v", flatten=False, blackboxes=[bbox])
+        (out / "jtag.yml").write_text(
+            f"build: build.json\ntop: {TOP}\nsources: [gate/{TOP}_gate.v, {ctrl['blackbox']}]\n"
+            f"network:\n  - branch: {CTRL}\n", encoding="utf-8")
+        inserted = _add_jtag(out, monkeypatch)
+        assert inserted.settings.design_top == TOP
+        netlist = inserted_path.read_text(encoding="utf-8")
+        network = instances(netlist, prefix=NETWORK)
+        assert {"tap_core", "sib_cell"} <= set(network.values()), network
+        # the controller is the synthesized one: its gate-level instance survives the insertion
+        assert instances(netlist, prefix=f"u_{CTRL}") == instances(gate, prefix=f"u_{CTRL}")
+    return Wrapped(out / "jtag", inserted)
+
+
+def _widths(chain) -> dict[str, int]:
+    """Every instrument on the network and its width, through the branch SIBs."""
+    widths: dict[str, int] = {}
+    for node in chain:
+        if getattr(node, "instrument", None) is not None:
+            widths[node.instrument.name] = node.instrument.width
+        widths.update(_widths(getattr(node, "nested", None) or ()))
+    return widths
 
 
 def _stuck_1rw(tmp_path: Path) -> Path:
@@ -147,23 +199,25 @@ def _idcode_steps_vectors(expected: int) -> str:
     return "".join(line + "\n" for line in lines)
 
 
-def test_gate_level_run_mbist_passes_a_good_memory_and_fails_a_stuck_bit(tmp_path, monkeypatch) -> None:
-    wrapped = _wrap_and_synthesize(tmp_path, BASE, monkeypatch)
+@pytest.mark.parametrize("order", ORDERS)
+def test_gate_level_run_mbist_passes_a_good_memory_and_fails_a_stuck_bit(tmp_path, monkeypatch, order) -> None:
+    wrapped = _wrap_and_synthesize(tmp_path, BASE, monkeypatch, order)
 
     good = wrapped.run(HW / "sram_1rw.v")
     assert good.returncode == 0, good.stdout + good.stderr
-    assert "MBIST RESULT: PASS -- read back through TDO: bist_done = 1, bist_fail = 0" in good.stdout
+    assert (f"MBIST RESULT: PASS -- read back through TDO: {CTRL}_bist_done = 1, {CTRL}_bist_fail = 0"
+            in good.stdout), good.stdout
 
     bad = wrapped.run(_stuck_1rw(tmp_path))
     assert bad.returncode != 0
-    assert "TDO did not read back bist_fail = 0" in bad.stdout + bad.stderr
+    assert f"TDO did not read back {CTRL}_bist_fail = 0" in bad.stdout + bad.stderr
 
 
 def test_gate_level_tap_reads_back_its_idcode(tmp_path, monkeypatch) -> None:
     from warptap.tap_model import IDCODE_VALUE
 
     wrapped = _wrap_and_synthesize(tmp_path, BASE, monkeypatch)
-    vec = wrapped.access / f"{wrapped.top}_run_mbist.vec"
+    vec = wrapped.jtag / f"{TOP}_run_mbist.vec"
 
     vec.write_text(_idcode_steps_vectors(IDCODE_VALUE), encoding="utf-8")
     run = wrapped.run(HW / "sram_1rw.v")
@@ -174,8 +228,7 @@ def test_gate_level_tap_reads_back_its_idcode(tmp_path, monkeypatch) -> None:
 
 
 def test_gate_level_shared_bus_network_runs_mbist(tmp_path, monkeypatch) -> None:
-    config = {**BASE, "wrapper_module_name": "gt_shb", "topology": "shared-bus",
-              "memories": [{"name": "b0"}, {"name": "b1"}]}
+    config = {**BASE, "topology": "shared-bus", "memories": [{"name": "b0"}, {"name": "b1"}]}
     wrapped = _wrap_and_synthesize(tmp_path, config, monkeypatch)
 
     run = wrapped.run(HW / "sram_1rw.v")
@@ -191,13 +244,13 @@ def _self_repair_steps(snapshot: dict):
     # Self-repair runs the march, analyzes, applies and re-runs it: well within
     # four BIST lengths. self_repair_done holds while self_repair_start does.
     steps = [
-        PdlStep("write", "self_repair_start", 1), apply,
+        PdlStep("write", f"{CTRL}_self_repair_start", 1), apply,
         PdlStep("runloop", count=4 * bist_cycle_bound(snapshot)),
-        PdlStep("read", "self_repair_done", 1), apply,
-        PdlStep("read", "self_repair_fail", 0), apply,
-        PdlStep("write", "self_repair_start", 0), apply,
+        PdlStep("read", f"{CTRL}_self_repair_done", 1), apply,
+        PdlStep("read", f"{CTRL}_self_repair_fail", 0), apply,
+        PdlStep("write", f"{CTRL}_self_repair_start", 0), apply,
     ]
-    return steps, ["self_repair_done = 1", "self_repair_fail = 0"]
+    return steps, [f"{CTRL}_self_repair_done = 1", f"{CTRL}_self_repair_fail = 0"]
 
 
 @pytest.mark.parametrize(("memory_name", "spares", "repaired"), [
@@ -209,8 +262,9 @@ def test_gate_level_self_repair_runs_over_jtag(tmp_path, monkeypatch, memory_nam
               "redundancy": {"num_spare_rows": spares, "num_spare_cols": 0, "onchip_selfrepair": True,
                              "onchip_diagnosis": True, "num_diagnosis_entries": 2}}
     wrapped = _wrap_and_synthesize(tmp_path, config, monkeypatch)
-    widths = {n.instrument.name: n.instrument.width for n in wrapped.graph.chain if n.instrument is not None}
-    assert widths["diag_valid"] == 2 and widths["diag_addr"] == 4  # the wide status TDRs are on the chain
+    widths = _widths(wrapped.graph.chain)
+    # the wide status TDRs are on the chain
+    assert widths[f"{CTRL}_diag_valid"] == 2 and widths[f"{CTRL}_diag_addr"] == 4
 
     wrapped.use_procedure(*_self_repair_steps(wrapped.snapshot))
     run = wrapped.run(HW / f"{memory_name}.v")
@@ -220,7 +274,7 @@ def test_gate_level_self_repair_runs_over_jtag(tmp_path, monkeypatch, memory_nam
         assert "MBIST RESULT: PASS" in run.stdout
     else:
         assert run.returncode != 0
-        assert "TDO did not read back self_repair_fail = 0" in run.stdout + run.stderr
+        assert f"TDO did not read back {CTRL}_self_repair_fail = 0" in run.stdout + run.stderr
 
 
 def _repair_steps(snapshot: dict, *, enable: int, row: int):
@@ -228,27 +282,28 @@ def _repair_steps(snapshot: dict, *, enable: int, row: int):
 
     apply = PdlStep("apply")
     steps = [
-        PdlStep("write", "row_repair_en", enable), apply,
-        PdlStep("write", "faulty_row_addr", row), apply,
-        PdlStep("write", "test_mode", 1), apply,
-        PdlStep("write", "bist_start", 1), apply,
+        PdlStep("write", f"{CTRL}_row_repair_en", enable), apply,
+        PdlStep("write", f"{CTRL}_faulty_row_addr", row), apply,
+        PdlStep("write", f"{CTRL}_test_mode", 1), apply,
+        PdlStep("write", f"{CTRL}_bist_start", 1), apply,
         PdlStep("runloop", count=bist_cycle_bound(snapshot)),
-        PdlStep("read", "bist_done", 1), apply,
-        PdlStep("read", "bist_fail", 0), apply,
-        PdlStep("write", "bist_start", 0), apply,
-        PdlStep("write", "test_mode", 0), apply,
+        PdlStep("read", f"{CTRL}_bist_done", 1), apply,
+        PdlStep("read", f"{CTRL}_bist_fail", 0), apply,
+        PdlStep("write", f"{CTRL}_bist_start", 0), apply,
+        PdlStep("write", f"{CTRL}_test_mode", 0), apply,
     ]
-    return steps, ["bist_done = 1", "bist_fail = 0"]
+    return steps, [f"{CTRL}_bist_done = 1", f"{CTRL}_bist_fail = 0"]
 
 
+@pytest.mark.parametrize("order", ORDERS)
 @pytest.mark.parametrize("enable", [1, 0], ids=["signature-written", "no-signature"])
-def test_gate_level_repair_signature_written_over_jtag(tmp_path, monkeypatch, enable) -> None:
+def test_gate_level_repair_signature_written_over_jtag(tmp_path, monkeypatch, enable, order) -> None:
     """sram_spares_tiny's defect is at address 3: the spare row replaces it only
     when the repair pins, written through their TDRs, say so."""
     config = {**SPARES, "redundancy": {"num_spare_rows": 1, "num_spare_cols": 0},
               "repair_ports": [{"name": "row_repair_en", "width": 1, "dir": "input"},
                                {"name": "faulty_row_addr", "width": 2, "dir": "input"}]}
-    wrapped = _wrap_and_synthesize(tmp_path, config, monkeypatch)
+    wrapped = _wrap_and_synthesize(tmp_path, config, monkeypatch, order)
 
     wrapped.use_procedure(*_repair_steps(wrapped.snapshot, enable=enable, row=3))
     run = wrapped.run(HW / "sram_spares_tiny.v")
@@ -258,4 +313,4 @@ def test_gate_level_repair_signature_written_over_jtag(tmp_path, monkeypatch, en
         assert "MBIST RESULT: PASS" in run.stdout
     else:
         assert run.returncode != 0
-        assert "TDO did not read back bist_fail = 0" in run.stdout + run.stderr
+        assert f"TDO did not read back {CTRL}_bist_fail = 0" in run.stdout + run.stderr

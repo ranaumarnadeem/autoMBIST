@@ -202,7 +202,7 @@ diagnosing a part with an unknown defect.
 ## `fault_details` in the simulate report
 
 `simulate` and `run` with `--test` write a JSON report
-(`out/<memory_name>/reports/latest.json` and `results.json`; schema in
+(`out/faults/<controller>/<module>/reports/latest.json` and `results.json`; schema in
 {doc}`reports`). It always has a `fault_details` array, empty when nothing was
 reported. `--json` on either command prints the same report to stdout.
 

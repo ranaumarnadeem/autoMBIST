@@ -1,4 +1,4 @@
-"""Run the MBIST over JTAG on a design ``wrap-test-access`` wrapped: an IEEE 1687
+"""Run the MBIST over JTAG on a design ``add_jtag`` wrapped: an IEEE 1687
 PDL procedure, its retargeting to TCK-level vectors, a self-checking testbench
 that plays those vectors, and the same pattern as IEEE 1450 STIL for a tester.
 
@@ -180,7 +180,7 @@ def render_pdl(
     access: NetworkAccess,
     bist_cycles: int | None,
     bsdl_file: str | None = None,
-    tool: str = "wrap-test-access",
+    tool: str = "add_jtag",
 ) -> str:
     """The ``run_mbist`` procedure as IEEE 1687 PDL, addressing each
     instrument's ICL register. ``tool`` is the command named as its author."""
@@ -206,7 +206,7 @@ def render_pdl(
         ]
     else:
         reach = [
-            f"# ICL: {icl_file}" if icl_file else "# ICL: rerun wrap-test-access with --emit-icl to write it.",
+            f"# ICL: {icl_file}" if icl_file else "# ICL: not written.",
             f"# The IJTAG network sits behind the TAP's data-register path: load {load}",
             "# before accessing it.",
         ]
@@ -452,7 +452,7 @@ def stil_pins(ports: list[NetlistPort], idle_high: frozenset[str] = frozenset())
 
 def render_stil(
     top: str, ops: list[Any], ports: list[NetlistPort], timing: StilTiming, access: NetworkAccess | None = None,
-    *, idle_high: frozenset[str] = frozenset(), tool: str = "wrap-test-access",
+    *, idle_high: frozenset[str] = frozenset(), tool: str = "add_jtag",
 ) -> str:
     """``ops`` (from :func:`run_mbist_ops`) as a STIL file for a tester, through warptap's
     ``to_stil``, behind a reset lead-in: TRST and the MBIST's reset asserted while TCK
@@ -549,7 +549,7 @@ def render_jtag_bist(
     program: ProgramLoad | None = None,
     steps: list[PdlStep] | None = None,
     idle_high: frozenset[str] = frozenset(),
-    tool: str = "wrap-test-access",
+    tool: str = "add_jtag",
     memory_label: str | None = None,
 ) -> RenderedJtagBist:
     """Render ``<top>_run_mbist.pdl``, ``<top>_run_mbist.vec``,

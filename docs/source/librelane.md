@@ -18,16 +18,16 @@ responsibility ends.
    autombist ram-synth --config openram.yml
    ```
 
-   `ram-synth` prints the macro's words per row; put it in
-   `redundancy.words_per_row`.
+   `ram-synth` prints the macro's words per row; put it in the controller's
+   `repair:` block as `words_per_row`.
 2. If the macro's LEF declares `DATABASE MICRONS 2000`, run `fix-lef-units` on
    it ([LEF units](#lef-units)).
-3. Generate the wrapper with `read_latency: 0`, the read timing of an OpenRAM
-   macro (see {doc}`configuring`).
-4. Write an adapter module named after `memory_name` that instantiates the
-   OpenRAM macro, as `u_macro`, in place of the generated memory model
+3. Point the memory's `model:` in `mbist.yml` at the macro's Verilog model,
+   with `read_latency: 0`, the read timing of an OpenRAM macro, and
+   `tie: { wmask0: all-ones }` (see {doc}`configuring`), and run
+   `autombist generate mbist.yml`
    ([The macro contract](#the-macro-contract)).
-5. Write a harden config ([The harden config](#the-harden-config)) and emit
+4. Write a harden config ([The harden config](#the-harden-config)) and emit
    the LibreLane config. Inspect it, then run it:
 
    ```bash
@@ -128,23 +128,26 @@ LibreLane never sees a macro's circuit, only its views:
 |---|---|---|---|
 | GDS | Final layout, signoff | `gds` (required) | OpenRAM |
 | LEF | Place and route: outline, pins, obstructions | `lef` (required) | OpenRAM, after `fix-lef-units` if needed |
-| Port-only Verilog | Synthesis | `vh` (optional), or a blackbox module in `VERILOG_FILES` | `flow/multimem/sky130_srams_bb.v` for the sky130 demo macros; `generate` writes `<memory_name>_bbox.v` for the wrapper's own memory interface |
+| Port-only Verilog | Synthesis | `vh` (optional), or a blackbox module in `VERILOG_FILES` | `flow/multimem/sky130_srams_bb.v` for the sky130 demo macros; `generate` writes `<module>_bbox.v` for the wrapper's own memory interface |
 | Liberty | Synthesis and STA timing | `lib` (optional) | OpenRAM |
-| Behavioral Verilog | Simulation only | none | OpenRAM, or `tb/<memory_name>_model.v` from `generate` |
+| Behavioral Verilog | Simulation only | none | OpenRAM, or `tb/<module>_model.v` from `generate` |
 
 `harden` writes `gds`, `lef` and `instances`. Nothing checks that the views
 agree with each other; a mismatch shows up downstream.
 
-The generated wrapper instantiates its memory as `u_sram`, a module named
-`memory_name`. For hardening, that module is a hand-written adapter that
-instantiates the OpenRAM macro as `u_macro`, so the macro's instance path is
-`u_sram.u_macro` (with the wrapper as top) or `<wrapper instance>.u_sram.u_macro`
-in a larger design. The adapter maps the wrapper's memory ports to the macro's:
-OpenRAM single-port macros have `clk0`, `csb0` (active low), `web0` (active
-low), `addr0`, `din0`, `dout0`, `wmask0` and, with spare columns, `spare_wen0`.
-`flow/newalgo/sram_wrap_x.sv` is an example: it widens the data to the macro's
-33 bits (32 plus one spare column), drives `wmask0` to all ones, and ties
-`spare_wen0` low unless the wrapper uses its spare column.
+The generated wrapper instantiates its memory as `u_sram`, a module named by
+the memory's `model:` (or `module:`) in `mbist.yml`. With the OpenRAM model as
+`model:`, `u_sram` is the macro itself, so its instance path is
+`u_<controller>.u_sram` with the MBIST top as the design top. OpenRAM
+single-port macros have `clk0`, `csb0` (active low), `web0` (active low),
+`addr0`, `din0`, `dout0`, `wmask0` and, with spare columns, `spare_wen0`. The
+wrapper connects the address and data at the macro's widths (33 data bits for
+32 plus one spare column), ties `spare_wen0` low unless it uses the spare
+column, and drives `wmask0` as the spec's `tie:` says. A macro whose pins need
+more than that takes a hand-written adapter module, named as the memory's
+`module:` with its pins in `ports:`; `flow/newalgo/sram_wrap_x.sv` is an
+example, which instantiates the macro as `u_macro` (instance path
+`u_<controller>.u_sram.u_macro`).
 
 Repair logic stays outside the macro. Spare rows are the macro's extra
 addresses (OpenRAM widens `addr0` when asked for spare rows), and spare columns
@@ -197,8 +200,11 @@ otherwise.
 ## Hardened designs in this repository
 
 All were hardened with LibreLane 3.0.5 on sky130A, with the harden configs
-committed next to them. Edit each config's paths to your generated wrappers
-and units-normalized macros; the READMEs give the `generate` commands.
+committed next to them. Each wrapper was generated from a one-memory config
+in the format used before the spec flow, around a hand-written adapter per
+macro; the READMEs give those configs, and `autombist convert` turns one into
+a spec. Edit the harden config's paths to your generated wrappers and
+units-normalized macros.
 
 | Design | Algorithm and repair | Macro(s) | Config | Result |
 |---|---|---|---|---|
@@ -220,7 +226,8 @@ without MBIST, as a plain integration example. The figures for each run are in
   an OpenROAD/sky130 limitation
   ([OpenROAD#7118](https://github.com/The-OpenROAD-Project/OpenROAD/issues/7118)).
   See `flow/newalgo/README.md`.
-- No `march-2rw` or `topology: shared-bus` design has been hardened.
+- No `march-2rw` design, shared controller or spec-flow MBIST top has been
+  hardened.
 - `harden` writes LibreLane variables only for the keys above. Any other
   LibreLane setting has to be added to the emitted JSON by hand.
 - The `power` block applies to every macro: one pair of design nets and one

@@ -155,8 +155,8 @@ def test_bist_cycles_rejects_an_unknown_algorithm() -> None:
 )
 def test_bist_cycles_names_a_malformed_field(change: dict, fragment: str) -> None:
     """A ValueError naming the field, not a TypeError traceback. Not a
-    TestbenchError either: wrap-test-access --bist-cycles passes over an unknown
-    algorithm, but never over a malformed config."""
+    TestbenchError either: that is the refusal for an algorithm bist_cycles
+    can't size, and a malformed config is a different mistake."""
     with pytest.raises(ValueError, match=re.escape(fragment)) as raised:
         bist_cycles({**BASE, "algo": "march-c", **change})
     assert not isinstance(raised.value, TestbenchError)
@@ -184,7 +184,7 @@ def test_testbench_renders_its_timeout() -> None:
     assert "`define MBIST_MAX_CYCLES 777" in text
 
 
-# --- the JTAG side (wrap-test-access) -------------------------------------------
+# --- the JTAG side (add_jtag and patterns) --------------------------------------
 
 def test_run_mbist_holds_start_until_the_result_is_read() -> None:
     steps = run_mbist_steps(500)

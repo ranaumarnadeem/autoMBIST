@@ -208,6 +208,11 @@ def test_the_starter_spec_loads_and_marks_what_the_model_cant_say(tmp_path):
         "mbist_sram_we": "march-c", "mbist_openram": "march-c", "mbist_rf_1r1w": "march-1r1w",
     }
     assert builds["mbist_openram"].wrapper == "chip_mbist_mbist_openram"
+    # An OpenRAM model (its "Words:" header) reads in the cycle of the read; others are asked.
+    openram_words = fake_read(Path("openram.v")).words
+    assert builds["mbist_openram"].config["read_latency"] == (0 if openram_words else 1)
+    assert builds["mbist_sram_we"].config["read_latency"] == (0 if fake_read(Path("sram_we.v")).words else 1)
+    assert text.count("read_latency: ") == 3 and text.count("# CHECK") >= 5
 
 
 def test_memory_names_from_files_are_identifiers_and_unique():

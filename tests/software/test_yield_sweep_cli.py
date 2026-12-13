@@ -35,39 +35,48 @@ def _invoke(tmp_path: Path, *args: str):
     return runner.invoke(app, ["yield-sweep", "--out", str(tmp_path / "out"), "--spare-rows", "1", *args])
 
 
-def test_a_missing_config_is_one_error_line_not_a_traceback(tmp_path: Path) -> None:
-    result = _invoke(tmp_path, "--config", str(tmp_path / "missing.yml"), "--faults", "1")
+def _spec(tmp_path: Path, addr_width: int = 2) -> Path:
+    """A one-memory, one-controller mbist.yml with the pins written out, so
+    nothing reads a model."""
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n"
+                    "memories:\n"
+                    f"  ram0: {{module: m, addr_width: {addr_width}, data_width: 4, we_active_low: true,\n"
+                    "         ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}\n"
+                    "controllers:\n"
+                    "  mbist1: {memories: [ram0], test: march-c}\n",
+                    encoding="utf-8")
+    return spec
+
+
+def test_a_missing_spec_is_one_error_line_not_a_traceback(tmp_path: Path) -> None:
+    result = _invoke(tmp_path, str(tmp_path / "missing.yml"), "--faults", "1")
 
     assert result.exit_code == 1
     assert "autombist:" in result.output and "Traceback" not in result.output
 
 
 def test_a_fault_type_the_scan_cannot_see_is_refused(tmp_path: Path) -> None:
-    result = _invoke(tmp_path, "--config", str(tmp_path / "missing.yml"), "--faults", "1",
-                     "--fault-type", "transition-up")
+    result = _invoke(tmp_path, str(_spec(tmp_path)), "--faults", "1", "--fault-type", "transition-up")
 
     assert result.exit_code == 1 and "stuck-at faults only" in result.output
 
 
 def test_a_repeated_fault_count_is_refused(tmp_path: Path) -> None:
-    result = _invoke(tmp_path, "--config", str(tmp_path / "missing.yml"), "--faults", "1..3", "--faults", "2")
+    result = _invoke(tmp_path, str(tmp_path / "missing.yml"), "--faults", "1..3", "--faults", "2")
 
     assert result.exit_code == 1 and "must not repeat" in result.output
 
 
 def test_zero_trials_is_refused_by_the_option_itself(tmp_path: Path) -> None:
-    result = _invoke(tmp_path, "--faults", "1", "--trials", "0")
+    result = _invoke(tmp_path, str(_spec(tmp_path)), "--faults", "1", "--trials", "0")
 
-    assert result.exit_code != 0
+    assert result.exit_code == 2  # a usage error from the option's own range, not the sweep
 
 
 @pytest.mark.parametrize("flag", [["--spare-retry"], ["--expose-spares"], ["--diagnosis-entries", "2"]])
 def test_self_repair_options_need_self_repair(tmp_path: Path, flag: list[str]) -> None:
-    config = tmp_path / "config.yml"
-    config.write_text("memory_name: m\nwrapper_module_name: m_mbist\naddr_width: 2\ndata_width: 4\n"
-                      "ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}\n",
-                      encoding="utf-8")
-    result = _invoke(tmp_path, "--config", str(config), "--faults", "1", *flag)
+    result = _invoke(tmp_path, str(_spec(tmp_path)), "--faults", "1", *flag)
     assert result.exit_code == 1 and "need --self-repair" in result.output
 
 
@@ -84,9 +93,7 @@ def test_words_per_row_reaches_both_engines(tmp_path: Path, monkeypatch) -> None
 
     monkeypatch.setattr(cli_mod, "RtlEngine", capture("rtl"))
     monkeypatch.setattr(cli_mod, "SelfRepairEngine", capture("selfrepair"))
-    config = tmp_path / "config.yml"
-    config.write_text("memory_name: m\naddr_width: 3\ndata_width: 4\n", encoding="utf-8")
-    args = ["--config", str(config), "--faults", "1", "--words-per-row", "4"]
+    args = [str(_spec(tmp_path, addr_width=3)), "--faults", "1", "--words-per-row", "4"]
     for extra in ([], ["--self-repair"]):
         result = _invoke(tmp_path, *args, *extra)
         assert result.exit_code == 1 and "stop here" in result.output

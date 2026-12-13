@@ -3,7 +3,7 @@ CLI, for users who live in OpenROAD/OpenSTA/magic-style Tcl consoles.
 
 Thin adapter, by design: every registered command parses its ``-flag value``
 arguments and calls the SAME core library function the Typer CLI command
-calls (``generate_from_config``, ``run_simulation``, ``run_algo_campaign``,
+calls (``generate_spec``, ``run_simulation``, ``run_algo_campaign``,
 ``build_librelane_config``, etc.) -- no business logic lives here, only
 argument parsing/marshaling and Tcl-shaped error/return-value handling. This
 bounds the shell's maintenance cost to this one file: any change to the
@@ -30,7 +30,7 @@ backslash substitution, so a Windows path typed as ``"C:\\Users\\me\\x.yml"``
 silently loses its backslashes (``\\U``/``\\m`` aren't recognized escapes, so
 they're dropped; ``\\t`` IS recognized and becomes a real tab) -- with no
 parse error to flag it. Use Tcl's brace quoting instead, e.g.
-``generate -config {C:\\Users\\me\\config.yml}``, which is truly literal.
+``generate {C:\\Users\\me\\mbist.yml}``, which is truly literal.
 This is a property of Tcl itself, not something this module can fix.
 """
 from __future__ import annotations
@@ -51,9 +51,9 @@ except ImportError as _exc:  # pragma: no cover - platform-dependent
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from autombist.cli import _memory_model_line, _resolve_config_path, _resolve_module_outdir
+    from autombist.cli import _memory_model_line, _resolve_module_outdir
     from autombist.cli_render import spinner
-    from autombist.generator import ConfigError, generate_from_config
+    from autombist.generator import ConfigError
     from autombist.openram_flow import (
         OpenRAMConfigError,
         build_openram_command_args,
@@ -74,9 +74,9 @@ if __package__ in {None, ""}:
         normalize_lef_units,
     )
 else:
-    from .cli import _memory_model_line, _resolve_config_path, _resolve_module_outdir
+    from .cli import _memory_model_line, _resolve_module_outdir
     from .cli_render import spinner
-    from .generator import ConfigError, generate_from_config
+    from .generator import ConfigError
     from .openram_flow import (
         OpenRAMConfigError,
         build_openram_command_args,
@@ -118,6 +118,14 @@ def _looks_like_negative_number(token: str) -> bool:
 
 def _is_flag_token(token: str) -> bool:
     return token.startswith("-") and not _looks_like_negative_number(token)
+
+
+def _positional(args: tuple[str, ...], default: str) -> tuple[str, tuple[str, ...]]:
+    """A command's one leading file argument (``generate mbist.yml -out out``), or
+    ``default`` when the first token is already a flag."""
+    if args and not _is_flag_token(args[0]):
+        return args[0], args[1:]
+    return default, args
 
 
 def _parse_flags(args: tuple[str, ...]) -> dict[str, str]:
@@ -236,6 +244,8 @@ class TclShell:
             "generate": self._cmd_generate,
             "simulate": self._cmd_simulate,
             "run": self._cmd_run,
+            "add_jtag": self._cmd_add_jtag,
+            "patterns": self._cmd_patterns,
             "test": self._cmd_test,
             "harden": self._cmd_harden,
             "fix_lef_units": self._cmd_fix_lef_units,
@@ -320,29 +330,68 @@ class TclShell:
     # Commands -- each is a thin adapter over one core library function.
     # ----------------------------------------------------------------- #
     def _cmd_generate(self, *args: str) -> str:
+        spec, args = _positional(args, "mbist.yml")
         flags = _parse_flags(args)
-        config = Path(_pop_str(flags, "-config", "config.yml"))
         out = Path(_pop_str(flags, "-out", "out"))
         test = _pop_bool(flags, "-test", False)
         faults = _pop_int(flags, "-faults", 50)
         seed = _pop_int(flags, "-seed", None)
         fault_type = _pop_str(flags, "-fault-type", "stuck-at")
         pulse_width_ns = _pop_int(flags, "-pulse-width-ns", 2)
-        algo = _pop_str(flags, "-algo", "march-c")
-        emit_manifest = _pop_bool(flags, "-emit-manifest", False)
         _reject_unknown(flags)
+        result = self._generate_spec(Path(spec), out, test, faults, seed, fault_type, pulse_width_ns)
+        return str(result.top)
 
+    def _generate_spec(self, spec: Path, out: Path, test: bool, faults: int, seed: int | None,
+                       fault_type: str, pulse_width_ns: int) -> Any:
+        from . import __version__
+        from .spec import SpecError
+        from .spec_flow import FaultBuild, generate_spec
+
+        build = FaultBuild(faults, seed, fault_type, pulse_width_ns) if test else None
         try:
-            wrapper_path = generate_from_config(
-                _resolve_config_path(config), out, use_saboteur=test, faults=faults,
-                fault_seed=seed, fault_type=fault_type, pulse_width_ns=pulse_width_ns, algo=algo,
-            )
-        except (ConfigError, FileNotFoundError, OSError, ValueError) as exc:
+            result = generate_spec(spec, out, faults=build, tool_version=__version__)
+        except (SpecError, ConfigError, FileNotFoundError, OSError, ValueError) as exc:
             raise RuntimeError(str(exc)) from exc
-        self._puts(f"Generated MBIST wrapper: {wrapper_path}")
-        if emit_manifest:
-            self._emit_manifest(wrapper_path.parent, config)
-        return str(wrapper_path)
+        self._puts(f"MBIST top: {result.top}")
+        self._puts(f"JTAG spec: {result.jtag}")
+        for path in result.fault_dirs.values():
+            self._puts(f"Fault build: {path}")
+        return result
+
+    def _cmd_add_jtag(self, *args: str) -> str:
+        from .jtag_bist import ProgramLoadError
+        from .jtag_flow import JtagFlowError, add_jtag
+        from .testaccess import TestAccessUnavailable
+        from .testbench import TestbenchError
+
+        jtag, args = _positional(args, "out/jtag.yml")
+        flags = _parse_flags(args)
+        out = _pop_str(flags, "-out", None)
+        _reject_unknown(flags)
+        try:
+            result = add_jtag(Path(jtag), Path(out) if out else None)
+        except (JtagFlowError, TestAccessUnavailable, TestbenchError, ProgramLoadError, ValueError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        self._puts(f"Inserted netlist: {result.verilog}")
+        self._puts(f"Tests: {result.test}")
+        return str(result.out)
+
+    def _cmd_patterns(self, *args: str) -> str:
+        from .jtag_flow import JtagFlowError, make_patterns
+        from .testaccess import TestAccessUnavailable
+        from .testbench import TestbenchError
+
+        test, args = _positional(args, "out/test.yml")
+        flags = _parse_flags(args)
+        out = _pop_str(flags, "-out", None)
+        _reject_unknown(flags)
+        try:
+            result = make_patterns(Path(test), Path(out) if out else None)
+        except (JtagFlowError, TestAccessUnavailable, TestbenchError, ValueError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
+        self._puts(f"STIL: {result.files.stil}")
+        return str(result.files.stil.parent)
 
     def _cmd_simulate(self, *args: str) -> Any:
         flags = _parse_flags(args)
@@ -359,12 +408,13 @@ class TclShell:
         return self._run_simulation_and_report(module_outdir, verbose, min_coverage, model)
 
     def _run_simulation_and_report(
-        self, module_outdir: Path, verbose: bool, min_coverage: float | None, model: str | None = None,
+        self, module_outdir: Path, verbose: bool, min_coverage: float | None, model: str | list[str] | None = None,
     ) -> Any:
         try:
             with spinner("Running MBIST simulation..."):
                 result = run_simulation(
-                    module_outdir, verbose=verbose, memory_model=[Path(model)] if model else None,
+                    module_outdir, verbose=verbose,
+                    memory_model=[Path(m) for m in ([model] if isinstance(model, str) else model)] if model else None,
                 )
         except (ConfigError, FileNotFoundError, OSError, ValueError, SimulationError) as exc:
             raise RuntimeError(str(exc)) from exc
@@ -396,58 +446,44 @@ class TclShell:
         return _none_to_empty(coverage)
 
     def _cmd_run(self, *args: str) -> Any:
+        from .spec_flow import memory_models
+
+        spec, args = _positional(args, "mbist.yml")
         flags = _parse_flags(args)
-        config = Path(_pop_str(flags, "-config", "config.yml"))
         out = Path(_pop_str(flags, "-out", "out"))
         test = _pop_bool(flags, "-test", False)
         faults = _pop_int(flags, "-faults", 50)
         seed = _pop_int(flags, "-seed", None)
         fault_type = _pop_str(flags, "-fault-type", "stuck-at")
         pulse_width_ns = _pop_int(flags, "-pulse-width-ns", 2)
-        algo = _pop_str(flags, "-algo", "march-c")
+        controller = _pop_str(flags, "-controller", None)
         verbose = _pop_bool(flags, "-verbose", False)
         min_coverage = _pop_float(flags, "-min-coverage", None)
         faultflow = _pop_bool(flags, "-faultflow", False)
         faultflow_repo = _pop_str(flags, "-faultflow-repo", None)
         cell_lib = _pop_str(flags, "-cell-lib", "sky130")
         scan_chains = _pop_int(flags, "-scan-chains", 1)
-        emit_manifest = _pop_bool(flags, "-emit-manifest", False)
-        model = _pop_str(flags, "-model", None)
         _reject_unknown(flags)
 
-        try:
-            wrapper_path = generate_from_config(
-                _resolve_config_path(config), out, use_saboteur=test, faults=faults,
-                fault_seed=seed, fault_type=fault_type, pulse_width_ns=pulse_width_ns, algo=algo,
-            )
-        except (ConfigError, FileNotFoundError, OSError, ValueError) as exc:
-            raise RuntimeError(str(exc)) from exc
-        self._puts(f"Generated MBIST wrapper: {wrapper_path}")
-        coverage = self._run_simulation_and_report(wrapper_path.parent, verbose, min_coverage, model)
+        result = self._generate_spec(Path(spec), out, test, faults, seed, fault_type, pulse_width_ns)
+        dirs = result.fault_dirs if test else {c.build.name: c.module_dir for c in result.controllers}
+        names = [controller] if controller else list(dirs)
+        if controller and controller not in dirs:
+            raise RuntimeError(f"-controller {controller}: {spec} has no such controller (it has {', '.join(dirs)})")
+        coverages = []
+        for name in names:
+            models = [str(m) for m in memory_models(result.spec, name)]
+            coverages.append(self._run_simulation_and_report(dirs[name], verbose, min_coverage, models))
+            if faultflow:
+                from .faultflow_flow import FaultFlowOptions
 
-        if faultflow:
-            from .faultflow_flow import FaultFlowOptions
-
-            opts = FaultFlowOptions(
-                repo=Path(faultflow_repo) if faultflow_repo else None,
-                cell_lib=cell_lib, scan_chains=scan_chains, threshold=90.0, max_rounds=20,
-            )
-            self._grade_and_merge(wrapper_path.parent, opts, run=True)
-        if emit_manifest:
-            self._emit_manifest(wrapper_path.parent, config)
-        return coverage
-
-    def _emit_manifest(self, module_outdir: Path, config_path: Path) -> None:
-        """-emit-manifest: write manifest.json from the config.yml snapshot generate
-        wrote next to the wrapper, as the CLI's --emit-manifest does."""
-        from . import __version__
-        from .manifest import ManifestError, emit_instance_manifest
-
-        try:
-            manifest_path = emit_instance_manifest(module_outdir, config_path, tool_version=__version__)
-        except ManifestError as exc:
-            raise RuntimeError(str(exc)) from exc
-        self._puts(f"Emitted instance manifest: {manifest_path}")
+                opts = FaultFlowOptions(
+                    repo=Path(faultflow_repo) if faultflow_repo else None,
+                    cell_lib=cell_lib, scan_chains=scan_chains, threshold=90.0, max_rounds=20,
+                )
+                self._grade_and_merge(dirs[name], opts, run=True)
+        # One controller: its coverage, as before. Several: a Tcl list, one per controller.
+        return coverages[0] if len(coverages) == 1 else " ".join(str(c) for c in coverages)
 
     def _cmd_test(self, *args: str) -> Any:
         import shutil

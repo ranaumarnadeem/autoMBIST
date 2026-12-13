@@ -447,6 +447,10 @@ def starter_spec_text(entries: list[tuple[str, str, MemoryShape]], *, name: str 
         if writes and shape.we_active_low is None:
             pin = next(p.signals["we"] for p in shape.ports if "we" in p.signals)
             lines.append(f"    we_active_low: true    # CHECK: the pin name {pin} doesn't say. true = writes when {pin} is 0\n")
+        if shape.words:  # OpenRAM's header: registered on the rising edge, read on the falling one
+            lines.append("    read_latency: 0    # CHECK: OpenRAM macros give the data in the cycle of the read\n")
+        else:
+            lines.append("    read_latency: 1    # CHECK: clock cycles from a read to its data (0 if the same cycle)\n")
         if shape.unplaced:
             ties = ", ".join(f"{pin}: all-ones" for pin in shape.unplaced)
             lines.append(f"    tie: {{ {ties} }}    # CHECK: no MBIST role. all-ones suits a write mask\n")

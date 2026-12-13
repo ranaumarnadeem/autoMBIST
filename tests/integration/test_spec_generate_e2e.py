@@ -175,10 +175,20 @@ def test_a_stuck_bit_fails_only_its_own_controller(tmp_path):
     assert results == {"mbist1": "FAIL", "mbist2": "PASS"}
 
 
-@pytest.mark.parametrize("extra, message", [
-    (["--algo", "march-x"], "leave out --algo"),
-    (["--test"], "leave out --test"),
-])
-def test_a_spec_takes_no_single_controller_options(tmp_path, extra, message):
-    result = CliRunner().invoke(app, ["generate", str(_spec(tmp_path)), "--out", str(tmp_path / "o"), *extra])
-    assert result.exit_code == 1 and message in result.output
+def test_a_spec_names_each_controllers_test_so_generate_has_no_algo_option(tmp_path):
+    result = CliRunner().invoke(app, ["generate", str(_spec(tmp_path)), "--out", str(tmp_path / "o"),
+                                      "--algo", "march-x"])
+    assert result.exit_code == 2 and "--algo" in result.output
+
+
+def test_generate_test_builds_every_controller_for_fault_injection(tmp_path):
+    out = tmp_path / "o"
+    result = CliRunner().invoke(app, ["generate", str(_spec(tmp_path)), "--out", str(out),
+                                      "--test", "--faults", "4", "--seed", "1"])
+    assert result.exit_code == 0, result.output
+    for ctrl in ("mbist1", "mbist2"):
+        (module_dir,) = (out / "faults" / ctrl).iterdir()
+        assert (module_dir / "Makefile").is_file() and (module_dir / "faults").is_dir()
+    # The clean build is still there, untouched by the fault builds.
+    assert not (out / "controllers" / "mbist1" / "Makefile").exists()
+    assert json.loads((out / "build.json").read_text())["controllers"][0]["name"] == "mbist1"

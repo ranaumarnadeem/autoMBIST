@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +29,8 @@ import yaml
 
 CHIP_FORMAT = "autombist-chip"
 CHIP_SCHEMA = 1
-_JTAG_KEYS = ("build", "idcode", "tck_max_freq_mhz", "clk_period_ns", "access_instruction", "network")
+_JTAG_KEYS = ("build", "top", "sources", "idcode", "tck_max_freq_mhz", "clk_period_ns", "access_instruction",
+              "network")
 _TEST_KEYS = ("test", "schedule", "background", "pause_cycles")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -48,6 +50,8 @@ class JtagSettings:
     tck_max_freq_mhz: float | None = None
     clk_period_ns: float | None = None
     access_instruction: str = "ijtag-access"
+    design_top: str | None = None       # jtag.yml top: insert into this module instead
+    design_sources: list[Path] = field(default_factory=list)  # jtag.yml sources: its files
 
     @property
     def out(self) -> Path:
@@ -55,7 +59,7 @@ class JtagSettings:
 
     @property
     def top(self) -> str:
-        return str(self.build["name"])
+        return self.design_top or str(self.build["name"])
 
     def controller(self, name: str) -> dict[str, Any]:
         return next(c for c in self.build["controllers"] if c["name"] == name)
@@ -66,6 +70,8 @@ class JtagSettings:
     def as_record(self, base: Path) -> dict[str, Any]:
         return {
             "build": _rel(self.build_path, base),
+            "top": self.design_top,
+            "sources": [_rel(p, base) for p in self.design_sources] or None,
             "idcode": self.idcode,
             "tck_max_freq_mhz": self.tck_max_freq_mhz,
             "clk_period_ns": self.clk_period_ns,
@@ -151,12 +157,27 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
     if access not in ACCESS_INSTRUCTIONS:
         raise JtagFlowError(f"{where}: access_instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}")
     settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access)
+    top, sources = data.get("top"), data.get("sources")
+    if (top is None) != (sources is None):
+        raise JtagFlowError(f"{where}: top: and sources: go together -- the module to insert into, and every "
+                            "file it needs (yours, the MBIST top or its controllers' RTL, the memories' blackbox stubs)")
+    if top is not None:
+        if not isinstance(top, str) or not _IDENT.match(top):
+            raise JtagFlowError(f"{where}: top must be a module name, got {top!r}")
+        if not isinstance(sources, list) or not sources or not all(isinstance(x, str) for x in sources):
+            raise JtagFlowError(f"{where}: sources: lists the design's files, e.g. - chip_top.v")
+        settings.design_top = top
+        settings.design_sources = [(base / x).resolve() for x in sources]
+        for path in settings.design_sources:
+            if not path.is_file():
+                raise JtagFlowError(f"{where}: sources: {path} does not exist")
     for key, kind in (("idcode", int), ("tck_max_freq_mhz", float), ("clk_period_ns", float)):
         value = data.get(key)
         if value is None:
             continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or (kind is int and not isinstance(value, int)):
-            raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'number'}")
+        if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                or value <= 0 or (kind is int and not isinstance(value, int))):
+            raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'finite number'}")
         setattr(settings, key, value)
     return settings
 
@@ -171,8 +192,11 @@ def load_jtag_spec(path: Path) -> JtagSettings:
 
 
 def _sources(settings: JtagSettings) -> list[Path]:
-    """Every controller's RTL and its memory's blackbox stub, each file once (two
-    controllers copy the same shared RTL), then the MBIST top."""
+    """jtag.yml's sources: when given; else every controller's RTL and its memory's
+    blackbox stub, each file once (two controllers copy the same shared RTL), then
+    the MBIST top."""
+    if settings.design_sources:
+        return list(settings.design_sources)
     seen: dict[str, Path] = {}
     for ctrl in settings.build["controllers"]:
         for rel in [*ctrl["sources"], ctrl["blackbox"]]:

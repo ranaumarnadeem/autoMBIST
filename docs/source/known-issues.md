@@ -30,10 +30,11 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
   repository's `.gitattributes` forces LF for tracked files. If your
   distribution clears `/tmp` while you work, point `AUTOMBIST_ENGINE_CACHE` at
   a directory under your home.
-- **External tools by command:** `simulate` and `run` need make, Icarus and
-  cocotb; `test` needs Verilator; `grade-controller` needs Yosys and a
-  FaultFlow checkout (`FAULTFLOW_HOME`); `wrap-test-access` needs warptap
-  0.0.7 or later, Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
+- **External tools by command:** `generate` needs Yosys; `simulate` and `run`
+  need make, Icarus and cocotb; `test` needs Verilator; `grade-controller`
+  needs Yosys and a FaultFlow checkout (`FAULTFLOW_HOME`); `add_jtag` and
+  `patterns` need warptap 0.0.7 or later, Yosys and Icarus; `harden --run`
+  needs Nix; `macro-signoff`
   needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks all
   of them.
 - **Paths with whitespace:** `simulate` refuses a memory model or output
@@ -44,14 +45,14 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 
 These combinations are refused by `generate` with a message naming them:
 
-- Redundancy with `--test`. The saboteur models its own storage and has no
-  spare rows.
+- A controller with `repair:` in a `--test` build. The saboteur models its
+  own storage and has no spare rows.
 - Spare columns without spare rows (`num_spare_rows: 0` with
   `num_spare_cols > 0`).
 - Spare columns with `onchip_selfrepair` but without `onchip_col_repair`.
 - `onchip_analyzer: deferred` without `onchip_col_repair`.
 - `num_spare_rows * words_per_row` greater than `2**addr_width`.
-- `--fault-type port-coupling` with any algorithm but `march-1r1w`.
+- `--fault-type port-coupling` on a controller whose test is not `march-1r1w`.
 
 Other limits of the generated RTL:
 
@@ -78,7 +79,9 @@ Other limits of the generated RTL:
   `REGISTER_ACCESS` entry, so UrJTAG drops that instruction; the network is
   reached through the ICL and PDL. With `--access-instruction extest`,
   EXTEST, SAMPLE and PRELOAD default to an undeclared boundary register.
-- `wrap-test-access` does not insert a boundary-scan register.
+- `add_jtag` does not insert a boundary-scan register.
+- `add_jtag` always inserts an IJTAG network behind the TAP. Plain JTAG test
+  data registers without IJTAG are not available yet.
 - The STIL pattern is replayed against the wrapped RTL in simulation. It has
   not been run on a tester.
 - The status synchronizers (`capture_sync`) are checked structurally;

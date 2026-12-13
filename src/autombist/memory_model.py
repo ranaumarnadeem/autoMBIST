@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .manifest import _geometry, _memory_connection_widths, _ports, _redundancy_flags
+from .manifest import _geometry, _memory_connection_widths, _ports, _redundancy_flags, tie_pin_widths
 
 
 class MemoryModelError(ValueError):
@@ -82,6 +82,9 @@ def render_memory_model(config: dict[str, Any], *, stuck_masks: tuple[str, str] 
             add(pdata["spare_wen"], f"input  wire [{spare_w - 1}:0] {pdata['spare_wen']}")
         if ptype in ("r", "rw"):
             add(pdata["dout"], f"output reg  [{data_w - 1}:0] {pdata['dout']}")
+    # Pins the wrapper ties (an OpenRAM write mask): declared, unused by the model.
+    for pin, width in tie_pin_widths(config).items():
+        add(pin, f"input  wire [{width - 1}:0] {pin}")
 
     # A compiled multi-port macro (OpenRAM's among them) does not define a read of the
     # address another port writes in the same cycle, so neither does this model: such a

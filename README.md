@@ -23,11 +23,11 @@ primitives on Verilator, without any memory macro.
 
 | | |
 |---|---|
-| RTL controllers (`generate --algo`) | march-c, march-raw, march-c-plus, march-ss, march-x, mats-plus, checkerboard (one port); march-1r1w, march-2rw (two ports) |
+| RTL controllers (`test:` in the spec) | march-c, march-raw, march-c-plus, march-ss, march-x, mats-plus, checkerboard (one port); march-1r1w, march-2rw (two ports) |
 | Research engine (`test`, `algo`) | MATS+, March X, March Y, March B, March C-, March C+, March SS, March RAW1, checkerboard, plus a march-test synthesizer |
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with diagnosis log, spare retry and a persisted signature |
-| Several memories | One controller time-shared across N memories (`topology: shared-bus`) |
-| Programmable MBIST | Load a march test, data background and retention pauses over JTAG after tape-out (`programmable:`); the `--algo` algorithm runs when nothing is loaded |
+| Several memories | Any number of controllers in one MBIST top; one controller can test several memories in turn (a shared bus) |
+| Programmable MBIST | Load a march test, data background and retention pauses over JTAG after tape-out (`programmable:`); the controller's built-in test runs when nothing is loaded |
 | Test access | JTAG TAP + IJTAG network, ICL, BSDL, PDL and STIL, through [warptap](https://github.com/ranaumarnadeem/warptap) |
 | Analysis | Fail bitmaps and diagnosis reports, repair yield sweeps, coverage per fault class for an FMEDA |
 | Hardening | `harden` drives LibreLane 3.0.5; examples under [`flow/`](flow/) wrap OpenRAM sky130 macros |
@@ -44,16 +44,14 @@ macOS:
 git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
 nix develop                                  # pinned toolchain, autombist on PATH
 
-autombist init --out mbist-demo && cd mbist-demo
-autombist generate --config config.yml --out out
-autombist simulate --out out/sram_1rw        # out/<memory_name>
+autombist init --out mbist-demo && cd mbist-demo   # mbist.yml and a sample memory
+autombist run mbist.yml                            # generate and simulate every controller
 ```
 
-`autombist run` does generate and simulate in one step; `autombist doctor`
-shows which tools it can find.
+`autombist doctor` shows which tools it can find.
 
-For a design with several memories, one spec file and four commands go from
-the memory models to tester patterns
+You describe your memories and MBIST controllers in one file, `mbist.yml`,
+and four commands go from the memory models to tester patterns
 ([the spec flow](https://ranaumarnadeem.github.io/autoMBIST/spec-flow.html)):
 
 ```bash
@@ -62,6 +60,8 @@ autombist generate mbist.yml          # every controller, the MBIST top, jtag.ym
 autombist add_jtag out/jtag.yml       # JTAG/IJTAG, ICL, BSDL, PDL, STIL, chip.json, test.yml
 autombist patterns out/test.yml       # after tape-out: new tests, same chip
 ```
+
+An old one-memory `config.yml` becomes a spec with `autombist convert config.yml`.
 
 Next: the
 [Quickstart](https://ranaumarnadeem.github.io/autoMBIST/quickstart.html) and the
@@ -74,7 +74,7 @@ sudo apt-get install iverilog verilator yosys make git python3-venv python3-tk
 git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
 python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e .
-python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for wrap-test-access
+python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for add_jtag
 ```
 
 Tool versions and the physical-design toolchain:
@@ -85,11 +85,10 @@ Tool versions and the physical-design toolchain:
 | Command | What it does |
 |---|---|
 | `init` | Write a starter project, or with `--memory` an MBIST spec from your memories' models |
-| `generate` | Write the MBIST wrapper, controller RTL and a self-checking testbench (`--test`: with fault injection); given a spec, every controller and the MBIST top |
-| `add_jtag` / `patterns` | JTAG/IJTAG for a spec's MBIST top and everything a tester needs / new tester patterns for the recorded chip |
-| `convert` | An old config as a spec |
-| `simulate` / `run` | Simulate a generated design with cocotb + Icarus / generate and simulate |
-| `wrap-test-access` | Wrap the control and status ports in JTAG/IJTAG; write ICL, BSDL, PDL, vectors, STIL and a JTAG testbench |
+| `generate` | Every controller in `mbist.yml` (wrapper, RTL, self-checking testbench), the MBIST top and `jtag.yml`; `--test` adds fault-injection builds |
+| `add_jtag` / `patterns` | JTAG/IJTAG into the MBIST top: netlist, ICL, BSDL, PDL, vectors, STIL, a JTAG testbench and the chip record / new tester patterns for the recorded chip |
+| `convert` | An old one-memory config as a spec |
+| `simulate` / `run` | Simulate one generated controller with cocotb + Icarus / generate and simulate every controller |
 | `test` / `algo` | Grade a march algorithm against the fault model / interactive research shell |
 | `grade-controller` | Grade the controller logic with [faultflow](https://github.com/ranaumarnadeem/faultflow) |
 | `yield-sim` / `yield-sweep` / `yield-multiplier` | Repair rate under random defects, on the solver or the RTL; yield with redundancy |

@@ -8,10 +8,11 @@ myst:
 # autoMBIST
 
 autoMBIST generates memory built-in self-test (MBIST) logic for SRAM macros. From
-a short YAML file describing a memory's pins, it writes a synthesizable wrapper
-with a march-test controller, optional redundancy analysis and repair
-(BIRA/BISR), a self-checking testbench, and, on request, a JTAG/IJTAG
-test-access network with the files a tester needs. It targets
+a YAML spec that names your memories' Verilog models and the controllers that
+test them, it writes a synthesizable wrapper per controller with a march-test
+controller, optional redundancy analysis and repair (BIRA/BISR), a
+self-checking testbench, and an MBIST top around them. A second step inserts a
+JTAG/IJTAG test-access network and writes the files a tester needs. It targets
 [OpenRAM](https://github.com/VLSIDA/OpenRAM) macros and any macro with the same
 pin shape; the example designs under `flow/` harden with
 [LibreLane](https://librelane.org) on SkyWater sky130.
@@ -23,8 +24,8 @@ autoMBIST is Apache-2.0 licensed. Source:
 
 | | Wrapper generator | Research engine |
 |---|---|---|
-| Input | `config.yml` describing a memory macro | Memory geometry, a fault list, a march algorithm |
-| Commands | `generate`, `simulate`, `run`, `wrap-test-access`, `grade-controller`, `yield-sweep` | `test`, `algo`, `safety-report`, `yield-sim` |
+| Input | `mbist.yml` naming the memories and their controllers | Memory geometry, a fault list, a march algorithm |
+| Commands | `generate`, `simulate`, `run`, `add_jtag`, `patterns`, `grade-controller`, `yield-sweep` | `test`, `algo`, `safety-report`, `yield-sim` |
 | Output | Synthesizable RTL, testbenches, reports | Fault coverage per algorithm and fault type |
 | Simulator | Icarus Verilog with cocotb | Verilator |
 | Needs a macro model | Yes (or the behavioral model `generate` writes) | No |
@@ -36,32 +37,35 @@ they are built and why they are separate.
 
 ## What the generator produces
 
-For each memory, `autombist generate` writes `out/<memory_name>/`:
+For each controller in `mbist.yml`, `autombist generate mbist.yml` writes
+`out/controllers/<controller>/<memory_name>/`:
 
 | Output | What it is |
 |---|---|
 | `<memory_name>_mbist.v` | The wrapper: functional port, `test_mode` mux, `bist_start`/`bist_done`/`bist_fail` |
-| `<algo>/` | The march controller RTL for the chosen `--algo` |
-| Repair RTL | Row and column remaps, on-chip analyzers and the self-repair sequencer, when `redundancy:` is set |
+| `<algo>/` | The march controller RTL for the controller's `test:` |
+| Repair RTL | Row and column remaps, on-chip analyzers and the self-repair sequencer, when the controller has `repair:` |
 | `<memory_name>_bbox.v` | A port-only blackbox of the memory, for synthesis |
 | `tb/` | A self-checking Icarus testbench, a behavioral memory model and `run_tb.sh` |
 | `config.yml` | A snapshot of the resolved configuration |
-| `manifest.json` | With `--emit-manifest`: which instances to blackbox and which to grade, for downstream tools |
+| `manifest.json` | Which instances to blackbox and which to grade, for downstream tools |
 
-With `--test` it also writes a fault-injection saboteur, fault masks and a
-Makefile, and `simulate` reports how many of the injected faults the BIST
-detected. `wrap-test-access` adds an IEEE 1149.1 TAP and IEEE 1687 network
-around the control and status ports, with ICL, BSDL, a `run_mbist` PDL
-procedure, JTAG vectors, STIL and a JTAG testbench. {doc}`reports` lists every
-file and format.
+It also writes the MBIST top `out/<name>.v`, one instance per controller, and
+`out/jtag.yml`, the proposed test-access network. With `--test` it builds each
+controller again under `out/faults/` with a fault-injection saboteur, fault
+masks and a Makefile, and `simulate` reports how many of the injected faults
+the BIST detected. `add_jtag` inserts an IEEE 1149.1 TAP and IEEE 1687 network
+into the MBIST top, with ICL, BSDL, a `run_mbist` PDL procedure, JTAG vectors,
+STIL and a JTAG testbench; `patterns` writes new patterns for the same chip
+after tape-out. {doc}`reports` lists every file and format.
 
 ## Supported memories and features
 
 | Area | Supported |
 |---|---|
-| RTL algorithms (`generate --algo`) | `march-c` (default), `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard`, `march-1r1w`, `march-2rw` |
+| RTL algorithms (a controller's `test:`) | `march-c` (default), `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard`, `march-1r1w`, `march-2rw` |
 | Memory ports | One read/write port; two-port 1R1W (`march-1r1w`) and 2RW (`march-2rw`) |
-| Topology | One controller per memory, or one controller shared by several memories (`topology: shared-bus`) |
+| Topology | One controller per memory, or one controller shared by several memories of one type |
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with no tester; column-muxed macros (`words_per_row`) |
 | On-chip extras | Diagnosis log, spare retry, deferred two-pass analyzer, reloadable repair signature |
 | Programmable MBIST | Load a march test, data background and retention pauses after tape-out (`programmable:`); see {doc}`programmable` |
@@ -102,11 +106,11 @@ New users:
 2. {doc}`quickstart`: generate, simulate and inject faults into one memory,
    then grade algorithms in the research shell.
 3. {doc}`example`: a three-memory self-repairing sky130 subsystem, from
-   config to the hardening hand-off.
+   the spec to the hardening hand-off.
 
-Writing configs for your own memories: {doc}`configuring`, then
-{doc}`redundancy`, {doc}`multi-port-guide`, {doc}`shared-bus` and
-{doc}`test-access`. Every option is in {doc}`cli-reference` and every config
+Writing a spec for your own memories: {doc}`spec-flow` and {doc}`configuring`,
+then {doc}`redundancy`, {doc}`multi-port-guide`, {doc}`shared-bus` and
+{doc}`test-access`. Every option is in {doc}`cli-reference` and every spec
 key in {doc}`configuration`.
 
 Changing autoMBIST itself: {doc}`architecture`, {doc}`development` and

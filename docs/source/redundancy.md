@@ -12,8 +12,9 @@ the memory and gives you two ways to decide what to repair:
   BIST again to verify the repair.
 
 Both use the same remaps, so the memory sees the same thing either way. This
-page covers every repair option. The config keys are listed in
-{doc}`configuration`; two-port memories are in {doc}`multi-port-guide` and
+page covers every repair option. Repair is set per controller, in its
+`repair:` block in `mbist.yml`; the keys are listed in
+{doc}`configuration`. Two-port memories are in {doc}`multi-port-guide` and
 several memories on one controller in {doc}`shared-bus`.
 
 ## How repair is wired
@@ -39,48 +40,50 @@ The memory must place its spares where OpenRAM does:
 | Spare column `k` | data bit `data_width + k`, written only when the memory's `spare_wen[k]` is high |
 
 So the memory's address bus is wider than `addr_width` and, with spare
-columns, its data bus is wider than `data_width`. Set
-`memory_has_fixed_geometry: true` for a compiled macro (see
-{doc}`configuring`); a behavioral model instead receives `NUM_SPARE_ROWS` and
-`NUM_SPARE_COLS` parameters. The behavioral model `generate` writes to `tb/`
-models the spares.
+columns, its data bus is wider than `data_width`. A memory read from its
+model is instantiated as the compiled macro is (see {doc}`configuring`); a
+behavioral model without a fixed geometry instead receives `NUM_SPARE_ROWS`
+and `NUM_SPARE_COLS` parameters. The behavioral model `generate` writes to
+`tb/` models the spares.
 
 ## The redundancy block
 
+A controller's `repair:` block (the generator's `redundancy:` block):
+
 ```yaml
-redundancy:
-  num_spare_rows: 2        # at least 1
-  num_spare_cols: 0        # optional, default 0
-  words_per_row: 1         # optional, the memory's column-mux factor
+controllers:
+  mbist1:
+    memories: [ram0]
+    repair:
+      num_spare_rows: 2        # at least 1
+      num_spare_cols: 0        # optional, default 0
+      words_per_row: 1         # optional, the memory's column-mux factor
 ```
 
 `num_spare_rows` must be at least 1. A memory with only spare columns is not
 supported. `num_spare_cols` may not exceed `data_width`. The on-chip options
 (`onchip_*`) are described below.
 
-A `redundancy:` block needs either `repair_ports:` (tester-driven) or
-`onchip_selfrepair: true` (on-chip), never both.
+Without `onchip_selfrepair: true` the repair is tester-driven: the wrapper
+gets repair pins. With it, the repair is on-chip and there are no repair
+pins. The examples below show the `repair:` block alone.
 
 ## Tester-driven row repair
 
-Declare the two row-repair pins with these exact names and widths:
-
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
-repair_ports:
-  - {name: row_repair_en, width: 2, dir: input}      # num_spare_rows
-  - {name: faulty_row_addr, width: 20, dir: input}   # num_spare_rows * addr_width
 ```
+
+gives the wrapper two row-repair pins:
 
 | Pin | Width | Meaning |
 |---|---|---|
 | `row_repair_en` | `num_spare_rows` | bit `i` enables spare row `i` |
 | `faulty_row_addr` | `num_spare_rows * addr_width` | slice `i` (bits `i*addr_width` up) is an address in the row spare `i` replaces |
 
-A missing pin, a wrong width or `dir: output` is refused. Declare only the
-repair pins this page names: the wrapper connects each one to a remap port of
-the same name.
+On the MBIST top they are `<controller>_row_repair_en` and
+`<controller>_faulty_row_addr`.
 
 The pins feed combinational logic. To apply a repair:
 
@@ -118,28 +121,18 @@ when the failures do not fit the spares. `fail_cells` reads the failing
 With `num_spare_cols` above 0 the wrapper adds `repair_remap_col` on the data
 path. It needs:
 
-- the memory's spare-column write enable, declared as the `spare_wen` role in
-  `ports:`;
-- two more repair pins.
+- the memory's spare-column write enable, the `spare_wen` role: read from the
+  model's `spare_wen0` pin, or given in `ports:`;
+- two more repair pins, which the wrapper gets with the row-repair pins.
 
 ```yaml
-ports:
-  clk: clk0
-  addr: addr0
-  din: din0
-  dout: dout0
-  we: web0
-  csb: csb0
-  spare_wen: spare_wen0
-redundancy:
+repair:
   num_spare_rows: 1
   num_spare_cols: 1
-repair_ports:
-  - {name: row_repair_en, width: 1}
-  - {name: faulty_row_addr, width: 10}
-  - {name: col_repair_en, width: 1}
-  - {name: faulty_bit, width: 5}    # ceil(log2(32 * 1))
 ```
+
+On a 1024 x 32 memory this gives `row_repair_en` (1 bit), `faulty_row_addr`
+(10), `col_repair_en` (1) and `faulty_bit` (5, ceil(log2(32 * 1))):
 
 | Pin | Width | Meaning |
 |---|---|---|
@@ -155,26 +148,24 @@ is written again. The BIST and the fail scan write every address before
 reading it. A system that enables column repair in the middle of operation
 must rewrite the memory before reading it.
 
-Declaring `col_repair_en` or `faulty_bit` with `num_spare_cols: 0` is
-refused.
-
 ## Declaring `spare_wen` without column repair
 
-Declare `spare_wen` whenever the memory has the pin, even without column
-repair and even without a `redundancy:` block. The wrapper then ties it to 0
-(spare-column writes disabled). Left undeclared, the wrapper cannot connect
-it, and the macro's input floats. An OpenRAM macro compiled with spare columns
-has `spare_wen0` whether or not you use it.
+The `spare_wen` role must be declared whenever the memory has the pin, even
+without column repair and even without a `repair:` block. The wrapper then
+ties it to 0 (spare-column writes disabled). A model's `spare_wen0` pin is
+found by name; with `ports:` written by hand, include it. Left undeclared, the
+wrapper cannot connect it, and the macro's input floats. An OpenRAM macro
+compiled with spare columns has `spare_wen0` whether or not you use it.
 
 ## Column-muxed memories: `words_per_row`
 
 Most compiled SRAMs are column-muxed: several consecutive addresses share one
 physical row, and the low address bits select the word. OpenRAM chooses the
 factor unless its config sets one; `autombist ram-synth` prints it for the
-macro it builds. Set it on the redundancy block:
+macro it builds. Set it in the `repair:` block:
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 1
   words_per_row: 4
   onchip_selfrepair: true
@@ -210,12 +201,12 @@ cell, such as the one `generate` writes to `tb/`.
 ## On-chip self-repair
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
   onchip_selfrepair: true
 ```
 
-No `repair_ports:`. The wrapper gains:
+There are no repair pins. The wrapper gains:
 
 | Port | Direction | Meaning |
 |---|---|---|
@@ -244,7 +235,7 @@ The allocation stays applied until reset, for both test and functional
 accesses. A later BIST run through the wrapper therefore tests the repaired
 memory.
 
-Every `--algo` supports on-chip self-repair.
+Every RTL test supports on-chip self-repair.
 
 ## On-chip column repair
 
@@ -252,15 +243,7 @@ Add `onchip_col_repair: true` and spare columns, and the on-chip analyzer
 repairs rows and columns:
 
 ```yaml
-ports:
-  clk: clk0
-  addr: addr0
-  din: din0
-  dout: dout0
-  we: web0
-  csb: csb0
-  spare_wen: spare_wen0        # required with spare columns
-redundancy:
+repair:                        # the memory needs the spare_wen role
   num_spare_rows: 1
   num_spare_cols: 1
   onchip_selfrepair: true
@@ -299,7 +282,7 @@ reports a bad memory as repaired. `onchip_analyzer` picks one of two modes
   pass's repair, applies the greedy rules to what is left.
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
   num_spare_cols: 1
   onchip_selfrepair: true
@@ -350,7 +333,7 @@ out, the result is `self_repair_fail`. `self_repair_done` and
 `self_repair_fail` are set once, at the end of the whole sequence.
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
   onchip_selfrepair: true
   onchip_spare_retry: true
@@ -365,7 +348,7 @@ what retry gains on random defects ({doc}`yield-analysis`).
 ## On-chip diagnosis log: `onchip_diagnosis`
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
   onchip_selfrepair: true
   onchip_diagnosis: true
@@ -395,7 +378,7 @@ The on-chip allocation is lost at reset. With
 signature, for example from fuses, at power-on:
 
 ```yaml
-redundancy:
+repair:
   num_spare_rows: 2
   onchip_selfrepair: true
   onchip_repair_persistence: true
@@ -440,13 +423,14 @@ Requires `onchip_selfrepair: true`.
 - Two-port memories (`march-1r1w`, `march-2rw`) support on-chip self-repair
   with every option above, and tester-driven repair. See
   {doc}`multi-port-guide`.
-- Under `topology: shared-bus` every memory gets its own analyzer, remaps
-  and repair ports. See {doc}`shared-bus`.
+- On a controller with several memories every memory gets its own analyzer,
+  remaps and repair ports. See {doc}`shared-bus`.
 
 ## Limits
 
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
-- `--test` (fault injection) is not supported with a `redundancy:` block.
+- `--test` (fault injection) is not supported on a controller with a
+  `repair:` block.
 - The wrapper has no output for the allocation on-chip self-repair computes.
 - `onchip_analyzer: deferred` is not available for row-only repair; the
   row-only analyzer has no row-or-column choice to make.

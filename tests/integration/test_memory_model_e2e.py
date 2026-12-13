@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 from autombist.cli import app
 from autombist.generator import generate_from_config
+from autombist.spec import convert_config
 
 pytestmark = pytest.mark.skipif(
     shutil.which("iverilog") is None or shutil.which("vvp") is None,
@@ -194,22 +195,30 @@ def test_a_model_on_the_command_line_replaces_the_generated_one(tmp_path: Path) 
     reason="needs warptap (the Nix dev shell pins it) plus yosys and Icarus Verilog on PATH (Linux/WSL only)",
 )
 @pytest.mark.parametrize("read_latency", [1, 0], ids=["rl1", "rl0"])
-def test_the_jtag_testbench_runs_bare_on_the_generated_model(tmp_path: Path, read_latency: int) -> None:
+def test_the_jtag_testbench_runs_on_the_generated_model(tmp_path: Path, read_latency: int) -> None:
+    """generate mbist.yml, then add_jtag: the inserted netlist leaves the memory
+    out (a blackbox), so the JTAG testbench needs a model, and the behavioral
+    model generate wrote passes the BIST read back through TDO."""
     config = _cfg("sram_1rw", wrapper_module_name="mm_jtag", read_latency=read_latency,
                   ports={**P1, "we": "we0"})
-    config_path = tmp_path / "c.yml"
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    assert runner.invoke(app, ["generate", "--config", str(config_path), "--out", str(tmp_path / "out"),
-                               "--emit-manifest"]).exit_code == 0
-    module_outdir = tmp_path / "out" / "sram_1rw"
-    wrapped = runner.invoke(app, ["wrap-test-access", "--manifest", str(module_outdir)])
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(convert_config(config, "march-c", name="mm_jtag"), encoding="utf-8")
+    out = tmp_path / "out"
+    generated = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
+    assert generated.exit_code == 0, generated.output
+    module_outdir = out / "controllers" / "mbist" / "sram_1rw"
+    assert json.loads((module_outdir / "manifest.json").read_text())["tool_version"]
+    wrapped = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert wrapped.exit_code == 0, wrapped.output
-    access = module_outdir / "test-access"
-    script = (access / "run_tb_jtag.sh").read_text(encoding="utf-8")
-    assert 'set -- "$HERE/../tb/sram_1rw_model.v"' in script and "usage:" not in script
+    access = out / "jtag"
+    netlist = (access / "mm_jtag_test_access.v").read_text(encoding="utf-8")
+    assert re.search(r"^module\s+\\?sram_1rw\b", netlist, re.MULTILINE) is None  # the memory is a blackbox
 
-    run = subprocess.run(["bash", str(access / "run_tb_jtag.sh")], capture_output=True, text=True)
+    bare = subprocess.run(["bash", str(access / "run_tb_jtag.sh")], capture_output=True, text=True)
+    run = subprocess.run(["bash", str(access / "run_tb_jtag.sh"), str(module_outdir / "tb" / "sram_1rw_model.v")],
+                         capture_output=True, text=True)
 
+    assert bare.returncode != 0 and "usage:" in bare.stdout + bare.stderr  # no model: refused, not run
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "MBIST RESULT: PASS -- read back through TDO: bist_done = 1, bist_fail = 0" in run.stdout
-    assert json.loads((module_outdir / "manifest.json").read_text())["test_access"]["memory_blackboxed"] is True
+    # the controller's pins on the MBIST top are mbist_<pin>
+    assert "MBIST RESULT: PASS -- read back through TDO: mbist_bist_done = 1, mbist_bist_fail = 0" in run.stdout

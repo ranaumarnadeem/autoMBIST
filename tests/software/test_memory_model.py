@@ -55,7 +55,20 @@ SHAPES = {
     "spare-cols-2rw-rl0": _cfg(addr_width=2, ports=C2RW, redundancy=SRC, read_latency=0),
     "shared-bus": _cfg(addr_width=4, topology="shared-bus", memories=[{"name": "b0"}, {"name": "b1"}]),
     "shared-clock": _cfg(ports=SHARED_CLK),
+    "tied-pins": _cfg(tie_pins={"wmask0": "4'hF", "lp_n": "1'b1"}),
 }
+
+
+def test_a_tied_pin_is_declared_by_the_stub_and_the_model() -> None:
+    """The wrapper connects tie_pins on the memory instance (an OpenRAM write
+    mask); a stand-in without the pin fails Yosys (add_jtag) and Icarus."""
+    config = SHAPES["tied-pins"]
+
+    for verilog in (render_memory_stub(config), render_memory_model(config)):
+        ports = _header_ports(verilog, "mem_x")
+        assert ports["wmask0"] == ("input", "[3:0]")
+        assert ports["lp_n"] == ("input", "[0:0]")
+    assert "wmask0" not in render_memory_stub(_cfg())
 
 
 def _header_ports(verilog: str, module: str) -> dict[str, tuple[str, str]]:

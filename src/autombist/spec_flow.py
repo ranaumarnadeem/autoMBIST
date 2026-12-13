@@ -66,6 +66,28 @@ class SpecOutput:
     build: Path
     report: Path
     controllers: list[ControllerOutput] = field(default_factory=list)
+    fault_dirs: dict[str, Path] = field(default_factory=dict)  # controller -> fault-injection build
+
+
+@dataclass(frozen=True)
+class FaultBuild:
+    """``generate --test``: a fault-injection build of every controller, beside the
+    clean one, under ``faults/<controller>/``. ``simulate --out`` runs it."""
+
+    faults: int = 50
+    seed: int | None = None
+    fault_type: str = "stuck-at"
+    pulse_width_ns: int = 2
+
+
+def memory_models(spec: Spec, controller: str) -> list[Path]:
+    """The simulation models of a controller's memories, each once, in spec order."""
+    models: list[Path] = []
+    for name in spec.controllers[controller].memories:
+        model = spec.memories[name].model
+        if model is not None and model not in models:
+            models.append(model)
+    return models
 
 
 def top_pin(controller: str, memories: tuple[str, ...], pin: str) -> str:
@@ -150,6 +172,13 @@ def render_jtag_yml(spec: Spec, build_file: str) -> str:
         f"build: {build_file}\n"
         "# idcode: 0x00000001        # a 32-bit IDCODE register (bit 0 must be 1)\n"
         "# tck_max_freq_mhz: 10      # TCK limit, written into the BSDL and the STIL\n"
+        "# clk_period_ns: 10         # the functional clock's period in the STIL\n"
+        "# access_instruction: ijtag-access   # or extest\n"
+        "#\n"
+        f"# To insert into your own design (RTL or a synthesized netlist) instead of {spec.name}:\n"
+        "# its top must have the MBIST top's test pins as ports, with the same names.\n"
+        "# top: chip_top\n"
+        "# sources: [chip_top.v, controllers/<controller>/<memory>/<memory>_bbox.v]\n"
         "network:\n"
         f"{branches}\n"
     )
@@ -190,9 +219,13 @@ def _generate_controller(build: ControllerBuild, root: Path) -> tuple[Path, Path
     return wrapper, snapshot_path, load_config(snapshot_path)
 
 
-def generate_spec(spec_path: Path, out: Path, *, area: bool = True) -> SpecOutput:
-    """Generate every controller of ``spec_path`` and the files around them."""
-    from autombist.manifest import synthesis_sources
+def generate_spec(spec_path: Path, out: Path, *, area: bool = True, faults: FaultBuild | None = None,
+                  tool_version: str = "") -> SpecOutput:
+    """Generate every controller of ``spec_path`` and the files around them. Each
+    controller also gets its manifest.json (the synthesis plan external tools such
+    as FaultFlow read); with ``faults``, a fault-injection build too."""
+    from autombist.generator import generate_from_config
+    from autombist.manifest import ManifestError, emit_instance_manifest, synthesis_sources
 
     spec_path = Path(spec_path)
     spec = load_spec(spec_path)
@@ -203,11 +236,16 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True) -> SpecOutpu
         build=out / "build.json", report=out / "report.txt",
     )
     for build in controller_builds(spec):
-        root = out / "controllers" / build.name
+        # Absolute: simulate's make runs from the project root, not the caller's cwd.
+        root = (out / "controllers" / build.name).resolve()
         if root.exists():
             shutil.rmtree(root)
         wrapper, snapshot_path, snapshot = _generate_controller(build, root)
         module_dir = wrapper.parent
+        try:
+            emit_instance_manifest(module_dir, root / "spec_config.yml", tool_version=tool_version)
+        except ManifestError as exc:
+            raise SpecError(f"{build.name}: manifest.json: {exc}") from None
         try:
             pins = module_ports(wrapper, build.wrapper)
         except MacroReadError as exc:
@@ -227,6 +265,16 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True) -> SpecOutpu
                 fixed_cells = _area(fixed_dir, fixed_snapshot)
             ctrl.area = (_area(module_dir, snapshot), fixed_cells)
         result.controllers.append(ctrl)
+        fault_root = out / "faults" / build.name
+        if fault_root.exists():
+            shutil.rmtree(fault_root)
+        if faults is not None:
+            wrapper = generate_from_config(
+                root / "spec_config.yml", fault_root.resolve(), use_saboteur=True, faults=faults.faults,
+                fault_seed=faults.seed, fault_type=faults.fault_type, pulse_width_ns=faults.pulse_width_ns,
+                algo=build.algo,
+            )
+            result.fault_dirs[build.name] = wrapper.parent
 
     spec_file = spec_path.name
     result.top.write_text(render_top(spec.name, spec_file, result.controllers), encoding="utf-8")

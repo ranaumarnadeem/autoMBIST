@@ -2,20 +2,23 @@
 
 autoMBIST tests two kinds of two-port SRAM:
 
-- **1R1W**: one read-only port and one write-only port. Use `--algo march-1r1w`.
-- **2RW**: two read/write ports. Use `--algo march-2rw`.
+- **1R1W**: one read-only port and one write-only port, tested with
+  `march-1r1w`.
+- **2RW**: two read/write ports, tested with `march-2rw`.
 
-Both algorithms use the two ports in the same cycle, so they reach defects
-that show only when the ports are active together, such as a write corrupted
-by a read on the other port. This page covers the config, what each
+A controller picks the test from the memory's ports when its `test:` is not
+given. Both algorithms use the two ports in the same cycle, so they reach
+defects that show only when the ports are active together, such as a write
+corrupted by a read on the other port. This page covers the spec, what each
 algorithm does, repair, fault injection and the research shell's two-port
 mode. The single-port basics are in {doc}`configuring`.
 
 ## Configuring the ports
 
-A two-port memory uses the named form of `ports:`. Each key is a port name of
-your choice (a Verilog identifier); each value has a `type` and that type's
-signal roles:
+A memory's model is read for both ports when its pins follow the names
+`clk0`, `addr0`, ... and `clk1`, `addr1`, ... (OpenRAM's). Otherwise give the
+named form of `ports:`. Each key is a port name of your choice (a Verilog
+identifier); each value has a `type` and that type's signal roles:
 
 | `type` | Port | Required roles | Optional roles |
 |---|---|---|---|
@@ -27,73 +30,51 @@ Keys other than `type` and the roles of that type are ignored. The same
 signal may serve the same role on both ports (a shared clock pin), but not
 two different roles.
 
-The algorithm checks the port shape:
+The controller's test checks the port shape:
 
-| `--algo` | Required ports |
+| `test` | Required ports |
 |---|---|
 | `march-1r1w` | exactly one `r` and one `w` |
 | `march-2rw` | exactly two `rw` |
-| every other algorithm | exactly one port |
+| every other test | exactly one port |
 
-A 1R1W config:
+A 1R1W memory without a model:
 
 ```yaml
-memory_name: sram_1r1w_64x32
-wrapper_module_name: sram_1r1w_64x32_mbist
-addr_width: 6
-data_width: 32
-we_active_low: true
-ports:
-  rport:
-    type: r
-    clk: clkA
-    addr: addrA
-    dout: doutA
-    csb: csbA
-  wport:
-    type: w
-    clk: clkB
-    addr: addrB
-    din: dinB
-    csb: csbB
-    we: webB
+memories:
+  rf0:
+    module: sram_1r1w_64x32
+    addr_width: 6
+    data_width: 32
+    we_active_low: true
+    ports:
+      rport: { type: r, clk: clkA, addr: addrA, dout: doutA, csb: csbA }
+      wport: { type: w, clk: clkB, addr: addrB, din: dinB, csb: csbB, we: webB }
+controllers:
+  mbist_rf0:
+    memories: [rf0]          # test: march-1r1w, from the ports
 ```
 
 ```bash
-autombist generate --config config.yml --out out --algo march-1r1w
-autombist simulate --out out/sram_1r1w_64x32
+autombist generate mbist.yml
+autombist simulate --out out/controllers/mbist_rf0
 ```
 
-A 2RW config:
+A 2RW memory:
 
 ```yaml
-memory_name: sram_2rw_64x32
-wrapper_module_name: sram_2rw_64x32_mbist
-addr_width: 6
-data_width: 32
-we_active_low: true
-ports:
-  porta:
-    type: rw
-    clk: clkA
-    addr: addrA
-    din: dinA
-    dout: doutA
-    csb: csbA
-    we: webA
-  portb:
-    type: rw
-    clk: clkB
-    addr: addrB
-    din: dinB
-    dout: doutB
-    csb: csbB
-    we: webB
-```
-
-```bash
-autombist generate --config config.yml --out out --algo march-2rw
-autombist simulate --out out/sram_2rw_64x32
+memories:
+  dp0:
+    module: sram_2rw_64x32
+    addr_width: 6
+    data_width: 32
+    we_active_low: true
+    ports:
+      porta: { type: rw, clk: clkA, addr: addrA, din: dinA, dout: doutA, csb: csbA, we: webA }
+      portb: { type: rw, clk: clkB, addr: addrB, din: dinB, dout: doutB, csb: csbB, we: webB }
+controllers:
+  mbist_dp0:
+    memories: [dp0]          # test: march-2rw, from the ports
 ```
 
 ### Port 0 and port 1
@@ -163,19 +144,18 @@ addresses in one cycle.
 the read port read another address in the same cycle.
 
 ```bash
-autombist generate --config config.yml --out out --test --faults 20 \
-  --algo march-1r1w --fault-type port-coupling
-autombist simulate --out out/sram_1r1w_64x32
+autombist generate mbist.yml --test --faults 20 --fault-type port-coupling
+autombist simulate --out out/faults/mbist_rf0
 ```
 
 `port-coupling` requires `march-1r1w` and its `r` + `w` ports; it is refused
-for `march-2rw` and for single-port memories. `march-2rw` takes `stuck-at`,
+for `march-2rw` and for single-port memories, so use it on a spec whose
+controllers all test 1R1W memories. `march-2rw` takes `stuck-at`,
 `transition-up` and `transition-down`:
 
 ```bash
-autombist generate --config config.yml --out out --test --faults 20 \
-  --algo march-2rw --fault-type stuck-at
-autombist simulate --out out/sram_2rw_64x32
+autombist generate mbist.yml --test --faults 20 --fault-type stuck-at
+autombist simulate --out out/faults/mbist_dp0
 ```
 
 ## Repair
@@ -183,18 +163,19 @@ autombist simulate --out out/sram_2rw_64x32
 Two-port memories support on-chip self-repair (`onchip_selfrepair: true`)
 with every option: column repair, `words_per_row`, the deferred analyzer,
 spare retry, the diagnosis log and persistence. They also support
-tester-driven repair (`repair_ports:`): one set of repair pins feeds a row
-remap on each port, and column remaps per port (`march-2rw`) or one across the
-read and write ports (`march-1r1w`). The options and ports are described in
-{doc}`redundancy`.
+tester-driven repair (`repair:` without `onchip_selfrepair`): one set of
+repair pins feeds a row remap on each port, and column remaps per port
+(`march-2rw`) or one across the read and write ports (`march-1r1w`). The
+options and ports are described in {doc}`redundancy`.
 
 ```yaml
-redundancy:
-  num_spare_rows: 2
-  onchip_selfrepair: true
+controllers:
+  mbist_dp0:
+    memories: [dp0]
+    repair: { num_spare_rows: 2, onchip_selfrepair: true }
 ```
 
-Add this block to either config above; nothing else changes.
+Add `repair:` to either controller above; nothing else changes.
 
 How the remaps are placed:
 
@@ -214,39 +195,28 @@ The `march-2rw` analyzer combines the two ports' fail reports. The ports
 compare in the same cycle only in E2, where both read the same address, so
 each fail report names one address.
 
-A 2RW config with on-chip column repair:
+A 2RW memory with on-chip column repair:
 
 ```yaml
-ports:
-  porta:
-    type: rw
-    clk: clkA
-    addr: addrA
-    din: dinA
-    dout: doutA
-    csb: csbA
-    we: webA
-    spare_wen: spare_wenA
-  portb:
-    type: rw
-    clk: clkB
-    addr: addrB
-    din: dinB
-    dout: doutB
-    csb: csbB
-    we: webB
-    spare_wen: spare_wenB
-redundancy:
-  num_spare_rows: 1
-  num_spare_cols: 1
-  onchip_selfrepair: true
-  onchip_col_repair: true
+memories:
+  dp0:
+    module: sram_2rw_64x32
+    addr_width: 6
+    data_width: 32
+    we_active_low: true
+    ports:
+      porta: { type: rw, clk: clkA, addr: addrA, din: dinA, dout: doutA, csb: csbA, we: webA, spare_wen: spare_wenA }
+      portb: { type: rw, clk: clkB, addr: addrB, din: dinB, dout: doutB, csb: csbB, we: webB, spare_wen: spare_wenB }
+controllers:
+  mbist_dp0:
+    memories: [dp0]
+    repair: { num_spare_rows: 1, num_spare_cols: 1, onchip_selfrepair: true, onchip_col_repair: true }
 ```
 
 ## The research shell with two ports
 
 The research shell (`autombist algo`, see {doc}`algo-shell-guide`) has its
-own two-port mode, independent of the `ports:` config above. It grades march
+own two-port mode, independent of the `ports:` above. It grades march
 algorithms against the functional fault library on a two-port fault model.
 
 ### Starting a two-port session

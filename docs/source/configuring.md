@@ -1,10 +1,11 @@
 # Configuring a memory
 
-`autombist generate` and `autombist run` read one YAML file, conventionally
-`config.yml`, that describes the memory you want to test. This page covers
-the basics: naming, widths, pins, write-enable polarity, read latency and the
-choice of algorithm. Every key, its type, default and validation rule is
-listed in {doc}`configuration`.
+`autombist generate`, `run` and `yield-sweep` read one YAML file, the MBIST
+spec `mbist.yml`. It lists your memories under `memories:` and the
+controllers that test them under `controllers:` ({doc}`spec-flow`). This page
+covers one memory and its controller: names, widths, pins, write-enable
+polarity, read latency and the choice of test. Every key, its type, default
+and validation rule is listed in {doc}`configuration`.
 
 The other user-guide pages build on this one:
 
@@ -12,80 +13,100 @@ The other user-guide pages build on this one:
 - {doc}`multi-port-guide`: two-port memories (`march-1r1w`, `march-2rw`).
 - {doc}`shared-bus`: one controller for several memories.
 
-## A minimal config
+## A minimal spec
 
-`autombist init` writes this starter file:
+`autombist init` writes this starter spec for the sample model `sram_1rw.v`:
 
 ```yaml
-memory_name: sram_1rw
-wrapper_module_name: sram_1rw_mbist
-addr_width: 10
-data_width: 32
-we_active_low: true
-ports:
-  clk: clk0
-  addr: addr0
-  din: din0
-  dout: dout0
-  we: we0
-  csb: csb0
+name: mbist_top
+
+memories:
+  sram_1rw:
+    model: sram_1rw.v    # sram_1rw: rw port(s), 1024 words x 32 bits
+    we_active_low: true    # CHECK: the pin name we0 doesn't say. true = writes when we0 is 0
+    read_latency: 1    # CHECK: clock cycles from a read to its data (0 if the same cycle)
+
+controllers:
+  mbist_sram_1rw:
+    memories: [sram_1rw]
+    test: march-c
 ```
 
-Generate the wrapper and simulate it:
+`autombist init --memory <model.v>` writes the same for your own memory. Lines
+marked `CHECK` are values the model can't give; check them before you
+generate.
+
+Generate the controller and simulate it:
 
 ```bash
-autombist generate --config config.yml --out out
-autombist simulate --out out/sram_1rw
+autombist generate mbist.yml
+autombist simulate --out out/controllers/mbist_sram_1rw
 ```
 
 ## Names
 
-`memory_name`
-: The Verilog module name of the memory. The wrapper instantiates this module
-  as `u_sram`. It also names the output directory, `out/<memory_name>/`.
+`name`
+: The MBIST top's module name, written to `out/<name>.v`. It also prefixes
+  every wrapper's module name.
 
-`wrapper_module_name`
-: The module name of the generated wrapper, written to
-  `out/<memory_name>/<memory_name>_mbist.v`.
+The memory's key (`sram_1rw` above)
+: Names the memory in the spec and on the MBIST top: its functional pins are
+  `<memory>_<pin>` (`sram_1rw_addr`).
+
+The controller's key (`mbist_sram_1rw`)
+: Names the controller's output directory, `out/controllers/<controller>/`,
+  and its test pins on the MBIST top, `<controller>_<pin>`. The wrapper module
+  is `<name>_<controller>`, written to
+  `out/controllers/<controller>/<module>/<module>_mbist.v`, where `<module>`
+  is the memory's module name.
+
+`module`
+: The memory's Verilog module, which the wrapper instantiates as `u_sram`. It
+  is read from the model; give it when the model file holds several modules.
 
 ## Widths
 
 `addr_width` and `data_width` are the logical address width and word width,
 both positive integers. The memory has `2**addr_width` words. Spare rows and
-spare columns are not counted here; they are declared in the `redundancy:`
-block (see {doc}`redundancy`).
+spare columns are not counted here; they are declared in the controller's
+`repair:` block (see {doc}`redundancy`).
 
-By default the wrapper instantiates the memory with
-`#(.ADDR_WIDTH(...), .DATA_WIDTH(...))`, so a behavioral model sizes its
-array from the config. A compiled macro has its geometry fixed. For one, set:
+Both are read from the model. An OpenRAM model's header gives the logical
+size even when its pins are wider for spares (`sky130_sram_8b1024w`, compiled
+with a spare row and column, has 11 address bits and 9 data bits for 1024
+words of 8 bits). Write either key to test fewer words or bits than the model
+has.
 
-```yaml
-memory_has_fixed_geometry: true
-```
+A memory read from its model is instantiated as it is, without a parameter
+block (`memory_has_fixed_geometry: true`). The wrapper's nets meet the
+macro's ports as they are: the address and `din` zero-extend into any extra
+macro bits, and `dout` is truncated back to `data_width`, so the simulated
+model equals the macro you build. With `addr_width` or `data_width` written
+over the model, or with no model, the memory is instantiated with
+`#(.ADDR_WIDTH(...), .DATA_WIDTH(...))`, so a behavioral model sizes its array
+from the spec. The MBIST controller is autoMBIST's own RTL and stays
+parameterized either way.
 
-The memory is then instantiated without a parameter block. The wrapper's nets
-meet the macro's ports as they are: the address and `din` zero-extend into
-any extra macro bits, and `dout` is truncated back to `data_width`. An
-OpenRAM macro compiled with spares has wider ports than its logical size
-(`sky130_sram_8b1024w` has 11 address bits and 9 data bits for 1024 words of
-8 bits), and this keeps the simulated model equal to the macro you build.
-The MBIST controller is autoMBIST's own RTL and stays parameterized either
-way.
-
-An OpenRAM macro has pins no port role covers, such as `wmask0`. Do not
-instantiate it directly: name a small adapter module as `memory_name`, which
-drives those pins (`wmask0` to all ones) and instantiates the macro. See
-[the macro contract](librelane.md#the-macro-contract) and the adapters the
-{doc}`example` uses.
-
-With `memory_has_fixed_geometry: false` and a `redundancy:` block, the memory
-is also given `NUM_SPARE_ROWS` (and `NUM_SPARE_COLS` with spare columns), so
-your behavioral model must accept those parameters.
+With `memory_has_fixed_geometry: false` and a `repair:` block, the memory is
+also given `NUM_SPARE_ROWS` (and `NUM_SPARE_COLS` with spare columns), so your
+behavioral model must accept those parameters.
 
 ## Pins
 
-`ports:` maps each signal role to the name of the memory's pin. A single-port
-memory uses the flat form:
+The model's pins are found by name: `clk0`, `csb0`, `web0` or `we0`, `addr0`,
+`din0`, `dout0` and `spare_wen0`. A pin with no MBIST role, such as an
+OpenRAM macro's `wmask0`, must be tied in the spec:
+
+```yaml
+memories:
+  ram0: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+```
+
+A tie is `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`.
+
+When the pins don't follow these names, or there is no model, give `ports:`,
+which maps each signal role to the memory's pin. A single-port memory uses the
+flat form:
 
 | Role | Memory pin | Required |
 |---|---|---|
@@ -97,12 +118,25 @@ memory uses the flat form:
 | `csb` | chip select, active low | yes |
 | `spare_wen` | spare-column write enable | no (see {doc}`redundancy`) |
 
+```yaml
+memories:
+  ram0:
+    module: my_sram
+    addr_width: 10
+    data_width: 32
+    we_active_low: true
+    ports: { clk: CLK, addr: A, din: D, dout: Q, we: WEN, csb: CEN }
+```
+
 The chip select is always driven active low. The write enable's polarity is
 set by `we_active_low`:
 
 - `we_active_low: true` for a memory written while `we` is low (OpenRAM's
   `web0`).
 - `we_active_low: false` for a memory written while `we` is high.
+
+A pin named `web0` is read as active low. For a pin whose name doesn't say
+(`we0`), `we_active_low` is required.
 
 A signal name may play only one role: using `csb0` for both `csb` and `we`
 is refused. An unknown role, such as `csbb`, is refused with a suggestion.
@@ -129,13 +163,13 @@ value first.
 Column repair on a column-muxed memory also depends on `read_latency` (see
 {doc}`redundancy`).
 
-## Choosing an algorithm
+## Choosing a test
 
-The algorithm is a command option, not a config key: pass
-`--algo` to `generate` or `run`. A config that sets `algo:` (or
-`fault_type:`) to a different value than the option is refused.
+The test is the controller's `test:` key. Without it, a single-port memory
+gets `march-c`, an `r` + `w` memory `march-1r1w` and a two-`rw` memory
+`march-2rw`.
 
-| `--algo` | Ports | Sequence | Length |
+| `test` | Ports | Sequence | Length |
 |---|---|---|---|
 | `march-c` (default) | 1 | March C-: ⇕(w0); ⇑(r0,w1); ⇑(r1,w0); ⇓(r0,w1); ⇓(r1,w0); ⇕(r0) | 10n |
 | `march-raw` | 1 | ⇑(w0); ⇑(r0,w1,r1); ⇑(r1,w0,r0); ⇓(w0); ⇓(r0,w1,r1); ⇓(r1,w0,r0): every write read back at once | 14n |
@@ -148,7 +182,7 @@ The algorithm is a command option, not a config key: pass
 | `march-2rw` | 2 read/write | six elements over two symmetric ports | see {doc}`multi-port-guide` |
 
 Data backgrounds are all-zero and all-one words (`checkerboard` excepted).
-Every algorithm supports on-chip self-repair.
+Every test supports on-chip self-repair.
 
 `march-c` is the default. `march-ss` is for memories where an escape costs more
 than test time: it adds write disturb and deceptive read faults. Of the 41
@@ -157,37 +191,41 @@ faults in the algo engine's example list, `march-c` detects 20, `march-raw` 28,
 example `march-c-plus` detects stuck-open cells, which `march-ss` misses.
 
 To compare the fault coverage of algorithms on your memory size before you
-pick one, use the research shell ({doc}`algo-shell-guide`).
+pick one, use the research shell ({doc}`algo-shell-guide`). To change the test
+after tape-out, make the controller programmable ({doc}`programmable`).
 
 ## Fault injection
 
-`--test` builds the wrapper around a saboteur that injects array faults into
-the memory, so the simulation measures what the controller detects:
+`--test` builds each controller a second time, around a saboteur that
+injects array faults into the memory, so the simulation measures what the
+controller detects:
 
 ```bash
-autombist generate --config config.yml --out out --test --faults 100 --seed 42
-autombist simulate --out out/sram_1rw
+autombist generate mbist.yml --test --faults 100 --seed 42
+autombist simulate --out out/faults/mbist_sram_1rw
 ```
 
 `--fault-type` picks `stuck-at` (default), `transition-up`,
 `transition-down` or, for `march-1r1w` only, `port-coupling`. All options are
-in {doc}`cli-reference`. `--test` cannot be combined with a `redundancy:`
-block.
+in {doc}`cli-reference`. `--test` is refused when a controller has a
+`repair:` block.
 
 ## The simulation model
 
-`simulate` and `run` compile, in order of preference:
+`simulate` compiles, in order of preference:
 
 1. the files given with `--model PATH` (repeatable);
 2. `<memory_name>.v` in the current directory;
-3. the behavioral model `generate` wrote to `out/<memory_name>/tb/<memory_name>_model.v`.
+3. the behavioral model `generate` wrote to
+   `tb/<memory_name>_model.v` in the controller's directory.
 
-The first line of the summary names the model that ran.
+`run` passes each memory's `model:` from the spec. The first line of the
+summary names the model that ran.
 
 ## Wrapper ports
 
-The wrapper `generate` writes has these ports on a single-memory config
-without redundancy:
+The wrapper `generate` writes has these ports for a controller with one
+memory and no repair:
 
 | Port | Direction | Meaning |
 |---|---|---|
@@ -203,6 +241,10 @@ without redundancy:
 | `func_we` | in | functional write request, active high whatever `we_active_low` is |
 | `func_dout` | out | read data |
 
+On the MBIST top, the test pins are `<controller>_test_mode`,
+`<controller>_bist_start` and so on, and the functional pins
+`<memory>_csb`, `<memory>_addr` and so on.
+
 To run the BIST:
 
 1. Set `test_mode` to 1.
@@ -210,29 +252,33 @@ To run the BIST:
 3. Wait for `bist_done`, then read `bist_fail`.
 4. Drop `bist_start`. The controller returns to idle.
 
-Redundancy adds repair or self-repair ports ({doc}`redundancy`); a
-shared-bus config gives each memory its own functional port
-({doc}`shared-bus`). `autombist wrap-test-access` puts these ports behind a
-JTAG TAP ({doc}`test-access`).
+Repair adds repair or self-repair ports ({doc}`redundancy`); a controller with
+several memories gives each memory its own functional port
+({doc}`shared-bus`). `autombist add_jtag` puts the test ports behind a JTAG
+TAP ({doc}`test-access`).
 
 ## What generate writes
 
-For a config named `sram_1rw`, `generate --out out` writes into
-`out/sram_1rw/`: the wrapper, the controller and instrument RTL, a
-black-box stub of the memory for synthesis (not with `--test`), a standalone
-testbench in `tb/`,
-and `config.yml`, a snapshot of the resolved config and run options. The full
+For a controller `mbist_sram_1rw` testing `sram_1rw`, `generate` writes into
+`out/controllers/mbist_sram_1rw/sram_1rw/`: the wrapper, the controller and
+instrument RTL, a black-box stub of the memory for synthesis,
+`manifest.json`, a standalone testbench in `tb/`, and `config.yml`, a snapshot
+of the resolved configuration and run options. Around the controllers it
+writes the MBIST top, `jtag.yml`, `build.json` and `report.txt`. The full
 layout is in {doc}`reports`.
 
 ## Validation
 
-`generate` checks the config before writing anything and stops at the first
+`generate` checks the spec before writing anything and stops at the first
 problem with a one-line message. It refuses:
 
-- unknown keys, at the top level, in `ports:` and in `redundancy:`, with a
-  suggestion when one is close;
-- duplicate keys;
-- keys YAML reads as booleans or numbers (`on:`, `yes:`, `0:`); quote them;
-- a port count that does not fit `--algo`.
+- unknown keys, at the top level, in a memory, in a controller, in `ports:`,
+  `programmable:` and `repair:`, with a suggestion when one is close;
+- a controller that names a memory not in `memories:`, and a memory no
+  controller tests or two controllers test;
+- a model pin with no MBIST role that is not tied;
+- a write enable whose polarity the pin name doesn't say, without
+  `we_active_low`;
+- a port count that does not fit the controller's `test`.
 
 The full list of rules is in {doc}`configuration`.

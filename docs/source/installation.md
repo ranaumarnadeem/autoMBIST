@@ -1,15 +1,15 @@
 # Installation
 
 autoMBIST is a Python package (Python 3.10 or later) that drives external EDA
-tools. Generating RTL needs only Python. Simulating it, grading algorithms and
-inserting test access need the simulation toolchain:
+tools. Generating RTL needs Python and Yosys. Simulating it, grading algorithms
+and inserting test access need the simulation toolchain:
 
 | Tool | Used by |
 |---|---|
-| Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` |
+| Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` and `run_tb_jtag.sh` |
 | Verilator 5.020 or later | `test`, `algo` (the research engine) |
-| Yosys | `wrap-test-access`, `grade-controller` |
-| warptap 0.0.7 or later (the Nix package pins 0.0.7) | `wrap-test-access` (`--emit-stil` included) |
+| Yosys | `generate` (it reads the memory models and the generated wrappers), `add_jtag`, `patterns`, `grade-controller` |
+| warptap 0.0.7 or later (the Nix package pins 0.0.7) | `add_jtag`, `patterns` |
 | tkinter | `shell` |
 
 The Nix flake pins all of these. It is the supported install and the one CI
@@ -94,7 +94,7 @@ python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"
 
 The first `pip install` installs autoMBIST and its Python dependencies
 (Jinja2, PyYAML, Typer, cocotb) from the checkout in editable mode. The second
-installs warptap, which only `wrap-test-access` needs. Activate `.venv` again in
+installs warptap, which only `add_jtag` and `patterns` need. Activate `.venv` again in
 each new shell.
 
 You are responsible for tool versions on this path:
@@ -117,20 +117,20 @@ FaultFlow:
 
 ```text
 autombist doctor
-Tool                  Status   Needed for                          Detail
---------------------  -------  ----------------------------------  ----------------------------------
-make                  OK       simulate, run                       /usr/bin/make
-iverilog              OK       simulate, run                       /usr/local/bin/iverilog
-cocotb (python)       OK       simulate, run                       importable
-verilator             OK       test (fault-model research engine)  /usr/local/bin/verilator
-yosys                 OK       wrap-test-access, grade-controller  /usr/local/bin/yosys
-nix                   OK       harden --run                        /nix/var/nix/profiles/default/bin/nix
-bash                  OK       macro-signoff                       /usr/bin/bash
-magic                 MISSING  macro-signoff                       not found on PATH
-netgen                MISSING  macro-signoff                       not found on PATH
-warptap (python)      OK       wrap-test-access                    0.0.7
-tkinter/Tcl (python)  OK       shell                               importable
-FAULTFLOW_HOME (env)  MISSING  grade-controller                    not set (or pass --faultflow-repo explicitly)
+Tool                  Status   Needed for                            Detail
+--------------------  -------  ------------------------------------  ----------------------------------
+make                  OK       simulate, run                         /usr/bin/make
+iverilog              OK       simulate, run                         /usr/local/bin/iverilog
+cocotb (python)       OK       simulate, run                         importable
+verilator             OK       test (fault-model research engine)    /usr/local/bin/verilator
+yosys                 OK       generate, add_jtag, grade-controller  /usr/local/bin/yosys
+nix                   OK       harden --run                          /nix/var/nix/profiles/default/bin/nix
+bash                  OK       macro-signoff                         /usr/bin/bash
+magic                 MISSING  macro-signoff                         not found on PATH
+netgen                MISSING  macro-signoff                         not found on PATH
+warptap (python)      OK       add_jtag, patterns                    0.0.7
+tkinter/Tcl (python)  OK       shell                                 importable
+FAULTFLOW_HOME (env)  MISSING  grade-controller                      not set (or pass --faultflow-repo explicitly)
 ```
 
 A `MISSING` row only matters for the commands in its "Needed for" column.

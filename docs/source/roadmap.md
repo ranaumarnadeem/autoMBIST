@@ -18,7 +18,8 @@ current limits are in {doc}`known-issues`.
   a blackbox stub for synthesis, and a `manifest.json` synthesis plan.
 - Fault injection on the generated RTL (`--test`): stuck-at, transition and,
   for `march-1r1w`, port coupling.
-- One controller shared by several memories (`topology: shared-bus`), with
+- One controller shared by several memories (a controller with several
+  `memories`), with
   every redundancy option and `--test` wired per memory, for single-port and
   two-port memories. See {doc}`shared-bus`.
 - The spec flow: one `mbist.yml` for every memory and controller, sizes and
@@ -30,7 +31,7 @@ current limits are in {doc}`known-issues`.
 
 - BIRA: an exact 2D solver for spare rows and columns, aware of faulty spares
   and minimum spare counts.
-- Tester-driven repair through `repair_ports:`: row and column remaps, for
+- Tester-driven repair through repair pins: row and column remaps, for
   single-port and two-port memories.
 - On-chip self-repair for every RTL algorithm, single-port and two-port, with
   row repair or row and column repair.
@@ -48,11 +49,11 @@ All of it is described in {doc}`redundancy`.
 
 - Programmable MBIST (`programmable:`): the controller reads its march test,
   data background and retention pauses from pins, loaded over JTAG after
-  tape-out, and runs the `--algo` algorithm when they idle. Every memory shape
+  tape-out, and runs its built-in test when they idle. Every memory shape
   and option. See {doc}`programmable`.
-- `wrap-test-access`: an IEEE 1149.1 TAP and IEEE 1687 network over the
-  wrapper's control and status ports, including the wide diagnosis, fuse and
-  repair ports. Writes ICL, BSDL, PDL, TCK vectors, a JTAG testbench and STIL.
+- `add_jtag`: an IEEE 1149.1 TAP and IEEE 1687 network over every controller's
+  control and status ports, including the wide diagnosis, fuse and repair
+  ports. Writes ICL, BSDL, PDL, TCK vectors, a JTAG testbench and STIL.
   Status reads are synchronized, a chip reset clears the control writes, and
   the network sits behind its own `IJTAG_ACCESS` instruction. See
   {doc}`test-access`.
@@ -91,10 +92,8 @@ All of it is described in {doc}`redundancy`.
 - APB access, so the chip's own CPU can load a program, start the BIST and
   read the result in the field (power-on and periodic tests), with a generated
   C header. JTAG stays the path for production test.
-- The spec flow, beyond the first version: a clock per controller, deeper
-  network trees, fault-injection builds from a spec, the new commands in the Tcl
-  shell, and retiring `wrap-test-access`, `program` and `generate --config`.
-  See {doc}`spec-flow`.
+- The spec flow, beyond the first version: a clock per controller and deeper
+  network trees. See {doc}`spec-flow`.
 - Transparent, periodic in-field BIST that restores the memory's contents, and
   awareness of ECC.
 - A hierarchical controller of controllers on top of the shared bus.
