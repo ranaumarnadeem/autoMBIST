@@ -1277,6 +1277,9 @@ module {{ wrapper_module_name }} #(
       , .{{ pdata.spare_wen }}('0)
 {% endif %}
 {% endif %}
+{% if tie_conn %}
+      {{ tie_conn }}
+{% endif %}
     );
 {% endfor %}
 {% elif memory_has_fixed_geometry %}
@@ -1316,6 +1319,9 @@ module {{ wrapper_module_name }} #(
       , .{{ pdata.spare_wen }}('0)
 {% endif %}
 {% endif %}
+{% if tie_conn %}
+      {{ tie_conn }}
+{% endif %}
     );
 {% endif %}
 {% else %}
@@ -1343,6 +1349,9 @@ module {{ wrapper_module_name }} #(
       // input floating -- '0 disables spare-column writes.
       , .{{ pdata.spare_wen }}('0)
 {% endif %}
+{% if tie_conn %}
+      {{ tie_conn }}
+{% endif %}
     );
 {% endfor %}
 {% else %}
@@ -1367,6 +1376,9 @@ module {{ wrapper_module_name }} #(
       // redundancy at all. Tie it off rather than leave a real macro's
       // input floating -- '0 disables spare-column writes.
       , .{{ pdata.spare_wen }}('0)
+{% endif %}
+{% if tie_conn %}
+      {{ tie_conn }}
 {% endif %}
     );
 {% endif %}
@@ -1902,6 +1914,9 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.dout }}({{ port_dout }}[{{ i }}]){{ "," if not loop.last }}
         {% endif %}
     {% endfor %}
+{% if tie_conn %}
+      {{ tie_conn }}
+{% endif %}
     );
 {% endfor %}
 {% elif use_saboteur %}
@@ -1987,6 +2002,9 @@ module {{ wrapper_module_name }} #(
         .{{ pdata.dout }}({{ port_dout }}){{ "," if not loop.last }}
         {% endif %}
     {% endfor %}
+{% if tie_conn %}
+      {{ tie_conn }}
+{% endif %}
     );
 {% endif %}
 {% endif %}

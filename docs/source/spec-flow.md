@@ -1,0 +1,183 @@
+# The spec flow
+
+One file describes every memory and controller of a design. Four commands
+take it from your memory models to tester patterns, and a fifth makes new
+patterns after tape-out without touching the hardware:
+
+```bash
+autombist init --memory macros/sky130_sram_32b256w.v --memory macros/rf_2p.v
+autombist generate mbist.yml
+autombist add_jtag out/jtag.yml
+autombist patterns out/test.yml        # any time later, e.g. after tape-out
+```
+
+Each step writes a file the next one reads:
+
+| Step | Reads | Writes |
+|---|---|---|
+| `init --memory` | your memories' Verilog models | `mbist.yml`, to check and edit |
+| `generate mbist.yml` | `mbist.yml` | every controller, the MBIST top, `jtag.yml` to review, `build.json`, `report.txt` |
+| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the JTAG network, ICL, BSDL, PDL, STIL, a JTAG testbench, `chip.json`, `test.yml` |
+| `patterns test.yml` | `test.yml`, `chip.json` | new PDL, vectors, STIL and JTAG testbench |
+
+An old one-controller config converts with `autombist convert config.yml`.
+
+## 1. The MBIST spec: mbist.yml
+
+```yaml
+name: chip_mbist                     # the MBIST top's module name
+memories:
+  ram0: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+  ram1: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+  ram2: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+  fb0:  { model: macros/rf_2p.v }
+controllers:
+  mbist1:
+    memories: [ram0, ram1, ram2]     # tested one after another
+    test: march-c                    # the built-in test
+    programmable: { fits: [march-ss, tests/retention.alg] }
+    repair: { num_spare_rows: 2, onchip_selfrepair: true }
+  mbist2:
+    memories: [fb0]
+```
+
+**Memories.** Each memory points to its Verilog model. autoMBIST reads the
+model with yosys and finds the pins by name: `clk0`, `csb0`, `web0`, `addr0`,
+`din0`, `dout0`, `spare_wen0`, and the same with `1` for a second port. An
+OpenRAM model's header gives the memory's size even when its pins are wider
+for spare rows. Anything written next to `model:` wins over the model:
+
+| Key | When you need it |
+|---|---|
+| `we_active_low` | The write enable's name doesn't say its polarity (`we0`; `web0` is active low) |
+| `tie` | A pin with no MBIST role, such as a write mask: `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF` |
+| `module` | The model file holds several modules |
+| `ports` | The pins don't follow these names: give them as in {doc}`configuration` |
+| `addr_width`, `data_width` | Test fewer words or bits than the model has; the model is then resized through its parameters |
+| `read_latency` | The memory's read latency is not 1 |
+
+**Controllers.** Each controller lists the memories it tests. Several memories
+on one controller are tested one after another, and must be the same type
+(see {doc}`shared-bus`). Leave `controllers:` out and every memory gets a
+controller of its own.
+
+| Key | Meaning |
+|---|---|
+| `memories` | The memories it tests |
+| `test` | The built-in test: `march-c` (default for one read/write port), `march-ss`, `march-1r1w`, `march-2rw`, ... |
+| `programmable` | Load other tests after tape-out ({doc}`programmable`). `fits:` lists the tests it must hold, and the controller is sized to the largest. `true` means sized to its own test only |
+| `repair` | Spare rows and columns, and on-chip repair: the `redundancy` keys in {doc}`configuration`. For repair driven by a tester, the repair pins are worked out for you |
+
+Mistakes are refused with the key to write, for example
+`memories.ram0: the write-enable pin we0 doesn't say whether it is active-low;
+add we_active_low: true or false`.
+
+`autombist init --memory <model> ...` writes this file for you: one memory
+and one controller per model, with every value the model can't give written in
+and marked `CHECK`.
+
+## 2. generate
+
+```bash
+autombist generate mbist.yml [--out out]
+```
+
+It builds each controller as before, under `out/controllers/<controller>/`,
+then writes:
+
+- **`out/<name>.v`, the MBIST top.** One instance of each controller. `clk`
+  and `rst_n` are shared. Each controller's test pins are named
+  `<controller>_<pin>` (`mbist1_bist_start`, `mbist1_bist_done`) and each
+  memory's functional pins `<memory>_<pin>` (`ram0_addr`). This is the block
+  your SoC instantiates.
+- **`out/report.txt`.** Which memory each controller tests and with which
+  test. For a programmable controller, its area next to the same controller
+  fixed, so you see what flexibility costs before tape-out:
+
+  ```text
+  memory  model         controller  test
+  ------  ------------  ----------  ----------------------
+  ram0    sram_1rw      mbist1      march-c (programmable)
+  ...
+  Programmable controllers, generic cells (yosys), memory excluded:
+    mbist1: 666 cells, 2.4x the fixed march-c (276); max_elements 6, max_ops 5
+  ```
+
+- **`out/jtag.yml`.** The proposed JTAG network, to review (next section).
+- **`out/build.json`.** The record of what was built, which `add_jtag` reads.
+
+## 3. The JTAG network: jtag.yml and add_jtag
+
+`generate` proposes one branch per controller:
+
+```yaml
+build: build.json
+# idcode: 0x00000001
+# tck_max_freq_mhz: 10
+network:
+  - branch: mbist1
+  - branch: mbist2
+```
+
+A branch is a SIB: while it is closed, its controllers are off the scan path,
+so the path stays short. You can reorder the branches, put several
+controllers behind one (`- { branch: mem, controllers: [mbist1, mbist2] }`),
+and set the IDCODE, the TCK limit (`tck_max_freq_mhz`) and the STIL's clock
+period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
+
+```bash
+autombist add_jtag out/jtag.yml
+```
+
+It inserts one TAP and the network into the MBIST top, and always writes
+everything into `out/jtag/`: the inserted netlist, ICL, BSDL, the run
+procedure as PDL, its vectors, STIL, and a self-checking JTAG testbench. Run
+the testbench with your memories' models:
+
+```bash
+bash out/jtag/run_tb_jtag.sh macros/sky130_sram_32b256w.v macros/rf_2p.v
+```
+
+`add_jtag` also writes two files to keep with the tape-out data:
+
+- **`out/jtag/chip.json`**: what was built, including the SHA-256 of the
+  netlist, ICL and BSDL, and each programmable controller's size.
+- **`out/test.yml`**: which test each controller runs.
+
+## 4. After tape-out: test.yml and patterns
+
+```yaml
+chip: jtag/chip.json
+controllers:
+  mbist1: { test: march-ss, schedule: 0 }
+  mbist2: { test: default, schedule: 1 }
+```
+
+| Key | Meaning |
+|---|---|
+| `test` | `default` (the built-in test), or, for a programmable controller, any test that fits it: a built-in name or a program file |
+| `schedule` | Controllers with the same number run together; lower numbers run first. Default 0: all together, the fastest. Use more groups to keep fewer memories active at once |
+| `background`, `pause_cycles` | Programmable controllers: the data background and the pause length ({doc}`programmable`) |
+
+```bash
+autombist patterns out/test.yml
+```
+
+`patterns` rebuilds the JTAG network from the saved build and compares it with
+`chip.json`. If the netlist, ICL or BSDL differ, it stops: patterns are only
+made for the chip that was recorded. It then writes the PDL, vectors, STIL and
+JTAG testbench into `out/patterns/test/`. It refuses a test the chip can't
+run: a controller that isn't programmable, or a program with more elements or
+ops than the controller holds.
+
+The schedule is in the patterns, not in the hardware: the tester starts a
+group, waits for it, then starts the next. Within a group the controllers
+start a few TCK cycles apart, one register write each.
+
+## Limits
+
+- Every controller runs on the one `clk` of the MBIST top.
+- The network has one level of branches.
+- `generate mbist.yml` has no fault-injection build: use
+  `generate --config ... --test` on one controller for that ({doc}`configuring`).
+- Patterns are proven in RTL simulation and STIL replay, not on a tester.

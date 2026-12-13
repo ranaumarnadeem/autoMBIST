@@ -136,6 +136,7 @@ example
 :hidden:
 :caption: User guide
 
+spec-flow
 configuring
 redundancy
 multi-port-guide

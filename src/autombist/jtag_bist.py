@@ -53,42 +53,117 @@ class ProgramLoad:
     pause_cycles: int = 0
 
 
+class ProgramLoadError(ValueError):
+    """A program that can't be loaded: ``field`` is program, background or
+    pause_cycles; ``value`` and ``limit`` say what didn't fit."""
+
+    def __init__(self, field: str, message: str, *, value: int | None = None, limit: int | None = None):
+        super().__init__(message)
+        self.field = field
+        self.value = value
+        self.limit = limit
+
+
+def program_load(config: dict[str, Any], program: str | None, background: int = 0,
+                 pause_cycles: int | None = None) -> tuple[ProgramLoad, int]:
+    """The load for a programmable controller (``config`` is its config.yml
+    snapshot) and the BIST's length in clk cycles with it: ``program`` is a
+    built-in name or a program file (None: the controller's own algorithm),
+    ``pause_cycles`` defaults to the program's own t<N>, else 0."""
+    from . import pmbist
+
+    rtl = config["programmable_rtl"]
+    words = (config.get("memories") or [None]) if config.get("topology") == "shared-bus" else [None]
+    read_latency = int(config.get("read_latency", 1))
+    addr_width = int(config["addr_width"])
+    data_width = int(config["data_width"])
+    try:
+        if rtl["shape"] == "single":
+            fmt = pmbist.ProgramFormat(max_elements=rtl["max_elements"], max_ops=rtl["max_ops"])
+            loaded: Any = (pmbist.load_program(program) if program is not None
+                           else pmbist.default_program(str(config["algo_dir"])))
+            word = pmbist.encode_program(loaded, fmt)
+            count: Any = pmbist.program_cycles
+        else:
+            fmt2 = pmbist.TwoPortFormat(max_elements=rtl["max_elements"])
+            loaded = (pmbist.load_two_port_program(program, rtl["shape"]) if program is not None
+                      else pmbist.default_two_port_program(rtl["shape"]))
+            word = pmbist.encode_two_port_program(loaded, fmt2)
+            count = pmbist.two_port_program_cycles
+    except (pmbist.PmbistError, OSError) as exc:
+        raise ProgramLoadError("program", str(exc)) from None
+    if not 0 <= background < (1 << data_width):
+        raise ProgramLoadError("background", f"background {background:#x} does not fit data_width {data_width}",
+                               value=background, limit=data_width)
+    pause = pause_cycles if pause_cycles is not None else (loaded.pause_cycles or 0)
+    if pause >= 1 << int(rtl["pause_bits"]):
+        raise ProgramLoadError("pause_cycles",
+                               f"pause_cycles {pause} does not fit the {rtl['pause_bits']}-bit prog_pause_cycles",
+                               value=pause, limit=int(rtl["pause_bits"]))
+    cycles = count(loaded, addr_width, read_latency=read_latency, memories=len(words), pause_cycles=pause)
+    return ProgramLoad(word=word, background=background, pause_cycles=pause), cycles
+
+
+@dataclass(frozen=True)
+class ControllerRun:
+    """One controller in a run: ``prefix`` starts its instruments' names
+    (``mbist1_`` behind a spec's MBIST top, empty for a single wrapper)."""
+
+    prefix: str
+    run_cycles: int
+    program: ProgramLoad | None = None
+
+
+def schedule_steps(groups: list[list[ControllerRun]]) -> list[PdlStep]:
+    """The run procedure for controllers in schedule groups: each group's
+    programs loaded, its controllers put in test mode and started, one run loop
+    for its longest BIST, every done/fail read back, the controllers returned
+    to idle; then the next group. Within a group the starts are a few TCK
+    cycles apart, one register write each."""
+    apply = PdlStep("apply")
+    steps: list[PdlStep] = []
+    for group in groups:
+        load: list[PdlStep] = []
+        unload: list[PdlStep] = []
+        for c in group:
+            p = c.prefix
+            if c.program is not None:
+                # One iApply per register. warptap's PDL interpreter (0.0.7 and
+                # 0.0.8) scans only the instrument last named by iTarget: writes
+                # queued to other instruments before the same iApply are never
+                # shifted. Grouped, only prog_en arrived and prog_data reached the
+                # controller as all zeros. So each write is applied on its own, as
+                # every other write here already is.
+                load += [
+                    PdlStep("write", f"{p}prog_data", c.program.word), apply,
+                    PdlStep("write", f"{p}prog_background", c.program.background), apply,
+                    PdlStep("write", f"{p}prog_pause_cycles", c.program.pause_cycles), apply,
+                    PdlStep("write", f"{p}prog_en", 1), apply,
+                ]
+                unload += [PdlStep("write", f"{p}prog_en", 0), apply]
+        steps += load
+        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}test_mode", 1), apply)]
+        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}bist_start", 1), apply)]
+        steps.append(PdlStep("runloop", count=max(c.run_cycles for c in group)))
+        for c in group:
+            steps += [PdlStep("read", f"{c.prefix}bist_done", 1), apply,
+                      PdlStep("read", f"{c.prefix}bist_fail", 0), apply]
+        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}bist_start", 0), apply)]
+        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}test_mode", 0), apply)]
+        steps += unload
+    return steps
+
+
 def run_mbist_steps(run_cycles: int, program: ProgramLoad | None = None) -> list[PdlStep]:
-    """The ``run_mbist`` procedure: enter test mode, start the BIST and hold
-    the start (the controller keeps its result only while start stays high),
-    run the functional clock for ``run_cycles``, read bist_done=1 and
-    bist_fail=0 back, then return the controller to idle.
+    """The ``run_mbist`` procedure for one wrapper: enter test mode, start the
+    BIST and hold the start (the controller keeps its result only while start
+    stays high), run the functional clock for ``run_cycles``, read bist_done=1
+    and bist_fail=0 back, then return the controller to idle.
 
     With ``program``, the program registers are written and ``prog_en`` set
     first, and ``prog_en`` cleared last, so the wrapper is back on its
     default algorithm afterwards."""
-    apply = PdlStep("apply")
-    load: list[PdlStep] = []
-    unload: list[PdlStep] = []
-    if program is not None:
-        # One iApply per register. warptap's PDL interpreter (0.0.7 and 0.0.8)
-        # scans only the instrument last named by iTarget: writes queued to other
-        # instruments before the same iApply are never shifted. Grouped, only
-        # prog_en arrived and prog_data reached the controller as all zeros. So
-        # each write is applied on its own, as every other write here already is.
-        load = [
-            PdlStep("write", "prog_data", program.word), apply,
-            PdlStep("write", "prog_background", program.background), apply,
-            PdlStep("write", "prog_pause_cycles", program.pause_cycles), apply,
-            PdlStep("write", "prog_en", 1), apply,
-        ]
-        unload = [PdlStep("write", "prog_en", 0), apply]
-    return [
-        *load,
-        PdlStep("write", "test_mode", 1), apply,
-        PdlStep("write", "bist_start", 1), apply,
-        PdlStep("runloop", count=run_cycles),
-        PdlStep("read", "bist_done", 1), apply,
-        PdlStep("read", "bist_fail", 0), apply,
-        PdlStep("write", "bist_start", 0), apply,
-        PdlStep("write", "test_mode", 0), apply,
-        *unload,
-    ]
+    return schedule_steps([[ControllerRun("", run_cycles, program)]])
 
 
 def _binary(value: int, width: int) -> str:
@@ -105,10 +180,14 @@ def render_pdl(
     access: NetworkAccess,
     bist_cycles: int | None,
     bsdl_file: str | None = None,
+    tool: str = "wrap-test-access",
 ) -> str:
     """The ``run_mbist`` procedure as IEEE 1687 PDL, addressing each
-    instrument's ICL register."""
-    runloop = next(s.count for s in steps if s.kind == "runloop")
+    instrument's ICL register. ``tool`` is the command named as its author."""
+    loops = [s.count for s in steps if s.kind == "runloop"]
+    runloop = loops[0]
+    if len(loops) > 1:
+        bist_cycles = None  # several groups: each loop is its own group's bound
     if bist_cycles is None:
         length = "the run loop is an upper bound on the BIST's length"
     elif runloop < bist_cycles:
@@ -135,7 +214,7 @@ def render_pdl(
         reach.append("# EXTEST, SAMPLE and PRELOAD select BYPASS: a board-level EXTEST does not reach it.")
     lines = [
         f"# IEEE 1687 PDL: run the memory BIST of {top} and check its result.",
-        "# Generated by autombist wrap-test-access.",
+        f"# Generated by autombist {tool}.",
         *reach,
         f"# iRunLoop counts the MBIST's functional clock, {SYSTEM_CLOCK}: {length}.",
         "",
@@ -151,7 +230,7 @@ def render_pdl(
         elif step.kind == "apply":
             lines.append("    iApply")
         elif step.kind == "runloop":
-            lines.append(f"    iRunLoop {runloop} -sck {SYSTEM_CLOCK}")
+            lines.append(f"    iRunLoop {step.count} -sck {SYSTEM_CLOCK}")
         else:
             raise ValueError(f"unknown PDL step {step.kind!r}")
     lines += ["}", ""]
@@ -298,9 +377,11 @@ def render_jtag_testbench(
     pdl_file: str,
     read_labels: list[str],
     instruction: str,
+    idle_high: frozenset[str] = frozenset(),
 ) -> str:
     """The self-checking JTAG testbench; ``instruction`` is the TAP instruction the
-    vectors load to select the network, named in its header."""
+    vectors load to select the network, named in its header. ``idle_high`` names
+    more inputs that idle at all ones (an MBIST top's ``<memory>_csb``)."""
     names = {p.name for p in ports}
     missing = [p for p in (*_DRIVEN, "tdo") if p not in names]
     if missing:
@@ -314,7 +395,7 @@ def render_jtag_testbench(
         "read_labels": read_labels,
         "instruction": instruction,
         "idle_inputs": [
-            {"name": p.name, "range": p.range, "idle": "'1" if _idles_high(p.name) else "'0"}
+            {"name": p.name, "range": p.range, "idle": "'1" if _idles_high(p.name) or p.name in idle_high else "'0"}
             for p in ports if p.direction == "input" and p.name not in special
         ],
         "outputs": [p for p in ports if p.direction == "output" and p.name != "tdo"],
@@ -351,7 +432,7 @@ def _bit_names(port: NetlistPort) -> list[str]:
     return [f"{port.name}[{i}]" for i in range(min(hi, lo), max(hi, lo) + 1)]
 
 
-def stil_pins(ports: list[NetlistPort]) -> tuple[dict[str, int], list[str]]:
+def stil_pins(ports: list[NetlistPort], idle_high: frozenset[str] = frozenset()) -> tuple[dict[str, int], list[str]]:
     """``(inputs, outputs)`` for ``to_stil``: every input of the wrapped top except the
     TAP's own, with the value it holds (the same idle values the JTAG testbench ties
     them to; the resets and the chip select high), and every output but TDO."""
@@ -360,9 +441,10 @@ def stil_pins(ports: list[NetlistPort]) -> tuple[dict[str, int], list[str]]:
     for port in ports:
         if port.name in _TAP_PINS:
             continue
+        high = _idles_high(port.name) or port.name in idle_high or port.name in _STIL_HIGH_RESETS
         for bit in _bit_names(port):
             if port.direction == "input":
-                inputs[bit] = 1 if _idles_high(port.name) or port.name in _STIL_HIGH_RESETS else 0
+                inputs[bit] = 1 if high else 0
             else:
                 outputs.append(bit)
     return inputs, outputs
@@ -370,6 +452,7 @@ def stil_pins(ports: list[NetlistPort]) -> tuple[dict[str, int], list[str]]:
 
 def render_stil(
     top: str, ops: list[Any], ports: list[NetlistPort], timing: StilTiming, access: NetworkAccess | None = None,
+    *, idle_high: frozenset[str] = frozenset(), tool: str = "wrap-test-access",
 ) -> str:
     """``ops`` (from :func:`run_mbist_ops`) as a STIL file for a tester, through warptap's
     ``to_stil``, behind a reset lead-in: TRST and the MBIST's reset asserted while TCK
@@ -385,7 +468,7 @@ def render_stil(
     missing = [p for p in ("trst_n", "rst_n", SYSTEM_CLOCK) if p not in {port.name for port in ports}]
     if missing:
         raise TestbenchError(f"wrapped {top!r} has no {', '.join(missing)} port")
-    inputs, outputs = stil_pins(ports)
+    inputs, outputs = stil_pins(ports, idle_high)
     lead_in = [
         SetPins((("trst_n", 0), ("rst_n", 0))),
         GotoState(TapState.TEST_LOGIC_RESET),  # five TCK cycles with TMS=1, TRST low
@@ -402,7 +485,7 @@ def render_stil(
     )
     header = [
         f"// IEEE 1450 STIL: run the memory BIST of {top} over JTAG and check its result at TDO.",
-        f"// Generated by autombist wrap-test-access, written by warptap {warptap.__version__}'s to_stil.",
+        f"// Generated by autombist {tool}, written by warptap {warptap.__version__}'s to_stil.",
         f"// TCK period {timing.tck_period_ns:g} ns, {SYSTEM_CLOCK} period {timing.clk_period_ns:g} ns.",
         "// Starts with TRST and rst_n low while TCK and the clock run, then releases both.",
     ]
@@ -436,6 +519,18 @@ def write_jtag_bist(rendered: RenderedJtagBist) -> JtagBistFiles:
     return rendered.files
 
 
+def _instrument_widths(chain: Any) -> dict[str, int]:
+    """Every instrument of the network and its width, through nested SIBs."""
+    widths: dict[str, int] = {}
+    for node in chain:
+        if getattr(node, "instrument", None) is not None:
+            widths[node.instrument.name] = node.instrument.width
+        nested = getattr(node, "nested", None)
+        if nested:
+            widths.update(_instrument_widths(nested))
+    return widths
+
+
 def render_jtag_bist(
     out: Path,
     *,
@@ -452,16 +547,25 @@ def render_jtag_bist(
     bsdl_file: str | None = None,
     stil: StilTiming | None = None,
     program: ProgramLoad | None = None,
+    steps: list[PdlStep] | None = None,
+    idle_high: frozenset[str] = frozenset(),
+    tool: str = "wrap-test-access",
+    memory_label: str | None = None,
 ) -> RenderedJtagBist:
     """Render ``<top>_run_mbist.pdl``, ``<top>_run_mbist.vec``,
     ``tb_<top>_jtag.sv`` and ``run_tb_jtag.sh`` for ``out`` (the directory
     holding ``wrapped_file``), and with ``stil`` also ``<top>_run_mbist.stil``,
     writing nothing, so a failure here leaves no partial set on disk.
-    ``access`` is the instruction the TAP was inserted with to select the network."""
+    ``access`` is the instruction the TAP was inserted with to select the network.
+
+    ``steps`` replaces the single-wrapper procedure (``run_cycles``/``program``)
+    with one of :func:`schedule_steps`; ``memory_label`` then names the models
+    the run script needs (an MBIST top has several)."""
     from warptap.icl_emit import INSTRUMENT_MODULE_PREFIX
 
-    steps = run_mbist_steps(run_cycles, program)
-    widths = {node.instrument.name: node.instrument.width for node in graph.chain if node.instrument is not None}
+    if steps is None:
+        steps = run_mbist_steps(run_cycles, program)
+    widths = _instrument_widths(graph.chain)
     used = {s.instrument for s in steps if s.instrument is not None}
     absent = sorted(used - set(widths))
     if absent:
@@ -472,7 +576,7 @@ def render_jtag_bist(
     texts: dict[Path, str] = {}
     pdl = out / f"{top}_run_mbist.pdl"
     texts[pdl] = render_pdl(top, steps, widths=widths, register_path=register_path, icl_file=icl_file,
-                            access=access, bist_cycles=bist_cycles, bsdl_file=bsdl_file)
+                            access=access, bist_cycles=bist_cycles, bsdl_file=bsdl_file, tool=tool)
     ops = run_mbist_ops(graph, root, steps, access=access)
     vectors = vectors_from_ops(ops, steps)
     vec = out / f"{top}_run_mbist.vec"
@@ -482,13 +586,22 @@ def render_jtag_bist(
     stil_path = None
     if stil is not None:
         stil_path = out / f"{top}_run_mbist.stil"
-        texts[stil_path] = render_stil(top, ops, ports, stil, access)
+        texts[stil_path] = render_stil(top, ops, ports, stil, access, idle_high=idle_high, tool=tool)
 
     labels = [f"{s.instrument} = {s.value}" for s in steps if s.kind == "read"]
     tb_file = f"tb_{top}_jtag.sv"
     tb = out / tb_file
     texts[tb] = render_jtag_testbench(top, ports, vectors_file=vec.name, pdl_file=pdl.name, read_labels=labels,
-                                      instruction=access.instruction)
+                                      instruction=access.instruction, idle_high=idle_high)
+    if memory_label is not None:
+        run_sh = out / "run_tb_jtag.sh"
+        texts[run_sh] = render_run_script(
+            what="JTAG MBIST testbench", top=top, memory_name=memory_label,
+            script=f"{out.name}/run_tb_jtag.sh", tb_module=f"tb_{top}_jtag", tb_file=tb_file, out_rel=".",
+            sources=[wrapped_file], timeout_define=False, model_required=True, default_model=None,
+            data_files=(vec.name,),
+        )
+        return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path), texts)
     # Wrapped from the memory's blackbox stub (wrap-test-access --manifest), the
     # netlist has no memory module and needs the model; wrapped from sources
     # that included the model, it already has it. With no config to name the

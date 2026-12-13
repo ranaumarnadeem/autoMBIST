@@ -24,6 +24,7 @@ cd mbist-demo
 ```
 
 ```text
+Created starter MBIST spec: /home/you/mbist-demo/mbist.yml
 Created starter MBIST config: /home/you/mbist-demo/config.yml
 Created starter OpenRAM config: /home/you/mbist-demo/openram.yml
 Created starter Makefile: /home/you/mbist-demo/Makefile
@@ -36,7 +37,9 @@ Next steps:
 ```
 
 The next steps it prints are for your own macro. This page keeps the sample
-files as they are.
+files as they are. For a design with several memories and controllers, and
+JTAG access to all of them, use the spec flow ({doc}`spec-flow`); `mbist.yml`
+is its starting point.
 
 `init` refuses to overwrite existing files (use `--force` to allow it), so give
 it a new directory.

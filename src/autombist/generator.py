@@ -38,6 +38,7 @@ OPTIONAL_TOP_KEYS = (
     "topology",
     "memories",
     "programmable",
+    "tie_pins",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -1166,8 +1167,30 @@ def load_config(config_path: Path) -> dict[str, Any]:
     _validate_repair_ports(loaded)
     _validate_redundancy(loaded)
     _validate_programmable(loaded)
+    _validate_tie_pins(loaded)
 
     return loaded
+
+
+_TIE_LITERAL = re.compile(r"^[1-9][0-9]*'[hdb][0-9a-fA-F_]+$")
+
+
+def _validate_tie_pins(loaded: dict[str, Any]) -> None:
+    """``tie_pins: {pin: "4'hF"}``: memory pins the wrapper drives with a
+    constant. A spec writes them (``tie:``); each value is a sized literal."""
+    value = loaded.get("tie_pins")
+    if value is None:
+        return
+    if not isinstance(value, dict) or not value:
+        raise ConfigError("tie_pins must be a mapping of memory pin to a sized Verilog literal, e.g. wmask0: 4'hF")
+    used = {sig for port in loaded["normalized_ports"].values() for key, sig in port.items() if key != "type"}
+    for pin, literal in value.items():
+        if not isinstance(pin, str) or not _IDENTIFIER_RE.match(pin):
+            raise ConfigError(f"tie_pins: {pin!r} is not a pin name")
+        if pin in used:
+            raise ConfigError(f"tie_pins: {pin} is already one of the memory's ports")
+        if not isinstance(literal, str) or not _TIE_LITERAL.match(literal):
+            raise ConfigError(f"tie_pins.{pin} must be a sized Verilog literal such as 4'hF, got {literal!r}")
 
 
 #: programmable: keys and their (minimum, maximum). Defaults are filled in by
@@ -1296,7 +1319,10 @@ def _render_template(config: dict[str, Any], template_name: str) -> str:
     except TemplateNotFound as exc:
         raise FileNotFoundError(f"Template not found: {template_name}") from exc
 
-    return template.render(**config)
+    # tie_pins (from a spec: a memory pin with no MBIST role, e.g. a write
+    # mask) becomes one extra connection on every memory instance.
+    tie_conn = ", ".join(f".{pin}({value})" for pin, value in (config.get("tie_pins") or {}).items())
+    return template.render(**{**config, "tie_conn": f", {tie_conn}" if tie_conn else ""})
 
 
 def render_wrapper(config: dict[str, Any]) -> str:

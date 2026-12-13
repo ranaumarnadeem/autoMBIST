@@ -50,7 +50,20 @@ autombist simulate --out out/sram_1rw        # out/<memory_name>
 ```
 
 `autombist run` does generate and simulate in one step; `autombist doctor`
-shows which tools it can find. Next: the
+shows which tools it can find.
+
+For a design with several memories, one spec file and four commands go from
+the memory models to tester patterns
+([the spec flow](https://ranaumarnadeem.github.io/autoMBIST/spec-flow.html)):
+
+```bash
+autombist init --memory macros/sram_a.v --memory macros/sram_b.v   # writes mbist.yml
+autombist generate mbist.yml          # every controller, the MBIST top, jtag.yml
+autombist add_jtag out/jtag.yml       # JTAG/IJTAG, ICL, BSDL, PDL, STIL, chip.json, test.yml
+autombist patterns out/test.yml       # after tape-out: new tests, same chip
+```
+
+Next: the
 [Quickstart](https://ranaumarnadeem.github.io/autoMBIST/quickstart.html) and the
 [tutorial](https://ranaumarnadeem.github.io/autoMBIST/example.html).
 
@@ -71,8 +84,10 @@ Tool versions and the physical-design toolchain:
 
 | Command | What it does |
 |---|---|
-| `init` | Write a starter `config.yml`, `openram.yml` and `Makefile` |
-| `generate` | Write the MBIST wrapper, controller RTL and a self-checking testbench (`--test`: with fault injection) |
+| `init` | Write a starter project, or with `--memory` an MBIST spec from your memories' models |
+| `generate` | Write the MBIST wrapper, controller RTL and a self-checking testbench (`--test`: with fault injection); given a spec, every controller and the MBIST top |
+| `add_jtag` / `patterns` | JTAG/IJTAG for a spec's MBIST top and everything a tester needs / new tester patterns for the recorded chip |
+| `convert` | An old config as a spec |
 | `simulate` / `run` | Simulate a generated design with cocotb + Icarus / generate and simulate |
 | `wrap-test-access` | Wrap the control and status ports in JTAG/IJTAG; write ICL, BSDL, PDL, vectors, STIL and a JTAG testbench |
 | `test` / `algo` | Grade a march algorithm against the fault model / interactive research shell |

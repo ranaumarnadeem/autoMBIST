@@ -21,6 +21,10 @@ current limits are in {doc}`known-issues`.
 - One controller shared by several memories (`topology: shared-bus`), with
   every redundancy option and `--test` wired per memory, for single-port and
   two-port memories. See {doc}`shared-bus`.
+- The spec flow: one `mbist.yml` for every memory and controller, sizes and
+  pins read from the memory models, an MBIST top, a reviewable JTAG network
+  with one branch per controller, a chip record, and new tester patterns after
+  tape-out from `test.yml`. See {doc}`spec-flow`.
 
 ### Redundancy and repair
 
@@ -82,9 +86,15 @@ All of it is described in {doc}`redundancy`.
 
 - Programmable MBIST, beyond the first version: a repeat count per op (hammer
   and read-disturb tests), address windows, 2^i and address-complement
-  counting, the adjacent-row and adjacent-column two-port relations, and a
-  loader other than JTAG (an APB or processor register path). See
+  counting, and the adjacent-row and adjacent-column two-port relations. See
   {doc}`programmable`.
+- APB access, so the chip's own CPU can load a program, start the BIST and
+  read the result in the field (power-on and periodic tests), with a generated
+  C header. JTAG stays the path for production test.
+- The spec flow, beyond the first version: a clock per controller, deeper
+  network trees, fault-injection builds from a spec, the new commands in the Tcl
+  shell, and retiring `wrap-test-access`, `program` and `generate --config`.
+  See {doc}`spec-flow`.
 - Transparent, periodic in-field BIST that restores the memory's contents, and
   awareness of ECC.
 - A hierarchical controller of controllers on top of the shared bus.

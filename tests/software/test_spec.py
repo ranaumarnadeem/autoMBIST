@@ -1,0 +1,238 @@
+"""spec.py: reading mbist.yml into per-controller configs. Pure Python: the
+memory models are read by a stand-in, so nothing here needs yosys."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_ROOT = REPO_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
+from autombist import pmbist  # noqa: E402
+from autombist.macro_reader import MacroReadError, Pin, classify_ports  # noqa: E402
+from autombist.spec import (  # noqa: E402
+    SpecError,
+    controller_builds,
+    load_spec,
+    memory_name_from_file,
+    starter_spec_text,
+)
+
+
+def _rw(n: str = "0", we: str = "web", aw: int = 4, dw: int = 8) -> list[Pin]:
+    return [Pin(f"clk{n}", "input", 1), Pin(f"csb{n}", "input", 1), Pin(f"{we}{n}", "input", 1),
+            Pin(f"addr{n}", "input", aw), Pin(f"din{n}", "input", dw), Pin(f"dout{n}", "output", dw)]
+
+
+MODELS = {
+    "sram.v": ("sram_1rw", _rw()),
+    "sram_we.v": ("sram_we", _rw(we="we")),
+    "openram.v": ("sky130_sram_32b256w", _rw(aw=9, dw=33) + [Pin("wmask0", "input", 4)]),
+    "rf_1r1w.v": ("rf_1r1w", [Pin("clk0", "input", 1), Pin("csb0", "input", 1), Pin("addr0", "input", 4),
+                              Pin("dout0", "output", 8), Pin("clk1", "input", 1), Pin("csb1", "input", 1),
+                              Pin("web1", "input", 1), Pin("addr1", "input", 4), Pin("din1", "input", 8)]),
+    "rf_2rw.v": ("rf_2rw", _rw("0") + _rw("1")),
+    "big.v": ("sram_big", _rw(aw=6)),
+}
+
+
+def fake_read(path: Path, module: str | None = None):
+    if path.name not in MODELS:
+        raise MacroReadError(f"memory model not found: {path}")
+    name, pins = MODELS[path.name]
+    header = "// Words: 256\n// Word size: 32\n" if path.name == "openram.v" else ""
+    return classify_ports(module or name, pins, header)
+
+
+def _spec(tmp_path: Path, data: dict):
+    path = tmp_path / "mbist.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return load_spec(path, read=fake_read)
+
+
+def _builds(tmp_path: Path, data: dict):
+    return {b.name: b for b in controller_builds(_spec(tmp_path, data))}
+
+
+def test_the_shortest_spec_gives_each_memory_its_own_march_c_controller(tmp_path):
+    builds = _builds(tmp_path, {"memories": {"ram0": {"model": "sram.v"}}})
+    assert list(builds) == ["mbist_ram0"]
+    b = builds["mbist_ram0"]
+    assert (b.wrapper, b.algo, b.memories) == ("mbist_top_mbist_ram0", "march-c", ("ram0",))
+    assert b.config == {
+        "memory_name": "sram_1rw", "wrapper_module_name": "mbist_top_mbist_ram0",
+        "addr_width": 4, "data_width": 8, "we_active_low": True,
+        "ports": {"clk": "clk0", "csb": "csb0", "we": "web0", "addr": "addr0", "din": "din0", "dout": "dout0"},
+        "memory_has_fixed_geometry": True,  # read from its model: never resized
+    }
+
+
+_CASES = yaml.safe_load((REPO_ROOT / "tests/golden/cases.yml").read_text())
+# Saboteur cases differ in generate's options only; programmable ones are sized
+# from the spec's tests instead of written out (test_programmable_is_sized_...).
+_HARDWARE_CASES = [c for c in _CASES if "saboteur" not in c and not c.startswith("programmable")]
+
+
+@pytest.mark.parametrize("case", _HARDWARE_CASES)
+def test_every_golden_config_written_as_a_spec_gives_the_same_config(tmp_path, case):
+    """Each golden case, written as a spec, is the same config except the
+    wrapper's name, so generate's output for it doesn't change."""
+    config = _CASES[case]["config"]
+    memory = {key: config[key] for key in
+              ("ports", "addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry")
+              if key in config}
+    memory["module"] = config["memory_name"]
+    names = [m["name"] for m in config.get("memories", [])] or ["m"]
+    controller = {"memories": names, "test": _CASES[case]["generate"]["algo"]}
+    if "redundancy" in config:
+        controller["repair"] = config["redundancy"]
+    data = {"memories": {n: dict(memory) for n in names}, "controllers": {"c": controller}}
+    build = controller_builds(_spec(tmp_path, data))[0]
+    expected = {k: v for k, v in config.items() if k != "wrapper_module_name"}
+    got = {k: v for k, v in build.config.items() if k != "wrapper_module_name"}
+    assert got == expected
+
+
+def test_several_memories_on_one_controller_are_a_shared_bus(tmp_path):
+    b = _builds(tmp_path, {
+        "name": "chip_mbist",
+        "memories": {"ram0": {"model": "sram.v"}, "ram1": {"model": "sram.v"}, "ram2": {"model": "sram.v"}},
+        "controllers": {"mbist1": {"memories": ["ram0", "ram1", "ram2"]}},
+    })["mbist1"]
+    assert b.config["topology"] == "shared-bus"
+    assert b.config["memories"] == [{"name": "ram0"}, {"name": "ram1"}, {"name": "ram2"}]
+    assert b.wrapper == "chip_mbist_mbist1"
+
+
+def test_two_port_memories_get_named_ports_and_their_own_default_test(tmp_path):
+    builds = _builds(tmp_path, {"memories": {"a": {"model": "rf_1r1w.v"}, "b": {"model": "rf_2rw.v"}}})
+    a, b = builds["mbist_a"], builds["mbist_b"]
+    assert a.algo == "march-1r1w" and b.algo == "march-2rw"
+    assert a.config["ports"] == {
+        "p0": {"type": "r", "clk": "clk0", "csb": "csb0", "addr": "addr0", "dout": "dout0"},
+        "p1": {"type": "w", "clk": "clk1", "csb": "csb1", "we": "web1", "addr": "addr1", "din": "din1"},
+    }
+
+
+def test_an_openram_macro_needs_its_write_mask_tied_and_uses_the_logical_size(tmp_path):
+    with pytest.raises(SpecError, match=r"wmask0 .* has no MBIST role.*tie: \{ wmask0: all-ones \}"):
+        _spec(tmp_path, {"memories": {"ram0": {"model": "openram.v"}}})
+    b = _builds(tmp_path, {"memories": {"ram0": {"model": "openram.v", "tie": {"wmask0": "all-ones"}}}})["mbist_ram0"]
+    assert (b.config["addr_width"], b.config["data_width"]) == (8, 32)
+    assert b.config["tie_pins"] == {"wmask0": "4'hF"}
+
+
+def test_a_polarity_the_pin_name_doesnt_give_must_be_stated(tmp_path):
+    with pytest.raises(SpecError, match="we0 doesn't say whether it is active-low; add we_active_low"):
+        _spec(tmp_path, {"memories": {"ram0": {"model": "sram_we.v"}}})
+    b = _builds(tmp_path, {"memories": {"ram0": {"model": "sram_we.v", "we_active_low": False}}})["mbist_ram0"]
+    assert b.config["we_active_low"] is False
+
+
+def test_values_in_the_spec_win_over_the_model(tmp_path):
+    b = _builds(tmp_path, {"memories": {"ram0": {"model": "sram.v", "addr_width": 3, "read_latency": 2}}})["mbist_ram0"]
+    assert b.config["addr_width"] == 3 and b.config["read_latency"] == 2
+
+
+def test_programmable_is_sized_to_the_tests_it_must_fit(tmp_path):
+    def sized(**block):
+        data = {"memories": {"ram0": {"model": "sram.v"}},
+                "controllers": {"c": {"memories": ["ram0"], "test": "march-c", "programmable": block or True}}}
+        return _builds(tmp_path, data)["c"].config["programmable"]
+
+    march_c = pmbist.default_program("march_c")
+    assert sized() == {"max_elements": len(march_c.elements),
+                       "max_ops": max(len(e.ops) for e in march_c.elements)}
+    ss = pmbist.load_program("march_ss")
+    assert sized(fits=["march-ss"])["max_ops"] == max(len(e.ops) for e in ss.elements) == 5
+    (tmp_path / "ret.alg").write_text("either w0\nup r0 w1\neither t1\ndown r1 w0\nup r0\nup r0\nup r0\nup r0\nup r0\n")
+    assert sized(fits=["ret.alg"])["max_elements"] == 8
+    assert sized(fits=["march-ss"], max_ops=8, pause_bits=8) == {"max_elements": 6, "max_ops": 8, "pause_bits": 8}
+    with pytest.raises(SpecError, match="max_ops is 2, but the listed tests need 5"):
+        sized(fits=["march-ss"], max_ops=2)
+    with pytest.raises(SpecError, match="fits"):
+        sized(fits=["no-such-test"])
+
+
+def test_a_two_port_programmable_controller_has_no_max_ops(tmp_path):
+    data = {"memories": {"a": {"model": "rf_2rw.v"}},
+            "controllers": {"c": {"memories": ["a"], "programmable": {"max_ops": 4}}}}
+    with pytest.raises(SpecError, match="fixed size"):
+        _spec(tmp_path, data)
+    data["controllers"]["c"]["programmable"] = True
+    assert set(_builds(tmp_path, data)["c"].config["programmable"]) == {"max_elements"}
+
+
+@pytest.mark.parametrize("data, message", [
+    ({}, "memories: list at least one memory"),
+    ({"memorys": {}}, "did you mean 'memories'"),
+    ({"memories": {"ram0": {"mdoel": "sram.v"}}}, "did you mean 'model'"),
+    ({"memories": {"ram0": {}}}, "give a model"),
+    ({"memories": {"ram0": {"model": "missing.v"}}}, "memories.ram0: memory model not found"),
+    ({"memories": {"ram0": {"model": "sram.v"}}, "controllers": {"c": {"memories": ["ram9"]}}}, "no memory 'ram9'"),
+    ({"memories": {"ram0": {"model": "sram.v"}, "ram1": {"model": "sram.v"}},
+      "controllers": {"c": {"memories": ["ram0"]}}}, "no controller tests ram1"),
+    ({"memories": {"ram0": {"model": "sram.v"}},
+      "controllers": {"a": {"memories": ["ram0"]}, "b": {"memories": ["ram0"]}}}, "in both a and b"),
+    ({"memories": {"ram0": {"model": "sram.v"}, "big": {"model": "big.v"}},
+      "controllers": {"c": {"memories": ["ram0", "big"]}}}, "memories of one type"),
+    ({"memories": {"ram0": {"model": "sram.v"}}, "controllers": {"c": {"memories": ["ram0"], "test": "march-cc"}}},
+     "did you mean 'march-c'"),
+    ({"memories": {"ram0": {"model": "sram.v"}},
+      "controllers": {"c": {"memories": ["ram0"], "repair": {"num_spare_row": 1}}}}, "did you mean 'num_spare_rows'"),
+    ({"name": "9bad", "memories": {"ram0": {"model": "sram.v"}}}, "not a valid name"),
+    ({"memories": {"ram0": {"model": "sram.v", "tie": {"x": "high"}}}}, "all-ones, all-zeros"),
+    ({"memories": {"ram0": {"model": "sram.v", "tie": {"x": "all-ones"}}}}, "no such extra pin"),
+    ({"memories": {"ram0": {"model": "openram.v", "tie": {"wmask0": 16}}}}, "doesn't fit in its 4 bits"),
+])
+def test_mistakes_are_refused_with_what_to_write(tmp_path, data, message):
+    with pytest.raises(SpecError, match=message):
+        _spec(tmp_path, data)
+
+
+def test_the_starter_spec_loads_and_marks_what_the_model_cant_say(tmp_path):
+    entries = [(name, f"{name}.v", fake_read(Path(f"{name}.v")))
+               for name in ("sram_we", "openram", "rf_1r1w")]
+    text = starter_spec_text(entries, name="chip_mbist")
+    (tmp_path / "mbist.yml").write_text(text)
+    assert "we_active_low: true    # CHECK: the pin name we0 doesn't say" in text
+    assert "tie: { wmask0: all-ones }    # CHECK" in text
+    assert "rf_1r1w:\n    model: rf_1r1w.v    # rf_1r1w: r + w port(s), 16 words x 8 bits" in text
+    builds = {b.name: b for b in controller_builds(load_spec(tmp_path / "mbist.yml", read=fake_read))}
+    assert {n: b.algo for n, b in builds.items()} == {
+        "mbist_sram_we": "march-c", "mbist_openram": "march-c", "mbist_rf_1r1w": "march-1r1w",
+    }
+    assert builds["mbist_openram"].wrapper == "chip_mbist_mbist_openram"
+
+
+def test_memory_names_from_files_are_identifiers_and_unique():
+    taken: set[str] = set()
+    names = [memory_name_from_file(Path(p), taken) for p in ("a/sram-1.v", "b/sram-1.v", "9x.v")]
+    assert names == ["sram_1", "sram_1_2", "m_9x"]
+
+
+def test_init_writes_a_starter_spec_that_loads(tmp_path):
+    from typer.testing import CliRunner
+
+    from autombist.cli import app
+
+    result = CliRunner().invoke(app, ["init", "--out", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    text = (tmp_path / "mbist.yml").read_text()
+    assert "model: sram_1rw.v" in text and "we_active_low: true    # CHECK" in text
+    spec = load_spec(tmp_path / "mbist.yml", read=lambda p, m=None: fake_read(Path("sram_we.v"), "sram_1rw"))
+    assert controller_builds(spec)[0].config["memory_name"] == "sram_1rw"
+
+
+def test_bad_yaml_and_a_missing_file(tmp_path):
+    with pytest.raises(SpecError, match="spec not found"):
+        load_spec(tmp_path / "nope.yml", read=fake_read)
+    bad = tmp_path / "bad.yml"
+    bad.write_text("memories: [unclosed\n")
+    with pytest.raises(SpecError, match="not valid YAML"):
+        load_spec(bad, read=fake_read)

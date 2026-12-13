@@ -18,7 +18,15 @@ Top-level options go before the command name (`autombist -v run ...`, not
 | `-v`, `--verbose` | Verbose output for whichever command runs; ORed with that command's own `--verbose` |
 | `-q`, `--quiet` | Suppress routine status lines; results and errors still print. Cannot be combined with `-v` (exit 1) |
 
-The commands, by task. Generation and simulation:
+The commands, by task. The spec flow (see {doc}`spec-flow`):
+
+- [`init`](#init) `--memory`: write an MBIST spec from your memories' Verilog models.
+- [`generate`](#generate) `mbist.yml`: every controller in the spec, the MBIST top and `jtag.yml`.
+- [`add_jtag`](#add_jtag) `jtag.yml`: the JTAG/IJTAG network and everything a tester needs.
+- [`patterns`](#patterns) `test.yml`: after tape-out, new tester patterns for the recorded chip.
+- [`convert`](#convert): an old config as a spec.
+
+Generation and simulation of one controller:
 
 - [`generate`](#generate): write the MBIST wrapper, the algorithm and repair RTL, a testbench and, with `--test`, fault masks. See {doc}`configuring`.
 - [`simulate`](#simulate): run the cocotb/Icarus simulation of a generated directory and write the JSON report. See {doc}`reports`.
@@ -39,6 +47,8 @@ Fault-model research (documented in {doc}`algo-shell-guide`):
 
 Test access (see {doc}`test-access`):
 
+- [`add_jtag`](#add_jtag): insert a JTAG TAP and IJTAG network into a spec's MBIST top, one branch per controller; write everything a tester and a test flow need, the chip record and `test.yml`.
+- [`patterns`](#patterns): after tape-out, make tester patterns for the recorded chip from an edited `test.yml`.
 - [`wrap-test-access`](#wrap-test-access): insert a JTAG TAP and IJTAG network around a generated wrapper; write ICL, BSDL, PDL, vectors, STIL and a JTAG testbench.
 - [`program`](#program): encode a test program for a programmable wrapper's pins. See {doc}`programmable`.
 
@@ -64,11 +74,28 @@ dev shell. See {doc}`installation`.
 ## generate
 
 Write the MBIST wrapper, RTL and testbench for one memory (or one shared-bus
-controller).
+controller), or, given a spec, for every controller in it.
 
 ```bash
 autombist generate [OPTIONS]
+autombist generate SPEC [--out PATH]
 ```
+
+With a spec (`mbist.yml`, see `init --memory`), `generate` builds each
+controller under `<out>/controllers/<controller>/`, and writes:
+
+- `<out>/<name>.v`: the MBIST top, one instance per controller. `clk` and
+  `rst_n` are shared; a controller's test pins are `<controller>_<pin>`
+  (`mbist1_bist_start`) and a memory's functional pins `<memory>_<pin>`
+  (`ram0_addr`).
+- `<out>/jtag.yml`: the proposed JTAG/IJTAG network, one branch per controller,
+  to review before adding JTAG. An existing `jtag.yml` is never overwritten.
+- `<out>/build.json`: the record of what was built, which the JTAG step reads.
+- `<out>/report.txt`: which memory each controller tests and with which test,
+  and each programmable controller's area next to the fixed controller's.
+
+Each controller's test is in the spec, so `--config`, `--algo`, `--test` and
+`--emit-manifest` are refused with one.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -309,6 +336,88 @@ autombist test -aw 8 -dw 8 --algo march_ss --faults faults.txt --report campaign
 autombist safety-report --campaign campaign.json --failure-rates rates.yml
 ```
 
+## convert
+
+Convert an old one-controller config, or a `config.yml` snapshot `generate`
+wrote, to an MBIST spec. The controller it describes is the same hardware:
+generated from the spec, its wrapper equals the old one except for the module
+name, which becomes `<name>_mbist`. The memory's pins are written out, since an
+old config names no model.
+
+```bash
+autombist convert CONFIG [OPTIONS]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--algo TEXT` | the snapshot's own, else `march-c` | The controller's test |
+| `--out PATH` | `mbist.yml` | The spec to write |
+| `--name TEXT` | `mbist_top` | The MBIST top's module name |
+| `--force` | off | Overwrite an existing spec |
+
+```bash
+autombist convert config.yml --algo march-ss
+autombist generate mbist.yml
+```
+
+## add_jtag
+
+Insert an IEEE 1149.1 TAP and IEEE 1687 network into the MBIST top that
+`generate mbist.yml` wrote, as `jtag.yml` describes it: one branch (a SIB) per
+`network` entry, gating the test pins of its controllers. Always writes, under
+`--out`: the inserted netlist, ICL, BSDL, the run procedure as PDL, its
+vectors, a self-checking JTAG testbench with `run_tb_jtag.sh`, and STIL. Also
+writes `chip.json`, the record of what was built (keep it with the tape-out
+data), and, next to `jtag.yml`, a `test.yml` that `patterns` reads. An
+existing `test.yml` is never overwritten.
+
+```bash
+autombist add_jtag JTAG_YML [--out PATH]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out PATH` | `jtag/` next to `jtag.yml` | Output directory |
+
+`jtag.yml` keys: `build` (the `build.json` it was written for), `network`
+(a list of `branch:` entries, each with an optional `controllers:` list; every
+controller in exactly one branch), and optionally `idcode`,
+`tck_max_freq_mhz` (default 10), `clk_period_ns` (the STIL's clock period,
+default 100) and `access_instruction` (`ijtag-access` or `extest`).
+
+```bash
+autombist generate mbist.yml
+autombist add_jtag out/jtag.yml
+bash out/jtag/run_tb_jtag.sh macros/sram_32x256.v macros/rf_2p.v
+```
+
+## patterns
+
+Make tester patterns for a recorded chip from `test.yml`: which test each
+controller runs and in which `schedule` group. Controllers with the same
+number run together; lower numbers run first. A programmable controller can
+run any test that fits it, with an optional `background` and `pause_cycles`;
+any other controller runs only its built-in test (`default`).
+
+`patterns` rebuilds the JTAG network from the saved build and refuses if the
+netlist, ICL or BSDL differ from what `chip.json` recorded. It then writes the
+PDL, vectors, JTAG testbench and STIL. The hardware never changes.
+
+```bash
+autombist patterns TEST_YML [--out PATH]
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out PATH` | `patterns/<file name>/` next to `test.yml` | Output directory |
+
+```yaml
+chip: jtag/chip.json
+controllers:
+  mbist1: { test: march-ss, schedule: 0 }
+  mbist2: { test: default, schedule: 1 }
+```
+
 ## wrap-test-access
 
 Insert an IEEE 1149.1 TAP and IEEE 1687 network around a generated wrapper's
@@ -398,8 +507,12 @@ autombist ram-synth --config openram.yml --show-command
 
 ## init
 
-Write a starter project: `config.yml`, `openram.yml`, a `Makefile` and a sample
-memory model `sram_1rw.v`.
+Write a starter project: `mbist.yml`, `config.yml`, `openram.yml`, a `Makefile`
+and a sample memory model `sram_1rw.v`. With `--memory`, write only `mbist.yml`
+for your own memories: one memory and one controller per model, the size and
+pins read from the model with yosys, and every value the model can't give
+(a write-enable polarity the pin name doesn't say, a pin with no MBIST role such
+as a write mask) written in and marked `CHECK`.
 
 ```bash
 autombist init [OPTIONS]
@@ -409,9 +522,12 @@ autombist init [OPTIONS]
 |---|---|---|
 | `--out PATH` | `.` | Directory for the starter files |
 | `--force` | off | Overwrite existing files; without it an existing file is an error |
+| `--memory PATH` | none | A memory's Verilog model (repeatable). Writes only `mbist.yml` |
+| `--name NAME` | `mbist_top` | With `--memory`: the MBIST top's module name |
 
 ```bash
 autombist init --out my_project
+autombist init --memory macros/sky130_sram_32b256w.v --memory macros/sky130_sram_8b1024w.v
 ```
 
 ## smoke

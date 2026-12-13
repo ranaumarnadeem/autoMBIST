@@ -32,7 +32,30 @@ everything that predates the migration.
   program in the `run_mbist` PDL, vectors, JTAG testbench and STIL. The program
   pins are wrapped as TDRs when the config is programmable.
 
-Configurations without `programmable:` generate the same RTL as before.
+- The spec flow: one MBIST spec (`mbist.yml`) describes every memory and
+  controller of a design, and four commands take it to tester patterns.
+  - `init --memory <model.v>`: write `mbist.yml` from the memories' Verilog
+    models. Sizes and pins are read with yosys; what a model can't give (a write
+    enable's polarity, a write-mask pin) is written in and marked `CHECK`.
+  - `generate mbist.yml`: every controller, an MBIST top instantiating them all,
+    `jtag.yml` (the proposed JTAG network, one branch per controller),
+    `build.json` and `report.txt` (which memory each controller tests, and each
+    programmable controller's area next to the fixed one). A programmable
+    controller is sized to the tests it lists under `fits:`. Tester-driven repair
+    pins are worked out from the spares.
+  - `add_jtag jtag.yml`: one TAP and IJTAG network, one SIB per branch, and
+    always the netlist, ICL, BSDL, PDL, vectors, STIL and a JTAG testbench;
+    `chip.json`, the record of what was built, and `test.yml`.
+  - `patterns test.yml`: new tester patterns for the recorded chip: which test
+    each controller runs and in which `schedule` group. Refuses a build that no
+    longer matches `chip.json`, and a test the chip can't run.
+  - `convert`: an old config as a spec that generates the same controller.
+  See docs/source/spec-flow.md.
+- `tie_pins:` in a config ties a memory pin with no MBIST role, such as an
+  OpenRAM write mask, to a constant on every memory instance.
+
+Configurations without `programmable:` or `tie_pins:` generate the same RTL as
+before.
 
 ### Fixed
 - `pip install` no longer warns that Typer has no `all` extra.

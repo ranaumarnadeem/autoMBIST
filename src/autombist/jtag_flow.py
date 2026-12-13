@@ -1,0 +1,471 @@
+"""``autombist add_jtag jtag.yml`` and ``autombist patterns test.yml``.
+
+``add_jtag`` inserts one JTAG TAP and IJTAG network into the MBIST top that
+``generate mbist.yml`` wrote: one branch (a SIB) per entry of jtag.yml's
+``network``, holding its controllers' test pins. It always writes everything:
+the inserted netlist, ICL, BSDL, the run procedure as PDL, its vectors, a
+self-checking JTAG testbench and STIL. It also writes:
+
+- ``chip.json``: the record of what was built (the netlist's, ICL's and BSDL's
+  SHA-256, each controller's size). Kept with the tape-out data.
+- ``test.yml``: which test each controller runs, and in which schedule group.
+
+``patterns`` reads an edited test.yml, rebuilds the network from the saved
+build, refuses if it isn't the recorded one, and writes new PDL, vectors,
+testbench and STIL. The hardware never changes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+CHIP_FORMAT = "autombist-chip"
+CHIP_SCHEMA = 1
+_JTAG_KEYS = ("build", "idcode", "tck_max_freq_mhz", "clk_period_ns", "access_instruction", "network")
+_TEST_KEYS = ("test", "schedule", "background", "pause_cycles")
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class JtagFlowError(ValueError):
+    """jtag.yml, test.yml or the build they point at is wrong; the message says how."""
+
+
+@dataclass
+class JtagSettings:
+    """What add_jtag inserts, from jtag.yml (and recorded in chip.json)."""
+
+    build_path: Path
+    build: dict[str, Any]
+    branches: list[tuple[str, list[str]]]
+    idcode: int | None = None
+    tck_max_freq_mhz: float | None = None
+    clk_period_ns: float | None = None
+    access_instruction: str = "ijtag-access"
+
+    @property
+    def out(self) -> Path:
+        return self.build_path.parent
+
+    @property
+    def top(self) -> str:
+        return str(self.build["name"])
+
+    def controller(self, name: str) -> dict[str, Any]:
+        return next(c for c in self.build["controllers"] if c["name"] == name)
+
+    def snapshot(self, name: str) -> dict[str, Any]:
+        return yaml.safe_load((self.out / self.controller(name)["config"]).read_text(encoding="utf-8"))
+
+    def as_record(self, base: Path) -> dict[str, Any]:
+        return {
+            "build": _rel(self.build_path, base),
+            "idcode": self.idcode,
+            "tck_max_freq_mhz": self.tck_max_freq_mhz,
+            "clk_period_ns": self.clk_period_ns,
+            "access_instruction": self.access_instruction,
+            "network": [{"branch": b, "controllers": c} for b, c in self.branches],
+        }
+
+
+def _rel(path: Path, base: Path) -> str:
+    import os
+
+    return Path(os.path.relpath(Path(path).resolve(), Path(base).resolve())).as_posix()
+
+
+def _mapping(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise JtagFlowError(f"{where} must be a mapping")
+    return value
+
+
+def _unknown(block: dict[str, Any], allowed: tuple[str, ...], where: str) -> None:
+    import difflib
+
+    for key in block:
+        if key not in allowed:
+            guess = difflib.get_close_matches(str(key), allowed, n=1)
+            hint = f" -- did you mean {guess[0]!r}?" if guess else ""
+            raise JtagFlowError(f"{where}: unknown key {key!r}{hint}. Allowed: {', '.join(allowed)}")
+
+
+def _load_build(path: Path) -> dict[str, Any]:
+    from autombist.spec_flow import BUILD_FORMAT
+
+    try:
+        build = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise JtagFlowError(f"{path}: {exc} -- run `autombist generate mbist.yml` first") from None
+    if not isinstance(build, dict) or build.get("format") != BUILD_FORMAT:
+        raise JtagFlowError(f"{path} is not a build record `autombist generate mbist.yml` wrote")
+    return build
+
+
+def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
+    """jtag.yml's (or chip.json's ``jtag``) contents, checked against the build."""
+    from autombist.testaccess import ACCESS_INSTRUCTIONS
+
+    data = _mapping(data, where)
+    _unknown(data, _JTAG_KEYS, where)
+    if "build" not in data:
+        raise JtagFlowError(f"{where}: build: names the build.json `generate` wrote")
+    build_path = (base / str(data["build"])).resolve()
+    build = _load_build(build_path)
+    names = [c["name"] for c in build["controllers"]]
+    network = data.get("network")
+    if network is None:
+        network = [{"branch": n} for n in names]
+    if not isinstance(network, list) or not network:
+        raise JtagFlowError(f"{where}: network: lists the branches, e.g. - branch: {names[0]}")
+    branches: list[tuple[str, list[str]]] = []
+    placed: dict[str, str] = {}
+    for i, entry in enumerate(network):
+        entry = _mapping(entry, f"{where}: network[{i}]")
+        _unknown(entry, ("branch", "controllers"), f"{where}: network[{i}]")
+        branch = entry.get("branch")
+        if not isinstance(branch, str) or not _IDENT.match(branch):
+            raise JtagFlowError(f"{where}: network[{i}].branch must be a name, got {branch!r}")
+        ctrls = entry.get("controllers", [branch])
+        if not isinstance(ctrls, list) or not ctrls:
+            raise JtagFlowError(f"{where}: branch {branch}: controllers: lists at least one controller")
+        for ctrl in ctrls:
+            if ctrl not in names:
+                raise JtagFlowError(f"{where}: branch {branch}: no controller {ctrl!r} (the build has {', '.join(names)})")
+            if ctrl in placed:
+                raise JtagFlowError(f"{where}: controller {ctrl} is in both branch {placed[ctrl]} and {branch}")
+            placed[ctrl] = branch
+        if branch in (b for b, _ in branches):
+            raise JtagFlowError(f"{where}: two branches are named {branch}")
+        branches.append((branch, list(ctrls)))
+    missing = [n for n in names if n not in placed]
+    if missing:
+        raise JtagFlowError(f"{where}: no branch holds {', '.join(missing)}; every controller needs one")
+    access = str(data.get("access_instruction", "ijtag-access"))
+    if access not in ACCESS_INSTRUCTIONS:
+        raise JtagFlowError(f"{where}: access_instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}")
+    settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access)
+    for key, kind in (("idcode", int), ("tck_max_freq_mhz", float), ("clk_period_ns", float)):
+        value = data.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or (kind is int and not isinstance(value, int)):
+            raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'number'}")
+        setattr(settings, key, value)
+    return settings
+
+
+def load_jtag_spec(path: Path) -> JtagSettings:
+    path = Path(path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise JtagFlowError(f"{path}: {exc}") from None
+    return settings_from_data(data or {}, path.parent, str(path))
+
+
+def _sources(settings: JtagSettings) -> list[Path]:
+    """Every controller's RTL and its memory's blackbox stub, each file once (two
+    controllers copy the same shared RTL), then the MBIST top."""
+    seen: dict[str, Path] = {}
+    for ctrl in settings.build["controllers"]:
+        for rel in [*ctrl["sources"], ctrl["blackbox"]]:
+            path = settings.out / rel
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            seen.setdefault(digest, path)
+    return [*seen.values(), settings.out / settings.build["top"]]
+
+
+@dataclass
+class Inserted:
+    settings: JtagSettings
+    verilog: str
+    graph: Any
+    root: Any
+    icl: str
+    bsdl: str
+    tap: dict[str, Any]
+
+
+def insert(settings: JtagSettings) -> Inserted:
+    from autombist.testaccess import (
+        DEFAULT_TCK_MAX_FREQ_HZ,
+        controller_ports,
+        describe_test_access_tap,
+        insert_test_access_network,
+        tap_facts,
+        test_access_kwargs_from_config,
+    )
+
+    branches = []
+    for branch, ctrls in settings.branches:
+        ports = []
+        for ctrl in ctrls:
+            kwargs = test_access_kwargs_from_config(settings.snapshot(ctrl))
+            ports += controller_ports(f"{ctrl}_", **kwargs)
+        branches.append((branch, ports))
+    verilog, graph, root = insert_test_access_network(
+        _sources(settings), settings.top, branches, idcode_value=settings.idcode,
+        access_instruction=settings.access_instruction,
+    )
+    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
+    description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=settings.idcode,
+                                           access_instruction=settings.access_instruction)
+    tap = tap_facts(idcode_value=settings.idcode, description=description,
+                    access_instruction=settings.access_instruction)
+    return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
+
+
+@dataclass
+class TestRun:
+    """One controller's entry in test.yml."""
+
+    __test__ = False
+
+    controller: str
+    test: str
+    schedule: int = 0
+    background: int = 0
+    pause_cycles: int | None = None
+
+
+def _runs_for(settings: JtagSettings, runs: list[TestRun]) -> list[list[Any]]:
+    """The schedule groups, in increasing order, as jtag_bist.ControllerRun."""
+    from autombist.jtag_bist import ControllerRun, ProgramLoadError, program_load
+    from autombist.testbench import bist_cycles, cycle_bound
+
+    groups: dict[int, list[Any]] = {}
+    for run in runs:
+        snapshot = settings.snapshot(run.controller)
+        built_in = settings.controller(run.controller)["test"]
+        same = run.test in ("default", built_in) and run.background == 0 and not run.pause_cycles
+        if same:
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(bist_cycles(snapshot)))
+        elif not snapshot.get("programmable_rtl"):
+            raise JtagFlowError(
+                f"{run.controller} is not programmable: it runs only {built_in}. Make it programmable in "
+                f"mbist.yml (programmable: {{ fits: [{run.test}] }}) before tape-out"
+            )
+        else:
+            program = None if run.test in ("default", built_in) else run.test
+            try:
+                load, cycles = program_load(snapshot, program, run.background, run.pause_cycles)
+            except ProgramLoadError as exc:
+                raise JtagFlowError(f"{run.controller}: {exc}") from None
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(cycles), load)
+        groups.setdefault(run.schedule, []).append(entry)
+    return [groups[k] for k in sorted(groups)]
+
+
+def _idle_high(settings: JtagSettings) -> frozenset[str]:
+    return frozenset(
+        p["top"] for c in settings.build["controllers"] for p in c["pins"]
+        if p["direction"] == "input" and p["wrapper"].startswith("func_csb")
+    )
+
+
+def _models(settings: JtagSettings) -> str:
+    modules = []
+    for c in settings.build["controllers"]:
+        name = settings.snapshot(c["name"])["memory_name"]
+        if name not in modules:
+            modules.append(name)
+    return "the memories' models (" + ", ".join(modules) + ")"
+
+
+def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> Any:
+    from autombist.jtag_bist import DEFAULT_STIL_CLK_PERIOD_NS, StilTiming, render_jtag_bist, schedule_steps
+    from autombist.testaccess import DEFAULT_TCK_MAX_FREQ_HZ, network_access
+
+    settings = inserted.settings
+    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
+    top = settings.top
+    steps = schedule_steps(_runs_for(settings, runs))
+    return render_jtag_bist(
+        out, top=top, graph=inserted.graph, root=inserted.root, wrapped_verilog=inserted.verilog,
+        wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
+        icl_file=f"{top}_test_access.icl", access=network_access(settings.access_instruction),
+        bsdl_file=f"{top}_test_access.bsd",
+        stil=StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS),
+        steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
+    )
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class JtagOutput:
+    out: Path
+    verilog: Path
+    icl: Path
+    bsdl: Path
+    chip: Path
+    test: Path
+    files: Any
+    settings: JtagSettings
+    tap: dict[str, Any] = field(default_factory=dict)
+
+
+def default_runs(settings: JtagSettings) -> list[TestRun]:
+    return [TestRun(c["name"], c["test"]) for c in settings.build["controllers"]]
+
+
+def render_test_yml(settings: JtagSettings, chip_file: str) -> str:
+    lines = [
+        f"# Tests for {settings.top}, written by `autombist add_jtag`. Keep it with chip.json.",
+        "# To make tester patterns, edit it and run:",
+        "#   autombist patterns test.yml",
+        "#",
+        "# test:      default (the built-in test), or another test for a programmable",
+        "#            controller (a built-in name like march-ss, or a .alg file)",
+        "# schedule:  controllers with the same number run together; lower numbers first",
+        "# background, pause_cycles: programmable controllers only",
+        f"chip: {chip_file}",
+        "controllers:",
+    ]
+    for c in settings.build["controllers"]:
+        prog = " (programmable)" if settings.snapshot(c["name"]).get("programmable_rtl") else ""
+        lines.append(f"  {c['name']}: {{ test: default, schedule: 0 }}    # built in: {c['test']}{prog}")
+    return "\n".join(lines) + "\n"
+
+
+def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
+    """Insert the network jtag.yml describes and write everything."""
+    from autombist.jtag_bist import write_jtag_bist
+
+    jtag_path = Path(jtag_path)
+    settings = load_jtag_spec(jtag_path)
+    out = Path(out) if out is not None else settings.out / "jtag"
+    inserted = insert(settings)
+    rendered = _render(inserted, out, default_runs(settings), tool="add_jtag")
+    out.mkdir(parents=True, exist_ok=True)
+    top = settings.top
+    verilog = out / f"{top}_test_access.v"
+    icl = out / f"{top}_test_access.icl"
+    bsdl = out / f"{top}_test_access.bsd"
+    verilog.write_text(inserted.verilog, encoding="utf-8")
+    icl.write_text(inserted.icl, encoding="utf-8")
+    bsdl.write_text(inserted.bsdl, encoding="utf-8")
+    files = write_jtag_bist(rendered)
+    chip = out / "chip.json"
+    record = {
+        "format": CHIP_FORMAT,
+        "schema_version": CHIP_SCHEMA,
+        "name": top,
+        "jtag": settings.as_record(out),
+        "files": {
+            kind: {"path": path.name, "sha256": _sha(path.read_text(encoding="utf-8"))}
+            for kind, path in (("verilog", verilog), ("icl", icl), ("bsdl", bsdl))
+        },
+        "tap": inserted.tap,
+        "controllers": [
+            {
+                "name": c["name"],
+                "test": c["test"],
+                "memories": c["memories"],
+                "programmable": settings.snapshot(c["name"]).get("programmable_rtl"),
+            }
+            for c in settings.build["controllers"]
+        ],
+    }
+    chip.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    test = settings.out / "test.yml"
+    if not test.exists():  # an edited test.yml is the user's; never overwritten
+        test.write_text(render_test_yml(settings, _rel(chip, test.parent)), encoding="utf-8")
+    return JtagOutput(out, verilog, icl, bsdl, chip, test, files, settings, inserted.tap)
+
+
+# --- patterns ---------------------------------------------------------------------
+
+
+def _load_chip(path: Path) -> dict[str, Any]:
+    try:
+        chip = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise JtagFlowError(f"{path}: {exc} -- it is the chip.json `autombist add_jtag` wrote") from None
+    if not isinstance(chip, dict) or chip.get("format") != CHIP_FORMAT:
+        raise JtagFlowError(f"{path} is not a chip record `autombist add_jtag` wrote")
+    return chip
+
+
+def load_test_yml(path: Path) -> tuple[Path, dict[str, Any], list[TestRun]]:
+    path = Path(path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise JtagFlowError(f"{path}: {exc}") from None
+    data = _mapping(data or {}, str(path))
+    _unknown(data, ("chip", "controllers"), str(path))
+    if "chip" not in data:
+        raise JtagFlowError(f"{path}: chip: names the chip.json `autombist add_jtag` wrote")
+    chip_path = (path.parent / str(data["chip"])).resolve()
+    chip = _load_chip(chip_path)
+    names = [c["name"] for c in chip["controllers"]]
+    entries = _mapping(data.get("controllers") or {}, f"{path}: controllers")
+    runs = []
+    for name in names:
+        entry = entries.get(name, {})
+        entry = _mapping(entry, f"{path}: controllers.{name}")
+        _unknown(entry, _TEST_KEYS, f"{path}: controllers.{name}")
+        schedule = entry.get("schedule", 0)
+        if isinstance(schedule, bool) or not isinstance(schedule, int) or schedule < 0:
+            raise JtagFlowError(f"{path}: controllers.{name}.schedule must be an integer of 0 or more")
+        background = entry.get("background", 0)
+        if isinstance(background, str):
+            try:
+                background = int(background, 0)
+            except ValueError:
+                raise JtagFlowError(f"{path}: controllers.{name}.background must be a number, e.g. 0x55") from None
+        if isinstance(background, bool) or not isinstance(background, int) or background < 0:
+            raise JtagFlowError(f"{path}: controllers.{name}.background must be a number of 0 or more")
+        pause = entry.get("pause_cycles")
+        if pause is not None and (isinstance(pause, bool) or not isinstance(pause, int) or pause < 0):
+            raise JtagFlowError(f"{path}: controllers.{name}.pause_cycles must be an integer of 0 or more")
+        test = str(entry.get("test", "default"))
+        test_path = path.parent / test
+        if test_path.is_file():
+            test = str(test_path)
+        runs.append(TestRun(name, test, schedule, background, pause))
+    stray = sorted(set(entries) - set(names))
+    if stray:
+        raise JtagFlowError(f"{path}: no controller {', '.join(stray)} on this chip (it has {', '.join(names)})")
+    return chip_path, chip, runs
+
+
+@dataclass
+class PatternsOutput:
+    out: Path
+    files: Any
+    runs: list[TestRun]
+
+
+def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
+    """New tester patterns for the recorded chip, from test.yml."""
+    from autombist.jtag_bist import write_jtag_bist
+
+    test_path = Path(test_path)
+    chip_path, chip, runs = load_test_yml(test_path)
+    settings = settings_from_data(chip["jtag"], chip_path.parent, f"{chip_path}: jtag")
+    inserted = insert(settings)
+    for kind, text in (("verilog", inserted.verilog), ("icl", inserted.icl), ("bsdl", inserted.bsdl)):
+        if _sha(text) != chip["files"][kind]["sha256"]:
+            raise JtagFlowError(
+                f"the {kind} rebuilt from {settings.build_path.parent} is not the recorded "
+                f"{chip['files'][kind]['path']}: the build has changed since add_jtag. Patterns are only "
+                "made for the chip that was recorded"
+            )
+    out = Path(out) if out is not None else test_path.parent / "patterns" / test_path.stem
+    rendered = _render(inserted, out, runs, tool="patterns")
+    out.mkdir(parents=True, exist_ok=True)
+    # The run script compiles the recorded netlist, copied next to it.
+    (out / f"{settings.top}_test_access.v").write_text(inserted.verilog, encoding="utf-8")
+    files = write_jtag_bist(rendered)
+    return PatternsOutput(out, files, runs)

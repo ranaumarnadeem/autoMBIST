@@ -167,6 +167,17 @@ def _default_mbist_config() -> dict[str, object]:
     }
 
 
+def _default_spec_text() -> str:
+    """The starter mbist.yml for the sample model init writes. Its pins are known,
+    so no yosys run is needed; its we0 writes when low."""
+    from autombist.macro_reader import Pin, classify_ports
+    from autombist.spec import starter_spec_text
+
+    pins = [Pin("clk0", "input", 1), Pin("csb0", "input", 1), Pin("addr0", "input", 10),
+            Pin("din0", "input", 32), Pin("we0", "input", 1), Pin("dout0", "output", 32)]
+    return starter_spec_text([("sram_1rw", "sram_1rw.v", classify_ports("sram_1rw", pins))])
+
+
 def _default_project_makefile_text() -> str:
     return "\n".join(
         [
@@ -416,8 +427,28 @@ def main(
         logging.basicConfig(level=level, format="%(levelname)s: %(message)s", force=True)
 
 
+def _generate_spec(spec: Path, out: Path) -> None:
+    """``generate mbist.yml``: every controller, the MBIST top, jtag.yml."""
+    from autombist.generator import ConfigError
+    from autombist.spec import SpecError
+    from autombist.spec_flow import generate_spec
+
+    try:
+        result = generate_spec(spec, out)
+    except (SpecError, ConfigError, ValueError, FileNotFoundError) as exc:
+        _fail(str(exc))
+    if not _is_quiet():
+        typer.echo(result.report.read_text(encoding="utf-8"))
+        typer.echo(f"MBIST top:   {result.top}")
+        typer.echo(f"JTAG spec:   {result.jtag}")
+        typer.echo(f"Report:      {result.report}")
+        typer.echo("")
+        typer.echo(f"Next: review {result.jtag.name}, then run: autombist add_jtag {result.jtag}")
+
+
 @app.command()
 def generate(
+    spec: Path | None = typer.Argument(None, help="An MBIST spec (mbist.yml): generate every controller in it, the MBIST top and jtag.yml. Without it, --config's single controller"),
     config: Path | None = typer.Option(None, "--config", help="YAML config file with memory parameters (defaults to ./config.yml if it exists)"),
     out: Path = typer.Option("out", "--out", help="Output directory where generated files will be written"),
     test: bool = typer.Option(False, "--test/--no-test", help="Generate fault-injection saboteur wrapper and fault masks (use with --faults)"),
@@ -462,8 +493,17 @@ def generate(
       autombist generate --config config.yml --test --faults 100 --seed 42
       autombist generate --config config.yml --emit-manifest
       autombist generate  # uses ./config.yml when present
+      autombist generate mbist.yml
     """
 
+    if spec is not None:
+        given = [flag for flag, on in (("--config", config is not None), ("--test", test),
+                                       ("--emit-manifest", emit_manifest)) if on]
+        if given or algo != "march-c":
+            _fail(f"{spec} is a spec: each controller's test is in it, so leave out "
+                  f"{', '.join(given) or '--algo'}")
+        _generate_spec(spec, out)
+        return
     config = _config_or_exit(config)
     wrapper_path = _generate(config, out, test, faults, seed, fault_type, pulse_width_ns, algo)
     if not _is_quiet():
@@ -1355,40 +1395,135 @@ def _program_load(config: dict, program: str | None, background: str | None,
     cycles: --program (a built-in name or a program file; default the wrapper's
     own algorithm), --background (hex) and --pause-cycles (default the
     program's own t<N>, else 0)."""
-    from autombist import pmbist
-    from autombist.jtag_bist import ProgramLoad
+    from autombist.jtag_bist import ProgramLoadError, program_load
 
-    rtl = config["programmable_rtl"]
-    words = (config.get("memories") or [None]) if config.get("topology") == "shared-bus" else [None]
-    read_latency = int(config.get("read_latency", 1))
-    addr_width = int(config["addr_width"])
-    data_width = int(config["data_width"])
-    try:
-        if rtl["shape"] == "single":
-            fmt = pmbist.ProgramFormat(max_elements=rtl["max_elements"], max_ops=rtl["max_ops"])
-            loaded = (pmbist.load_program(program) if program is not None
-                      else pmbist.default_program(str(config["algo_dir"])))
-            word = pmbist.encode_program(loaded, fmt)
-            count = pmbist.program_cycles
-        else:
-            fmt2 = pmbist.TwoPortFormat(max_elements=rtl["max_elements"])
-            loaded = (pmbist.load_two_port_program(program, rtl["shape"]) if program is not None
-                      else pmbist.default_two_port_program(rtl["shape"]))
-            word = pmbist.encode_two_port_program(loaded, fmt2)
-            count = pmbist.two_port_program_cycles
-    except (pmbist.PmbistError, OSError) as exc:
-        _fail(f"--program: {exc}")
     try:
         bg = int(background, 16) if background is not None else 0
     except ValueError:
         _fail(f"--background must be hexadecimal, got {background!r}")
-    if not 0 <= bg < (1 << data_width):
-        _fail(f"--background {background} does not fit data_width {data_width}")
-    pause = pause_cycles if pause_cycles is not None else (loaded.pause_cycles or 0)
-    if pause >= 1 << int(rtl["pause_bits"]):
-        _fail(f"--pause-cycles {pause} does not fit the {rtl['pause_bits']}-bit prog_pause_cycles")
-    cycles = count(loaded, addr_width, read_latency=read_latency, memories=len(words), pause_cycles=pause)
-    return ProgramLoad(word=word, background=bg, pause_cycles=pause), cycles
+    try:
+        return program_load(config, program, bg, pause_cycles)
+    except ProgramLoadError as exc:
+        if exc.field == "background":
+            _fail(f"--background {background} does not fit data_width {exc.limit}")
+        if exc.field == "pause_cycles":
+            _fail(f"--pause-cycles {exc.value} does not fit the {exc.limit}-bit prog_pause_cycles")
+        _fail(f"--program: {exc}")
+
+
+@app.command("convert")
+def convert_cmd(
+    config: Path = typer.Argument(..., help="An old one-controller config, or a config.yml snapshot `generate` wrote"),
+    algo: str | None = typer.Option(None, "--algo", help="The controller's test. Default: the snapshot's own, else march-c"),
+    out: Path = typer.Option(Path("mbist.yml"), "--out", help="The spec to write"),
+    name: str = typer.Option("mbist_top", "--name", help="The MBIST top's module name in the spec"),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing spec"),
+) -> None:
+    """Convert an old config to an MBIST spec (mbist.yml).
+
+    The controller it describes is the same hardware; only the wrapper's
+    module name changes, to <name>_mbist. The memory's pins are written out,
+    since an old config names no model.
+
+    Examples:
+      autombist convert config.yml
+      autombist convert out/sram_1rw/config.yml --algo march-ss --out chip/mbist.yml
+    """
+    from autombist.generator import ConfigError, load_config
+    from autombist.spec import SpecError, convert_config, load_spec
+
+    try:
+        loaded = load_config(config)
+        text = convert_config(loaded, algo, name=name)
+    except (ConfigError, FileNotFoundError, KeyError, ValueError) as exc:
+        _fail(str(exc))
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _write_file_with_overwrite_guard(out, text, force=force)
+    except (FileExistsError, OSError) as exc:
+        _fail(str(exc))
+    try:
+        load_spec(out)
+    except SpecError as exc:
+        _fail(f"{out} was written but does not load: {exc}")
+    typer.echo(f"Wrote MBIST spec: {out}")
+    typer.echo(f"Next: autombist generate {out}")
+
+
+@app.command("add_jtag")
+def add_jtag_cmd(
+    jtag: Path = typer.Argument(..., help="The jtag.yml `generate mbist.yml` wrote (reviewed, and edited if needed)"),
+    out: Path | None = typer.Option(None, "--out", help="Output directory. Default: jtag/ next to jtag.yml"),
+) -> None:
+    """Insert a JTAG TAP and IJTAG network into a spec's MBIST top.
+
+    One branch per entry of jtag.yml's network. Always writes the inserted
+    netlist, ICL, BSDL, the run procedure as PDL, its vectors, a self-checking
+    JTAG testbench and STIL; plus chip.json, the record of what was built, and
+    test.yml, which `patterns` reads after tape-out.
+
+    Examples:
+      autombist add_jtag out/jtag.yml
+    """
+    from autombist.jtag_bist import ProgramLoadError
+    from autombist.jtag_flow import JtagFlowError, add_jtag
+    from autombist.testaccess import TestAccessUnavailable
+    from autombist.testbench import TestbenchError
+
+    try:
+        result = add_jtag(jtag, out)
+    except (JtagFlowError, TestAccessUnavailable, TestbenchError, ProgramLoadError, ValueError, OSError) as exc:
+        _fail(str(exc))
+    if _is_quiet():
+        return
+    typer.echo(f"Inserted a JTAG TAP and IJTAG network into {result.settings.top}:")
+    for branch, ctrls in result.settings.branches:
+        typer.echo(f"  branch {branch}: {', '.join(ctrls)}")
+    for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
+                        ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
+                        ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):
+        typer.echo(f"  {label + ':':<13}{path}")
+    typer.echo(f"  {'IDCODE:':<13}{result.tap['idcode']}"
+               + (" (warptap placeholder: set idcode: in jtag.yml)" if result.tap["idcode_is_placeholder"] else ""))
+    typer.echo("")
+    typer.echo(f"Simulate: bash {result.files.run_script} <memory models .v>")
+    typer.echo(f"After tape-out: edit {result.test.name}, then run: autombist patterns {result.test}")
+
+
+@app.command("patterns")
+def patterns_cmd(
+    test: Path = typer.Argument(..., help="The test.yml `add_jtag` wrote, edited: each controller's test and schedule"),
+    out: Path | None = typer.Option(None, "--out", help="Output directory. Default: patterns/<test file name>/ next to it"),
+) -> None:
+    """Make tester patterns for a recorded chip from test.yml.
+
+    Rebuilds the JTAG network from the saved build, refuses if it isn't the one
+    chip.json recorded, then writes the run procedure as PDL, its vectors, a
+    JTAG testbench and STIL. Controllers with the same schedule number run
+    together, lower numbers first. The hardware never changes.
+
+    Examples:
+      autombist patterns out/test.yml
+    """
+    from autombist.jtag_flow import JtagFlowError, make_patterns
+    from autombist.testaccess import TestAccessUnavailable
+    from autombist.testbench import TestbenchError
+
+    try:
+        result = make_patterns(test, out)
+    except (JtagFlowError, TestAccessUnavailable, TestbenchError, ValueError, OSError) as exc:
+        _fail(str(exc))
+    if _is_quiet():
+        return
+    groups: dict[int, list[str]] = {}
+    for run in result.runs:
+        groups.setdefault(run.schedule, []).append(f"{run.controller} ({Path(run.test).name})")
+    typer.echo("Checked against the recorded chip. Run order:")
+    for n in sorted(groups):
+        typer.echo(f"  schedule {n}: {', '.join(groups[n])}")
+    for label, path in (("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
+                        ("Testbench", result.files.testbench)):
+        typer.echo(f"  {label + ':':<11}{path}")
 
 
 @app.command("program")
@@ -2050,29 +2185,74 @@ def _default_sram_model_text() -> str:
     ])
 
 
+def _init_spec(target_dir: Path, models: list[Path], name: str, force: bool) -> None:
+    """``init --memory``: read each model and write a commented mbist.yml."""
+    import os
+
+    from autombist.macro_reader import MacroReadError, read_model
+    from autombist.spec import SpecError, load_spec, memory_name_from_file, starter_spec_text
+
+    entries = []
+    taken: set[str] = set()
+    for model in models:
+        model = model if model.is_absolute() else (Path.cwd() / model).resolve()
+        try:
+            shape = read_model(model)
+        except MacroReadError as exc:
+            _fail(str(exc))
+        relative = Path(os.path.relpath(model, target_dir)).as_posix()
+        entries.append((memory_name_from_file(model, taken), relative, shape))
+    spec_path = target_dir / "mbist.yml"
+    try:
+        _write_file_with_overwrite_guard(spec_path, starter_spec_text(entries, name=name), force=force)
+    except (FileExistsError, OSError) as exc:
+        _fail(str(exc))
+    try:  # the spec init writes must load as written
+        load_spec(spec_path)
+    except SpecError as exc:
+        _fail(f"{spec_path} was written but does not load: {exc}")
+    typer.echo(f"Created MBIST spec: {spec_path}")
+    for mem, model_text, shape in entries:
+        typer.echo(f"  {mem}: {shape.module} ({model_text})")
+    typer.echo("")
+    typer.echo("Next: check the lines marked CHECK, then run")
+    typer.echo(f"  autombist generate {spec_path.name}")
+
+
 @app.command()
 def init(
     out: Path = typer.Option(".", "--out", help="Directory where starter files will be created"),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
+    memory: list[Path] | None = typer.Option(
+        None, "--memory",
+        help="A memory's Verilog model (repeatable). Writes only mbist.yml: one memory and one controller per "
+             "model, its size and pins read from the model (needs yosys)",
+    ),
+    name: str = typer.Option("mbist_top", "--name", help="With --memory: the MBIST top's module name in mbist.yml"),
 ) -> None:
-    """Create starter config.yml, openram.yml, Makefile, and sample SRAM model.
+    """Create a starter project, or with --memory an MBIST spec for your memories.
 
-    Generates a complete starter project that can immediately be used
-    with 'autombist generate' and 'autombist simulate'.
+    Without --memory: starter config.yml, openram.yml, Makefile and a sample SRAM
+    model, ready for 'autombist generate' and 'autombist simulate'.
 
     Examples:
       autombist init
       autombist init --out my_project
       autombist init --force
+      autombist init --memory macros/sram_32x256.v --memory macros/rf_2p.v
     """
 
     target_dir = out if out.is_absolute() else (Path.cwd() / out).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
+    if memory:
+        _init_spec(target_dir, memory, name, force)
+        return
 
     mbist_config_path = target_dir / "config.yml"
     openram_config_path = target_dir / "openram.yml"
     makefile_path = target_dir / "Makefile"
     sram_model_path = target_dir / "sram_1rw.v"
+    spec_path = target_dir / "mbist.yml"
 
     try:
         _write_file_with_overwrite_guard(
@@ -2095,10 +2275,12 @@ def init(
             _default_sram_model_text(),
             force=force,
         )
+        _write_file_with_overwrite_guard(spec_path, _default_spec_text(), force=force)
     except (FileExistsError, OSError) as exc:
         typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
         raise typer.Exit(code=1)
 
+    typer.echo(f"Created starter MBIST spec: {spec_path}")
     typer.echo(f"Created starter MBIST config: {mbist_config_path}")
     typer.echo(f"Created starter OpenRAM config: {openram_config_path}")
     typer.echo(f"Created starter Makefile: {makefile_path}")
