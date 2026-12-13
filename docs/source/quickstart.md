@@ -28,7 +28,15 @@ Created starter MBIST config: /home/you/mbist-demo/config.yml
 Created starter OpenRAM config: /home/you/mbist-demo/openram.yml
 Created starter Makefile: /home/you/mbist-demo/Makefile
 Created sample SRAM model: /home/you/mbist-demo/sram_1rw.v
+
+Next steps:
+  1. Edit config.yml to match your SRAM macro
+  2. Replace sram_1rw.v with your OpenRAM-generated SRAM
+  3. Run: autombist generate --config config.yml
 ```
+
+The next steps it prints are for your own macro. This page keeps the sample
+files as they are.
 
 `init` refuses to overwrite existing files (use `--force` to allow it), so give
 it a new directory.
