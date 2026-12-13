@@ -66,11 +66,11 @@ def run_mbist_steps(run_cycles: int, program: ProgramLoad | None = None) -> list
     load: list[PdlStep] = []
     unload: list[PdlStep] = []
     if program is not None:
-        # One iApply per register. warptap's PDL interpreter (0.0.7) dropped the
-        # 106-bit prog_data write when it shared an iApply with the other
-        # program registers -- prog_data reached the controller as all zeros
-        # while prog_en, written in the same group, arrived -- so each write is
-        # applied on its own, as every other write here already is.
+        # One iApply per register. warptap's PDL interpreter (0.0.7 and 0.0.8)
+        # scans only the instrument last named by iTarget: writes queued to other
+        # instruments before the same iApply are never shifted. Grouped, only
+        # prog_en arrived and prog_data reached the controller as all zeros. So
+        # each write is applied on its own, as every other write here already is.
         load = [
             PdlStep("write", "prog_data", program.word), apply,
             PdlStep("write", "prog_background", program.background), apply,

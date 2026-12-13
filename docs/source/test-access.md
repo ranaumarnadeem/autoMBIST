@@ -267,9 +267,10 @@ retargeting tool loads the network instruction itself, as the header says.
 On a programmable wrapper, `--program` adds a load before test mode: it writes
 `prog_data`, `prog_background` and `prog_pause_cycles`, each with its own
 `iApply`, then sets `prog_en`. It clears `prog_en` after the controller returns
-to idle, and sizes the run loop for the loaded program. warptap 0.0.7's PDL
-interpreter dropped a wide register write that shared an `iApply` with other
-writes, so every write is applied on its own. See {doc}`programmable`.
+to idle, and sizes the run loop for the loaded program. warptap's PDL
+interpreter (0.0.7 and 0.0.8) only scans the instrument last named by `iTarget`
+in an `iApply`, and writes queued to other instruments are lost. So every write
+is applied on its own. See {doc}`programmable`.
 
 ### Vectors and testbench
 
