@@ -34,6 +34,9 @@ everything that predates the migration.
 
 Configurations without `programmable:` generate the same RTL as before.
 
+### Fixed
+- `pip install` no longer warns that Typer has no `all` extra.
+
 ## [0.8.1] - 2026-12-11
 
 **Upgrading from 0.8.0:** nothing to change. Configurations keep their
