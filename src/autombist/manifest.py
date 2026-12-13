@@ -218,6 +218,26 @@ def _instrument(
 
 def _controller_instance(config: dict[str, Any]) -> dict[str, Any]:
     geo = _geometry(config)
+    programmable = config.get("programmable_rtl")
+    if programmable:
+        # The programmable controller (generator._programmable_rtl): one FSM
+        # and one top, no algorithm table; DEFAULT_PROG is a Verilog literal.
+        directory = programmable["dir"]
+        fsm = "march_prog_fsm" if directory == "march_prog" else "march_prog_2p_fsm"
+        params: dict[str, Any] = {
+            "ADDR_WIDTH": geo["addr_width"], "DATA_WIDTH": geo["data_width"], "READ_LATENCY": geo["read_latency"],
+            "MAX_ELEMENTS": programmable["max_elements"],
+        }
+        if "max_ops" in programmable:
+            params["MAX_OPS"] = programmable["max_ops"]
+        params.update({
+            "WORDS_PER_ROW": programmable["words_per_row"], "PAUSE_BITS": programmable["pause_bits"],
+            "PROG_W": programmable["width"], "DEFAULT_PROG": programmable["default_prog"],
+        })
+        return _instrument(
+            "u_algo_top", "u_algo_top", programmable["top"], "mbist_controller", "programmable",
+            params, [f"{directory}/{fsm}.sv", f"{directory}/{programmable['top']}.sv"],
+        )
     algo_dir = _algo_dir(config)
     top = str(config.get("algo_top_module") or _normalize_algo(str(config.get("algo", "march-c")))[1])
     return _instrument(

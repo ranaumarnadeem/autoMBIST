@@ -1,7 +1,7 @@
 # Core dependencies (also declared in pyproject.toml)
 Jinja2>=3.1
 PyYAML>=6.0
-typer[all]>=0.12
+typer>=0.12
 
 # Development / test dependencies
 pytest>=7.0

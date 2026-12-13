@@ -40,6 +40,7 @@ Fault-model research (documented in {doc}`algo-shell-guide`):
 Test access (see {doc}`test-access`):
 
 - [`wrap-test-access`](#wrap-test-access): insert a JTAG TAP and IJTAG network around a generated wrapper; write ICL, BSDL, PDL, vectors, STIL and a JTAG testbench.
+- [`program`](#program): encode a test program for a programmable wrapper's pins. See {doc}`programmable`.
 
 Memory macros and physical design (see {doc}`librelane`):
 
@@ -336,10 +337,38 @@ autombist wrap-test-access --source FILE ... --top MODULE [OPTIONS]
 | `--stil-clk-period-ns FLOAT` | `100` (an assumption) | Functional clock period in the STIL |
 | `--idcode TEXT` | warptap's placeholder | The TAP's 32-bit IDCODE, e.g. `0x5CA1AB1F`; bit 0 must be 1 |
 | `--access-instruction TEXT` | `ijtag-access` | Instruction that selects the network: `ijtag-access` (dedicated `IJTAG_ACCESS`) or `extest` |
+| `--program TEXT` | none | Programmable wrapper only: load this program (a built-in algorithm name or a program file) before the BIST in the PDL, vectors and STIL, and size the run loop for it. Needs `--config` or `--manifest`. See {doc}`programmable` |
+| `--background TEXT` | `0` | Programmable wrapper only: background word, in hex, loaded with the program |
+| `--pause-cycles INTEGER` | the program's own `t<N>`, else `0` | Programmable wrapper only: pause length loaded with the program |
 
 ```bash
 autombist generate --config config.yml --emit-manifest
 autombist wrap-test-access --manifest out/sram_1rw --emit-icl --emit-stil
+autombist wrap-test-access --manifest out/sram_1rw --program march_ss --emit-stil
+```
+
+## program
+
+Encode a test program for a programmable wrapper (`programmable:` in the
+config) and print what to drive on its program pins, with the BIST's length.
+The program format and the pins are explained in {doc}`programmable`.
+
+```bash
+autombist program PROGRAM --config PATH [OPTIONS]
+```
+
+`PROGRAM` is a built-in algorithm name (`march_c`, `march_ss`, `checkerboard`,
+...) or a program file.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--config PATH` | required | The `config.yml` snapshot `generate` wrote for the programmable wrapper |
+| `--background TEXT` | `0` | Background word in hex, XORed into every written and expected word |
+| `--pause-cycles INTEGER` | the program's own `t<N>`, else `0` | Length of each pause, in clk cycles |
+
+```bash
+autombist program march_ss --config out/sram_1rw/config.yml
+autombist program retention.alg --config out/sram_1rw/config.yml --pause-cycles 100000
 ```
 
 ## ram-synth

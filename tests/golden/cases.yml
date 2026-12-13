@@ -700,3 +700,61 @@ shared-bus-2rw:
     ports:
       porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0}
       portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1}
+
+# Programmable MBIST (programmable:): the programmable controllers in place of
+# the fixed ones, running their default program (the --algo's) as the pins
+# idle low. Loaded programs are checked in tests/integration/test_pmbist_rtl.py.
+programmable-march-c:
+  generate: {algo: march-c}
+  config:
+    memory_name: sram_pm
+    wrapper_module_name: sram_pm_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+    programmable: true
+
+programmable-shared-bus-checkerboard:
+  generate: {algo: checkerboard}
+  config:
+    memory_name: sram_pmshb
+    wrapper_module_name: pm_shared_ctrl
+    topology: shared-bus
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+    memories: [{name: bank0}, {name: bank1}]
+    programmable: {max_elements: 4, max_ops: 2, pause_bits: 8}
+
+programmable-1r1w:
+  generate: {algo: march-1r1w}
+  config:
+    memory_name: sram_pm1r1w
+    wrapper_module_name: sram_pm1r1w_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1}
+    programmable: true
+
+programmable-2rw-selfrepair-2d:
+  generate: {algo: march-2rw}
+  config:
+    memory_name: sram_pm2rw
+    wrapper_module_name: sram_pm2rw_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      porta: {type: rw, clk: clk0, addr: addr0, din: din0, dout: dout0, csb: csb0, we: web0, spare_wen: spare_wen0}
+      portb: {type: rw, clk: clk1, addr: addr1, din: din1, dout: dout1, csb: csb1, we: web1, spare_wen: spare_wen1}
+    redundancy:
+      num_spare_rows: 2
+      num_spare_cols: 1
+      onchip_selfrepair: true
+      onchip_col_repair: true
+    programmable: true

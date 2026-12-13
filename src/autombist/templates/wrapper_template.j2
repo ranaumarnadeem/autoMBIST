@@ -738,6 +738,16 @@ module {{ wrapper_module_name }} #(
   , output logic diag_overflow
 {% endif %}
 {% endif %}
+{% if programmable_rtl %}
+  // Programmable MBIST (docs/source/programmable.md): prog_en low runs the
+  // generation-time algorithm; high runs prog_data. Hold all four steady
+  // from bist_start until bist_done.
+  , input  logic prog_en
+  , input  logic [{{ programmable_rtl.width }}-1:0] prog_data
+  , input  logic [DATA_WIDTH-1:0] prog_background
+  , input  logic [{{ programmable_rtl.pause_bits }}-1:0] prog_pause_cycles
+  , output logic bist_pausing
+{% endif %}
 );
 
 {% if normalized_ports|length == 1 %}
@@ -920,9 +930,26 @@ module {{ wrapper_module_name }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
         .READ_LATENCY({{ read_latency }})
+{% if programmable_rtl %}
+      , .MAX_ELEMENTS({{ programmable_rtl.max_elements }})
+{% if programmable_rtl.max_ops is defined %}
+      , .MAX_OPS({{ programmable_rtl.max_ops }})
+{% endif %}
+      , .WORDS_PER_ROW({{ programmable_rtl.words_per_row }})
+      , .PAUSE_BITS({{ programmable_rtl.pause_bits }})
+      , .PROG_W({{ programmable_rtl.width }})
+      , .DEFAULT_PROG({{ programmable_rtl.default_prog }})
+{% endif %}
     ) u_algo_top (
         .clk(clk),
         .rst_n(rst_n),
+{% if programmable_rtl %}
+        .prog_en(prog_en),
+        .prog_data(prog_data),
+        .prog_background(prog_background),
+        .prog_pause_cycles(prog_pause_cycles),
+        .bist_pausing(bist_pausing),
+{% endif %}
 {% if is_shared_bus %}
         .bist_start(algo_bist_start),
         .bist_busy(mbist_busy),
@@ -1559,9 +1586,26 @@ module {{ wrapper_module_name }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
         .READ_LATENCY({{ read_latency }})
+{% if programmable_rtl %}
+      , .MAX_ELEMENTS({{ programmable_rtl.max_elements }})
+{% if programmable_rtl.max_ops is defined %}
+      , .MAX_OPS({{ programmable_rtl.max_ops }})
+{% endif %}
+      , .WORDS_PER_ROW({{ programmable_rtl.words_per_row }})
+      , .PAUSE_BITS({{ programmable_rtl.pause_bits }})
+      , .PROG_W({{ programmable_rtl.width }})
+      , .DEFAULT_PROG({{ programmable_rtl.default_prog }})
+{% endif %}
     ) u_algo_top (
         .clk(clk),
         .rst_n(rst_n),
+{% if programmable_rtl %}
+        .prog_en(prog_en),
+        .prog_data(prog_data),
+        .prog_background(prog_background),
+        .prog_pause_cycles(prog_pause_cycles),
+        .bist_pausing(bist_pausing),
+{% endif %}
 {% if is_shared_bus %}
         .bist_start(algo_bist_start),
         .bist_busy(mbist_busy),

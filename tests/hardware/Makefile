@@ -19,6 +19,13 @@ NUM_MEMORIES ?= 2
 ALGO ?= march-c
 ALGO_DIR := $(subst -,_,$(ALGO))
 ALGO_TEST ?= 0
+# The controller RTL. generate copies one algorithm's table, FSM and top; a
+# programmable build (programmable: in the config) copies the programmable
+# controller instead, and the runner passes its files here.
+CONTROLLER_SOURCES ?= $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_algo.sv \
+                      $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_fsm.sv \
+                      $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_top.sv
+PROGRAMMABLE ?= 0
 # Nested under MODULE_OUTDIR (unique per generated wrapper -- a fresh
 # pytest tmp_path each e2e test invocation, or a stable out/<memory> dir for
 # CLI use) rather than a bare relative path shared across every invocation
@@ -31,7 +38,7 @@ ALGO_TEST ?= 0
 # MODULE_OUTDIR makes that collision structurally impossible while still
 # preserving legitimate incremental-rebuild caching within one fixed output
 # directory.
-SIM_BUILD ?= $(MODULE_OUTDIR)/sim_build/$(ALGO_DIR)_t$(ALGO_TEST)_s$(USE_SABOTEUR)
+SIM_BUILD ?= $(MODULE_OUTDIR)/sim_build/$(ALGO_DIR)_t$(ALGO_TEST)_s$(USE_SABOTEUR)_p$(PROGRAMMABLE)
 PYTHON_BIN ?= $(PROJECT_ROOT)/venv/bin/python3
 COCOTB_MAKEFILES_DIR := $(shell $(PYTHON_BIN) -c "import pathlib, cocotb_tools; print(pathlib.Path(cocotb_tools.__file__).resolve().parent / 'makefiles')")
 COCOTB_RESULTS_FILE ?= $(MODULE_OUTDIR)/results.xml
@@ -101,9 +108,7 @@ VERILOG_SOURCES := $(WRAPPER_FILE) \
                    $(SABOTEUR_SOURCE) \
                    $(REMAP_SOURCE) \
                    $(SRAM_SOURCE) \
-                   $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_algo.sv \
-                   $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_fsm.sv \
-                   $(MODULE_OUTDIR)/$(ALGO_DIR)/$(ALGO_DIR)_top.sv \
+                   $(CONTROLLER_SOURCES) \
                    $(EXTRA_SOURCES)
 TOPLEVEL ?= $(WRAPPER_MODULE)
 COCOTB_TEST_MODULES ?= test_mbist
@@ -129,6 +134,7 @@ export MEMORY_NAME
 export MODULE_OUTDIR
 export ALGO
 export ALGO_TEST
+export PROGRAMMABLE
 export COCOTB_RESULTS_FILE
 
 include $(COCOTB_MAKEFILES_DIR)/Makefile.sim

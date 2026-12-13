@@ -27,6 +27,7 @@ primitives on Verilator, without any memory macro.
 | Research engine (`test`, `algo`) | MATS+, March X, March Y, March B, March C-, March C+, March SS, March RAW1, checkerboard, plus a march-test synthesizer |
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with diagnosis log, spare retry and a persisted signature |
 | Several memories | One controller time-shared across N memories (`topology: shared-bus`) |
+| Programmable MBIST | Load a march test, data background and retention pauses over JTAG after tape-out (`programmable:`); the `--algo` algorithm runs when nothing is loaded |
 | Test access | JTAG TAP + IJTAG network, ICL, BSDL, PDL and STIL, through [warptap](https://github.com/ranaumarnadeem/warptap) |
 | Analysis | Fail bitmaps and diagnosis reports, repair yield sweeps, coverage per fault class for an FMEDA |
 | Hardening | `harden` drives LibreLane 3.0.5; examples under [`flow/`](flow/) wrap OpenRAM sky130 macros |
@@ -128,6 +129,7 @@ semantics of every primitive.
   [Configuring a wrapper](https://ranaumarnadeem.github.io/autoMBIST/configuring.html),
   [Redundancy and self-repair](https://ranaumarnadeem.github.io/autoMBIST/redundancy.html),
   [Test access](https://ranaumarnadeem.github.io/autoMBIST/test-access.html),
+  [Programmable MBIST](https://ranaumarnadeem.github.io/autoMBIST/programmable.html),
   [Hardening with LibreLane](https://ranaumarnadeem.github.io/autoMBIST/librelane.html)
 - Reference: [CLI](https://ranaumarnadeem.github.io/autoMBIST/cli-reference.html),
   [configuration keys](https://ranaumarnadeem.github.io/autoMBIST/configuration.html),

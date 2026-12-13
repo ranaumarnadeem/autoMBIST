@@ -179,3 +179,22 @@ def test_the_stil_is_valid_to_an_independent_parser(tmp_path: Path) -> None:
     assert parser.parse_syntax(), parser.err_msg
     parser.parse_semantic()  # returns None either way; success is is_parsing_done with no message
     assert parser.is_parsing_done and parser.err_msg == "", parser.err_msg
+
+
+def test_a_loaded_program_replays_and_its_stuck_bit_fails_bist_fail(tmp_path: Path) -> None:
+    """Programmable wrapper with a program loaded in the pattern (wrap-test-access
+    --program): the STIL writes the program registers first, replays clean, and
+    a stuck bit fails exactly the bist_fail compare."""
+    config = _cfg("sx_prog", programmable={"max_elements": 6, "max_ops": 5})
+    module_outdir, access, _ = _wrap(tmp_path, config, "--program", "march_ss", "--background", "a")
+    assert "prog_data" in (access / "sx_prog_run_mbist.pdl").read_text(encoding="utf-8")
+
+    good = _replay(tmp_path / "good", module_outdir, access, "sx_prog", "sram_1rw")
+    assert good.passed, good.output
+
+    model = module_outdir / "tb" / "sram_1rw_model.v"
+    stuck = tmp_path / "stuck_model.v"
+    stuck.write_text(model.read_text(encoding="utf-8").replace(
+        "dout0 <= mem[p0_addr_q];", "dout0 <= mem[p0_addr_q] & ~4'b0001;"), encoding="utf-8")
+    bad = _replay(tmp_path / "bad", module_outdir, access, "sx_prog", "sram_1rw", model=stuck)
+    assert bad.mismatches == [1], bad.output

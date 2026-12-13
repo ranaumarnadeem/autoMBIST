@@ -37,6 +37,7 @@ OPTIONAL_TOP_KEYS = (
     "redundancy",
     "topology",
     "memories",
+    "programmable",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -64,6 +65,7 @@ _SNAPSHOT_ONLY_TOP_KEYS = (
     "algo_dir",
     "algo_top_module",
     "algo_port_suffixes",
+    "programmable_rtl",
     "sa0_faults_file",
     "sa1_faults_file",
     "tf_up_faults_file",
@@ -1163,8 +1165,114 @@ def load_config(config_path: Path) -> dict[str, Any]:
 
     _validate_repair_ports(loaded)
     _validate_redundancy(loaded)
+    _validate_programmable(loaded)
 
     return loaded
+
+
+#: programmable: keys and their (minimum, maximum). Defaults are filled in by
+#: _programmable_rtl, which knows whether the controller is single- or two-port.
+_PROGRAMMABLE_LIMITS: dict[str, tuple[int, int]] = {
+    "max_elements": (2, 16),
+    "max_ops": (2, 8),
+    "pause_bits": (1, 32),
+    "words_per_row": (1, 1 << 16),
+}
+
+
+def _validate_programmable(loaded: dict[str, Any]) -> None:
+    """``programmable: true``, or a mapping of the controller's sizes. Checked
+    here so a bad value is one config error, not a Verilog failure; what
+    depends on the algorithm (does its default program fit?) is checked by
+    generate_from_config."""
+    value = loaded.get("programmable")
+    if value is None:
+        return
+    if isinstance(value, bool):
+        return
+    if not isinstance(value, dict):
+        raise ConfigError("programmable must be true, false, or a mapping of max_elements, max_ops, "
+                          "pause_bits and words_per_row")
+    unknown = sorted(set(value) - set(_PROGRAMMABLE_LIMITS))
+    if unknown:
+        raise ConfigError(
+            f"programmable has unknown key(s) {', '.join(unknown)}; "
+            f"allowed: {', '.join(_PROGRAMMABLE_LIMITS)}"
+        )
+    for key, (low, high) in _PROGRAMMABLE_LIMITS.items():
+        if key not in value:
+            continue
+        item = value[key]
+        if isinstance(item, bool) or not isinstance(item, int) or not low <= item <= high:
+            raise ConfigError(f"programmable.{key} must be an integer from {low} to {high}, got {item!r}")
+    wpr = value.get("words_per_row")
+    if wpr is not None:
+        if wpr & (wpr - 1):
+            raise ConfigError(f"programmable.words_per_row must be a power of two, got {wpr}")
+        if wpr.bit_length() - 1 >= loaded["addr_width"]:
+            raise ConfigError(
+                f"programmable.words_per_row {wpr} needs more than addr_width {loaded['addr_width']} address bits"
+            )
+        redundancy = loaded.get("redundancy")
+        if isinstance(redundancy, dict) and redundancy.get("words_per_row", 1) not in (1, wpr):
+            raise ConfigError(
+                f"programmable.words_per_row ({wpr}) and redundancy.words_per_row "
+                f"({redundancy['words_per_row']}) describe one memory and must agree"
+            )
+
+
+def _programmable_rtl(config: dict[str, Any], algo: str, algo_dir: str) -> dict[str, Any] | None:
+    """The programmable controller to build for this config and --algo: its
+    RTL directory, top module, parameters and DEFAULT_PROG (the --algo's own
+    program in pmbist's encoding). None when ``programmable`` is off."""
+    value = config.get("programmable")
+    if not value:
+        return None
+    from . import pmbist
+
+    sizes = {} if value is True else dict(value)
+    redundancy = config.get("redundancy") or {}
+    words_per_row = sizes.get("words_per_row", redundancy.get("words_per_row", 1))
+    pause_bits = sizes.get("pause_bits", 16)
+    max_elements = sizes.get("max_elements", 8)
+    try:
+        if algo in _MULTI_PORT_ALGOS:
+            if "max_ops" in sizes:
+                raise ConfigError(
+                    "programmable.max_ops is for single-port controllers; a two-port program "
+                    "runs one step per element"
+                )
+            shape = "1r1w" if algo == "march-1r1w" else "2rw"
+            fmt2 = pmbist.TwoPortFormat(max_elements=max_elements)
+            word = pmbist.encode_two_port_program(pmbist.default_two_port_program(shape), fmt2)
+            return {
+                "dir": "march_prog_2p",
+                "top": f"march_prog_{shape}_top",
+                "fsm": "u_march_prog_2p_fsm",
+                "shape": shape,
+                "width": fmt2.width,
+                "default_prog": f"{fmt2.width}'h{word:x}",
+                "max_elements": max_elements,
+                "pause_bits": pause_bits,
+                "words_per_row": words_per_row,
+            }
+        max_ops = sizes.get("max_ops", 8)
+        fmt = pmbist.ProgramFormat(max_elements=max_elements, max_ops=max_ops)
+        word = pmbist.encode_program(pmbist.default_program(algo_dir), fmt)
+    except pmbist.PmbistError as exc:
+        raise ConfigError(f"programmable: --algo {algo}'s own program does not fit this controller: {exc}") from None
+    return {
+        "dir": "march_prog",
+        "top": "march_prog_top",
+        "fsm": "u_march_prog_fsm",
+        "shape": "single",
+        "width": fmt.width,
+        "default_prog": f"{fmt.width}'h{word:x}",
+        "max_elements": max_elements,
+        "max_ops": max_ops,
+        "pause_bits": pause_bits,
+        "words_per_row": words_per_row,
+    }
 
 
 @functools.lru_cache(maxsize=1)
@@ -1223,7 +1331,11 @@ def _find_rtl_dir() -> Path:
     )
 
 
+#: The programmable controllers' rtl/ directories (see _programmable_rtl).
+PROGRAMMABLE_DIRS = ("march_prog", "march_prog_2p")
 _ALGO_DIRS = set(RTL_ALGORITHMS.values())
+# Every controller directory under rtl/: copy_mbist_rtl copies only the chosen one.
+_CONTROLLER_DIRS = _ALGO_DIRS | set(PROGRAMMABLE_DIRS)
 
 
 def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None) -> None:
@@ -1239,7 +1351,7 @@ def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None) -> None:
             continue
         relative_path = source_path.relative_to(rtl_dir)
         top = relative_path.parts[0]
-        if top in _ALGO_DIRS and algo_dir is not None and top != algo_dir:
+        if top in _CONTROLLER_DIRS and algo_dir is not None and top != algo_dir:
             continue
         if top.startswith("input_demo"):
             continue
@@ -1366,6 +1478,17 @@ def generate_from_config(
     render_config["algo_dir"] = algo_dir
     render_config["algo_top_module"] = algo_top_module
     render_config["algo_port_suffixes"] = _algo_port_suffixes(config["normalized_ports"], algo)
+    # programmable: the controller is the programmable one, holding --algo's
+    # program as its default; algo/algo_dir still name that algorithm (the
+    # runner, the cycle model and the snapshot read them).
+    # Only a programmable run adds keys, so every other snapshot is unchanged.
+    programmable_rtl = _programmable_rtl(config, algo, algo_dir)
+    render_config.pop("programmable_rtl", None)
+    controller_dir = algo_dir
+    if programmable_rtl:
+        render_config["programmable_rtl"] = programmable_rtl
+        render_config["algo_top_module"] = programmable_rtl["top"]
+        controller_dir = programmable_rtl["dir"]
 
     if use_saboteur:
         from .fault_gen import FaultType, generate_fault_files
@@ -1422,7 +1545,7 @@ def generate_from_config(
     wrapper_path = module_outdir / f"{output_stem}_mbist.v"
     wrapper_path.write_text(wrapper_text, encoding="utf-8")
 
-    copy_mbist_rtl(module_outdir, algo_dir)
+    copy_mbist_rtl(module_outdir, controller_dir)
 
     # A port-only (* blackbox *) model of the memory for synthesis, the same
     # one grade-controller's bundle uses, so any downstream consumer of

@@ -193,6 +193,9 @@ def classify_test_access_ports(
     bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
     memories: Sequence[str] = (),
+    program_width: int = 0,
+    data_width: int = 0,
+    pause_bits: int = 0,
 ) -> list[TestAccessPort]:
     """The control/status ports a generated wrapper exposes, for this redundancy
     configuration -- mirrors wrapper_template.j2's own has_onchip_selfrepair /
@@ -260,6 +263,16 @@ def classify_test_access_ports(
                     TestAccessPort(f"diag_addr{s}", "status", width=num_diagnosis_entries * addr_width)
                 )
             ports.append(TestAccessPort(f"diag_overflow{s}", "status"))
+    # A programmable wrapper (programmable: in the config): the program pins
+    # become TDRs, which reset to 0 -- prog_en low, the default algorithm.
+    if program_width > 0:
+        ports += [
+            TestAccessPort("prog_en", "control"),
+            TestAccessPort("prog_data", "control", width=program_width),
+            TestAccessPort("prog_background", "control", width=data_width),
+            TestAccessPort("prog_pause_cycles", "control", width=pause_bits),
+            TestAccessPort("bist_pausing", "status"),
+        ]
     return ports
 
 
@@ -314,6 +327,9 @@ def wrap_test_access(
     bit_index_width: int = 0,
     repair_ports: Sequence[Mapping[str, Any]] = (),
     memories: Sequence[str] = (),
+    program_width: int = 0,
+    data_width: int = 0,
+    pause_bits: int = 0,
     idcode_value: int | None = None,
     capture_sync: bool = True,
     chip_reset: str | None = CHIP_RESET,
@@ -366,6 +382,9 @@ def wrap_test_access(
         bit_index_width=bit_index_width,
         repair_ports=repair_ports,
         memories=memories,
+        program_width=program_width,
+        data_width=data_width,
+        pause_bits=pause_bits,
     )
     specs = build_instrument_specs(ports, capture_sync=capture_sync)
     # Only what was asked for, so an older warptap fails on the option it lacks, by name.
@@ -671,8 +690,20 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
             key: _config_int(redundancy, key, "redundancy.", default=0)
             for key in ("num_spare_cols", "bit_index_width")
         }
+    # The program pins exist only on a programmable wrapper.
+    program: dict[str, int] = {}
+    programmable = config.get("programmable_rtl")
+    if programmable:
+        if not isinstance(programmable, dict):
+            raise ValueError(f"config programmable_rtl must be a mapping, got {programmable!r}")
+        program = {
+            "program_width": _config_int(programmable, "width", "programmable_rtl.", minimum=1),
+            "pause_bits": _config_int(programmable, "pause_bits", "programmable_rtl.", minimum=1),
+            "data_width": _config_int(config, "data_width", "", minimum=1),
+        }
     return {
         **columns,
+        **program,
         "memories": memories,
         "onchip_selfrepair": _config_bool(redundancy, "onchip_selfrepair", "redundancy."),
         "onchip_repair_persistence": _config_bool(redundancy, "onchip_repair_persistence", "redundancy."),

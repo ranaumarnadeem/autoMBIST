@@ -235,8 +235,9 @@ bash gen_a/sram_wrap_a/tb/run_tb.sh $M/mbist/sram_wrap_a.sv $M/sky130_sram_32b25
 MBIST RESULT: PASS -- 5121 clk cycles
 ```
 
-OpenRAM's behavioral models print a line for every read and write; the result
-is the last lines of the output.
+OpenRAM's behavioral models print a line for every read and write, so this run,
+and those in steps 5 and 6 that compile the same models, print tens of thousands
+of lines. The result is at the end of the output.
 
 ## Step 4: check that self-repair repairs a defect
 

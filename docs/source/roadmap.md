@@ -42,6 +42,10 @@ All of it is described in {doc}`redundancy`.
 
 ### Test access and handoff
 
+- Programmable MBIST (`programmable:`): the controller reads its march test,
+  data background and retention pauses from pins, loaded over JTAG after
+  tape-out, and runs the `--algo` algorithm when they idle. Every memory shape
+  and option. See {doc}`programmable`.
 - `wrap-test-access`: an IEEE 1149.1 TAP and IEEE 1687 network over the
   wrapper's control and status ports, including the wide diagnosis, fuse and
   repair ports. Writes ICL, BSDL, PDL, TCK vectors, a JTAG testbench and STIL.
@@ -76,6 +80,13 @@ All of it is described in {doc}`redundancy`.
 
 ## Open
 
+- Programmable MBIST, beyond the first version: a repeat count per op (hammer
+  and read-disturb tests), address windows, 2^i and address-complement
+  counting, the adjacent-row and adjacent-column two-port relations, and a
+  loader other than JTAG (an APB or processor register path). See
+  {doc}`programmable`.
+- Transparent, periodic in-field BIST that restores the memory's contents, and
+  awareness of ECC.
 - A hierarchical controller of controllers on top of the shared bus.
 - A fuse or NVM model behind the persisted repair signature.
 - Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),

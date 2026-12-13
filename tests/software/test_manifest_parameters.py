@@ -41,15 +41,25 @@ def _wrapper_parameters(text: str) -> dict[str, int]:
     return {name: int(value.strip()) for name, value in _HEADER_PARAM.findall(header)}
 
 
-def _overrides(text: str) -> dict[str, dict[str, int]]:
+_SIZED_LITERAL = re.compile(r"\d+'h[0-9a-fA-F]+")
+
+
+def _value(value: str, scope: dict[str, int]) -> int | str:
+    """An override's value: a sized Verilog literal (the programmable
+    controller's DEFAULT_PROG, too wide for an integer parameter) as written,
+    anything else evaluated as an integer expression."""
+    value = value.strip()
+    if _SIZED_LITERAL.fullmatch(value):
+        return value
+    return int(eval(value, {"__builtins__": {}}, scope))  # noqa: S307 -- our own generated RTL
+
+
+def _overrides(text: str) -> dict[str, dict[str, int | str]]:
     """{instance name: {parameter: value}} for every `module #(...) name (` in the wrapper."""
     scope = _wrapper_parameters(text)
-    found: dict[str, dict[str, int]] = {}
+    found: dict[str, dict[str, int | str]] = {}
     for _module, body, instance in _INSTANCE.findall(text):
-        found[instance] = {
-            name: int(eval(value, {"__builtins__": {}}, scope))  # noqa: S307 -- our own generated RTL
-            for name, value in _OVERRIDE.findall(body)
-        }
+        found[instance] = {name: _value(value, scope) for name, value in _OVERRIDE.findall(body)}
     return found
 
 

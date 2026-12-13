@@ -228,6 +228,10 @@ async def test_onchip_selfrepair(dut):
     dut.func_addr.value = 0
     dut.func_din.value = 0
     dut.self_repair_start.value = 0
+    # A programmable wrapper: run its default program, as reset TDRs would.
+    for name in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles"):
+        if hasattr(dut, name):
+            getattr(dut, name).value = 0
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)

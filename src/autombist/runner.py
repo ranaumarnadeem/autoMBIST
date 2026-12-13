@@ -457,6 +457,17 @@ def run_simulation(
     # Redundancy builds add the external row-repair remap RTL to the compile.
     if config.get("redundancy"):
         command.append("USE_REPAIR_REMAP=1")
+    # A programmable build compiles the programmable controller (copied by
+    # generate) in place of the algorithm's table, FSM and top.
+    programmable = config.get("programmable_rtl")
+    if programmable:
+        directory = module_outdir / programmable["dir"]
+        fsm = "march_prog_fsm" if programmable["dir"] == "march_prog" else "march_prog_2p_fsm"
+        sources = [directory / f"{fsm}.sv", directory / f"{programmable['top']}.sv"]
+        command.insert(command.index("sim"), "CONTROLLER_SOURCES=" + " ".join(str(p) for p in sources))
+        command.insert(command.index("sim"), "PROGRAMMABLE=1")
+        build = next(i for i, part in enumerate(command) if part.startswith("SIM_BUILD="))
+        command[build] += "_p"
     # Caller-supplied Make overrides (e.g. COCOTB_TEST_MODULES / REPAIR_PHASE for
     # the repair-row test). Appended as KEY=VALUE; make treats them as variable
     # overrides regardless of position relative to the `sim` goal.

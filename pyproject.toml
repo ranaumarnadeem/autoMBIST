@@ -24,7 +24,7 @@ classifiers = [
 dependencies = [
   "Jinja2>=3.1",
   "PyYAML>=6.0",
-  "typer[all]>=0.12",
+  "typer>=0.12",
   "cocotb>=2.0",
   "cocotb-tools>=0.1.0",
 ]

@@ -116,7 +116,7 @@ Each entry of `instances`:
 | `module_type` | Module name |
 | `category` | `memory`, `mbist_controller`, `self_repair`, `diagnosis` or `repair_remap` |
 | `hierarchy_hint` | `blackbox` for memories, `separate` for test instruments |
-| `parameters` | Parameter values the wrapper instantiates it with (instruments only) |
+| `parameters` | Parameter values the wrapper instantiates it with (instruments only). Integers, except a programmable controller's `DEFAULT_PROG`, a sized Verilog literal such as `188'h...` (too wide for an integer parameter); pass it to Yosys `chparam` as written |
 | `sources` | Its source files, relative to the module directory |
 | `geometry` | Memories only: array geometry and the connected address and data widths |
 | `present_because` | `always`, or the config key that adds it, e.g. `redundancy.onchip_selfrepair` |

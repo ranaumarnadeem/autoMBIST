@@ -7,7 +7,8 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-Nothing: everything on `main` is in 0.8.1.
+On `dev`, not released: programmable MBIST (`programmable:`, `autombist
+program`, `wrap-test-access --program`). See `CHANGELOG.md` `[Unreleased]`.
 
 ## Diagnosis & yield analysis (milestone 4, released in 0.4.0) — still open
 
