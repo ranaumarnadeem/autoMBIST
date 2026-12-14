@@ -77,16 +77,16 @@
     "warptap": {
       "flake": false,
       "locked": {
-        "lastModified": 1795336049,
-        "narHash": "sha256-DS2CkZuDqLV2EC4dbzyqglfyEVDhB5rt8X9oIIsAAxc=",
+        "lastModified": 1797223612,
+        "narHash": "sha256-KRUj2eJx+mAuDfLVSv+NIvNNj0uHOojbuL9ZAeGEUX4=",
         "owner": "ranaumarnadeem",
         "repo": "warptap",
-        "rev": "1f455e7d8734788339e1ef9cd47cad80f116ce7c",
+        "rev": "992b3d8ca6d6fadd8f88f222db276de3604eb42d",
         "type": "github"
       },
       "original": {
         "owner": "ranaumarnadeem",
-        "ref": "v0.0.7",
+        "ref": "v0.0.9",
         "repo": "warptap",
         "type": "github"
       }

@@ -74,7 +74,7 @@ sudo apt-get install iverilog verilator yosys make git python3-venv python3-tk
 git clone https://github.com/ranaumarnadeem/autoMBIST && cd autoMBIST
 python3 -m venv .venv && . .venv/bin/activate
 python -m pip install -e .
-python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"   # for add_jtag
+python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.9"   # for add_jtag
 ```
 
 Tool versions and the physical-design toolchain:

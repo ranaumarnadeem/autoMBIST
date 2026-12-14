@@ -9,7 +9,7 @@ and inserting test access need the simulation toolchain:
 | Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` and `run_tb_jtag.sh` |
 | Verilator 5.020 or later | `test`, `algo` (the research engine) |
 | Yosys | `generate` (it reads the memory models and the generated wrappers), `add_jtag`, `patterns`, `grade-controller` |
-| warptap 0.0.7 or later (the Nix package pins 0.0.7) | `add_jtag`, `patterns` |
+| warptap 0.0.7 or later; 0.0.9 for `access: jtag` and `idcode: off` (the Nix package pins 0.0.9) | `add_jtag`, `patterns` |
 | tkinter | `shell` |
 
 The Nix flake pins all of these. It is the supported install and the one CI
@@ -66,7 +66,7 @@ nix develop
 ```
 
 The shell prints the tool versions it provides. It pins Icarus Verilog 13.0,
-Verilator 5.048, Yosys 0.62, Python 3.11, cocotb 2.0.1 and warptap 0.0.7, puts
+Verilator 5.048, Yosys 0.62, Python 3.11, cocotb 2.0.1 and warptap 0.0.9, puts
 `src/` on `PYTHONPATH`, and provides an `autombist` command that runs the
 checkout's source, so edits take effect without reinstalling. This is the
 environment the examples in these docs and the test suite use.
@@ -89,7 +89,7 @@ cd autoMBIST
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e .
-python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.7"
+python -m pip install "git+https://github.com/ranaumarnadeem/warptap@v0.0.9"
 ```
 
 The first `pip install` installs autoMBIST and its Python dependencies
@@ -128,7 +128,7 @@ nix                   OK       harden --run                          /nix/var/ni
 bash                  OK       macro-signoff                         /usr/bin/bash
 magic                 MISSING  macro-signoff                         not found on PATH
 netgen                MISSING  macro-signoff                         not found on PATH
-warptap (python)      OK       add_jtag, patterns                    0.0.7
+warptap (python)      OK       add_jtag, patterns                    0.0.9
 tkinter/Tcl (python)  OK       shell                                 importable
 FAULTFLOW_HOME (env)  MISSING  grade-controller                      not set (or pass --faultflow-repo explicitly)
 ```

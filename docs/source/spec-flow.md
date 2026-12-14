@@ -133,6 +133,10 @@ period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
 `access_instruction`, and inserting into your own design instead of the MBIST
 top (`top`, `sources`), are in [the CLI reference](cli-reference.md#add_jtag).
 
+For a small chip, `access: jtag` gives each branch a plain JTAG instruction
+instead of an IJTAG network, and `idcode: off` leaves out the IDCODE register;
+see [Plain JTAG for small chips](test-access.md#plain-jtag-for-small-chips).
+
 ```bash
 autombist add_jtag out/jtag.yml
 ```

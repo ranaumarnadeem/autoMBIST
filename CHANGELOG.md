@@ -43,6 +43,12 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- Plain JTAG for small chips: `access: jtag` in `jtag.yml` gives each branch a
+  JTAG instruction and data register of its own, with no IJTAG network, so no
+  SIBs, ICL or PDL. `idcode: off` leaves out the IDCODE register, with either
+  access. On one memory with a fixed March C controller, JTAG adds 149 cells
+  with both, against 273 by default. Up to 12 branches. Needs warptap 0.0.9.
+- The Nix package and dev shell pin warptap 0.0.9 (was 0.0.7).
 - Programmable MBIST: `programmable: true` (or a mapping that sizes it) builds
   a controller that reads its march test from wrapper pins (`prog_en`,
   `prog_data`, `prog_background`, `prog_pause_cycles`, `bist_pausing`). With
