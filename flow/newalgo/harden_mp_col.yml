@@ -16,19 +16,19 @@
 # global routing, a wire-length limit and excluding the delay cells leave none
 # at typical (flow/newalgo/README.md).
 #
-# EDIT the absolute paths below to your generated wrapper (autombist generate
-# --algo mats-plus with read_latency: 0 and the redundancy block in
+# EDIT the paths below to your generated wrapper (`autombist generate
+# mpc.yml --out gen_mpc`, controller mp with column repair;
 # flow/newalgo/README.md) and your units-normalized macro.
 design_name: selfrepair_mp
 verilog_files:
-  - gen_mpc/sram_wrap_mp/mats_plus/mats_plus_algo.sv
-  - gen_mpc/sram_wrap_mp/mats_plus/mats_plus_fsm.sv
-  - gen_mpc/sram_wrap_mp/mats_plus/mats_plus_top.sv
-  - gen_mpc/sram_wrap_mp/onchip_2d_repair_analyzer.sv
-  - gen_mpc/sram_wrap_mp/onchip_selfrepair_ctrl.sv
-  - gen_mpc/sram_wrap_mp/repair_remap_row.sv
-  - gen_mpc/sram_wrap_mp/repair_remap_col.sv
-  - gen_mpc/sram_wrap_mp/sram_wrap_mp_mbist.v
+  - gen_mpc/controllers/mp/sram_wrap_mp/mats_plus/mats_plus_algo.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/mats_plus/mats_plus_fsm.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/mats_plus/mats_plus_top.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/onchip_2d_repair_analyzer.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/onchip_selfrepair_ctrl.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/repair_remap_row.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/repair_remap_col.sv
+  - gen_mpc/controllers/mp/sram_wrap_mp/sram_wrap_mp_mbist.v
   - flow/newalgo/sram_wrap_mp.sv
   - flow/multimem/sky130_srams_bb.v
 clock_port: clk

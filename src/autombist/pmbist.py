@@ -7,7 +7,7 @@ A generated wrapper with ``programmable: true`` exposes program pins next to
 chosen at generation time, held as the constant ``DEFAULT_PROG`` in this same
 format. With ``prog_en`` high it runs ``prog_data``. The controller stores
 nothing itself: the pins must hold still while the BIST runs, which the test
-data registers of ``wrap-test-access`` do.
+data registers ``add_jtag`` inserts do.
 
 This module is the one place the bit layout is defined. The RTL
 (``rtl/march_prog/``, ``rtl/march_prog_2p/``) reads it field by field, and

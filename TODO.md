@@ -7,8 +7,19 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-On `dev`, not released: programmable MBIST (`programmable:`, `autombist
-program`, `wrap-test-access --program`). See `CHANGELOG.md` `[Unreleased]`.
+On `main`, not released: programmable MBIST, the spec-file flow (`init`,
+`generate mbist.yml`, `add_jtag jtag.yml`, `patterns test.yml`) with the old
+commands removed, and plain JTAG (`access: jtag`, `idcode: off`). See
+`CHANGELOG.md` `[Unreleased]`. Open from that work:
+
+- `--bist-cycles` (a longer run loop than the computed one) has no
+  replacement in `patterns`.
+- FaultFlow still reads the old `manifest.json` `test_access` block, which no
+  command writes now; it needs to read `chip.json` and the warptap netlist
+  attributes instead (FaultFlow side).
+- Sections below that name `wrap-test-access`, `generate --emit-manifest` or
+  `program` describe work done with the old commands; `add_jtag` and
+  `generate` do the same now.
 
 ## Diagnosis & yield analysis (milestone 4, released in 0.4.0) — still open
 
@@ -51,8 +62,8 @@ two-port memories. Not built:
   whenever `$FAULTFLOW_HOME` and Yosys are available. Example, 16x4
   `sram_1rw` with march-c: controller 554/680 (81.47%), 126 faults
   testable only through the memory.
-- JTAG/IJTAG-wrapped designs (`wrap-test-access --manifest`'s `test_access`
-  block) — FaultFlow now builds the JTAG-wrapped netlist from that block
+- JTAG/IJTAG-wrapped designs (the old `wrap-test-access --manifest`'s
+  `test_access` block; now `add_jtag`'s `chip.json`, see Unreleased) — FaultFlow now builds the JTAG-wrapped netlist from that block
   (`faultflow/integrations/autombist.py`): the TAP and IJTAG network are
   kept out of scan and tested through TCK, or made scan flops with
   `scan_tap`. Not re-verified end to end from autoMBIST's side, and

@@ -11,16 +11,16 @@
 design_name: mem_subsystem_mbist
 verilog_files:
   # shared, parameterized RTL -- ONE copy (from any wrapper's gen dir)
-  - gen_a/sram_wrap_a/march_c/march_c_algo.sv
-  - gen_a/sram_wrap_a/march_c/march_c_fsm.sv
-  - gen_a/sram_wrap_a/march_c/march_c_top.sv
-  - gen_a/sram_wrap_a/onchip_row_repair_analyzer.sv
-  - gen_a/sram_wrap_a/onchip_selfrepair_ctrl.sv
-  - gen_a/sram_wrap_a/repair_remap_row.sv
+  - gen/controllers/a/sram_wrap_a/march_c/march_c_algo.sv
+  - gen/controllers/a/sram_wrap_a/march_c/march_c_fsm.sv
+  - gen/controllers/a/sram_wrap_a/march_c/march_c_top.sv
+  - gen/controllers/a/sram_wrap_a/onchip_row_repair_analyzer.sv
+  - gen/controllers/a/sram_wrap_a/onchip_selfrepair_ctrl.sv
+  - gen/controllers/a/sram_wrap_a/repair_remap_row.sv
   # the three generated wrappers
-  - gen_a/sram_wrap_a/sram_wrap_a_mbist.v
-  - gen_b/sram_wrap_b/sram_wrap_b_mbist.v
-  - gen_c/sram_wrap_c/sram_wrap_c_mbist.v
+  - gen/controllers/a/sram_wrap_a/sram_wrap_a_mbist.v
+  - gen/controllers/b/sram_wrap_b/sram_wrap_b_mbist.v
+  - gen/controllers/c/sram_wrap_c/sram_wrap_c_mbist.v
   # adapters (this dir) + macro blackboxes + top
   - flow/multimem/mbist/sram_wrap_a.sv
   - flow/multimem/mbist/sram_wrap_b.sv

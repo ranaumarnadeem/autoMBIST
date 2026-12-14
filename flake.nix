@@ -14,20 +14,19 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     flake-utils.url = "github:numtide/flake-utils";
 
-    # warptap, the optional dependency behind `autombist wrap-test-access` (JTAG/IJTAG
-    # test-access insertion, ICL, BSDL, PDL). Only its source is wanted, not a flake
-    # output: pinned to a release tag (0.0.5; autoMBIST needs 0.0.4 or later, whose
-    # STIL compares TDO before the rising TCK edge, where 0.0.3 compared after it), and
-    # flake.lock fixes the exact commit, so the devShell (and so CI) runs the
-    # wrap-test-access, BSDL and IDCODE code instead of skipping it. Move it with
-    # `nix flake lock --update-input warptap`.
+    # warptap, the dependency behind `autombist add_jtag` and `patterns` (JTAG/IJTAG
+    # test-access insertion, ICL, BSDL, PDL, STIL). Only its source is wanted, not a
+    # flake output: pinned to a release tag (0.0.9; plain JTAG and `idcode: off` need
+    # it, IJTAG needs 0.0.7 or later), and flake.lock fixes the exact commit, so the
+    # devShell (and so CI) runs the add_jtag, BSDL and IDCODE code instead of skipping
+    # it. Move it with `nix flake lock --update-input warptap`.
     warptap = {
       url = "github:ranaumarnadeem/warptap/v0.0.9";
       flake = false;
     };
 
     # Semi-ATE-STIL, the independent IEEE 1450 parser the STIL test checks
-    # `--emit-stil`'s output with. Dev shell only (see semiAteStil below).
+    # `add_jtag`'s STIL with. Dev shell only (see semiAteStil below).
     semi-ate-stil = {
       url = "github:Semi-ATE/STIL/0.3.2";
       flake = false;
@@ -86,7 +85,7 @@
             pkgs.verilator;
 
         # warptap, built from the pinned source above, so the packaged CLI has
-        # `wrap-test-access` too and not only the dev shell. It has no Python
+        # `add_jtag` too and not only the dev shell. It has no Python
         # dependencies; its RTL templates ship as package data. `version` is
         # metadata only: the code reads warptap.__version__ from the source.
         warptapPkg = python.pkgs.buildPythonPackage {
@@ -100,8 +99,7 @@
         };
 
         # Semi-ATE-STIL, an IEEE 1450 parser independent of warptap, so the
-        # dev shell (and so CI) checks the STIL `wrap-test-access --emit-stil`
-        # writes instead of skipping that test. Test-only: it is GPLv2 and is
+        # dev shell (and so CI) checks the STIL `add_jtag` writes instead of skipping that test. Test-only: it is GPLv2 and is
         # not part of the autombist package. Its own tests need data outside
         # the package, so they are skipped here.
         semiAteStil = python.pkgs.buildPythonPackage {
@@ -146,7 +144,7 @@
             pyyaml
             typer
             cocotb        # 2.x bundles cocotb_tools in the same wheel
-            warptapPkg    # `autombist wrap-test-access` (JTAG/IJTAG, ICL, BSDL, STIL)
+            warptapPkg    # `autombist add_jtag`, `patterns` (JTAG/IJTAG, ICL, BSDL, STIL)
             tkinter       # `autombist shell`; import-guarded in tcl_shell.py,
                           # so omitting it only silently disables that one
                           # command -- which `doctor` reported as MISSING under

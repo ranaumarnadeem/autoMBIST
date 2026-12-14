@@ -472,9 +472,8 @@ def write_instance_manifest(manifest: dict[str, Any], module_outdir: Path) -> Pa
 
 
 def emit_instance_manifest(module_outdir: Path, config_path: Path | None, *, tool_version: str) -> Path:
-    """``--emit-manifest`` / ``-emit-manifest``: manifest.json from the
-    config.yml snapshot generate wrote next to the wrapper. One body for the
-    CLI and the Tcl shell (#62). Raises ManifestError for anything a user can
+    """manifest.json from the config.yml snapshot generate wrote next to the
+    wrapper (``generate`` writes one per controller). Raises ManifestError for anything a user can
     fix (an unreadable or malformed snapshot included)."""
     import yaml
 
@@ -556,7 +555,7 @@ def build_test_access_block(
     idcode_value: int | None = None,
 ) -> dict[str, Any]:
     """The manifest's "test_access" block: a synthesis plan for the JTAG/IJTAG-wrapped
-    netlist wrap-test-access wrote, built from ``enumerated``
+    netlist test-access insertion wrote, built from ``enumerated``
     (testaccess.enumerate_test_access_instances on that netlist) and ``wrapped_ports``
     ({name, role, width} per wrapped control/status port).
 
@@ -650,7 +649,7 @@ def build_test_access_block(
         "icl_path": str(Path(icl_path).resolve()) if icl_path is not None else None,
         "bsdl_path": str(Path(bsdl_path).resolve()) if bsdl_path is not None else None,
         "tap": tap,
-        # the run_mbist STIL ({path, tck_period_ns, clk_period_ns}) when --emit-stil wrote it
+        # the run_mbist STIL ({path, tck_period_ns, clk_period_ns}) when one was written
         "stil": stil,
         "boundary_ports": list(JTAG_BOUNDARY_PORTS),
         # the TAP instruction that selects the network, and the TAP's IDCODE
@@ -666,14 +665,13 @@ def build_test_access_block(
 
 
 def update_manifest_with_test_access(module_outdir: Path, test_access_block: dict[str, Any]) -> Path:
-    """Patches an existing manifest.json's "test_access" key -- called
-    after wrap-test-access actually runs. Raises ManifestError if generate
-    --emit-manifest was never run for this output directory."""
+    """Patches an existing manifest.json's "test_access" key with a block
+    from ``build_test_access_block``. Raises ManifestError if ``generate``
+    never wrote a manifest in this output directory."""
     path = Path(module_outdir) / MANIFEST_FILENAME
     if not path.exists():
         raise ManifestError(
-            f"{path} does not exist -- run `generate --emit-manifest` for this "
-            "output directory before wrap-test-access --manifest"
+            f"{path} does not exist -- run `autombist generate` to write it first"
         )
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))

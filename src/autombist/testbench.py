@@ -5,9 +5,8 @@ from the wrapper's own pins, a behavioral model of the memory derived from the
 config (``<memory>_model.v``, see ``memory_model.py``), and ``run_tb.sh``, which
 compiles them with Icarus Verilog against the generated RTL. The generated model
 is idealized; passing the macro's own simulation model to ``run_tb.sh`` replaces
-it. Running it needs no Python and no cocotb. ``wrap-test-access`` adds the
-JTAG counterpart (``jtag_bist.py``), which runs the same test over the IJTAG
-network and checks the result at TDO, the way a tester does.
+it. Running it needs no Python and no cocotb. ``add_jtag`` adds the
+JTAG counterpart (``jtag_bist.py``), which runs the same test over JTAG and checks the result at TDO, the way a tester does.
 """
 from __future__ import annotations
 
@@ -135,8 +134,8 @@ def bist_cycles(config: dict[str, Any]) -> int:
 
 def _config_count(config: dict[str, Any], key: str, default: int | None = None) -> int:
     """A non-negative integer field of the config. A malformed one is a plain
-    ValueError, not a TestbenchError: wrap-test-access --bist-cycles passes over
-    an algorithm with no known length, never over a malformed config."""
+    ValueError, not a TestbenchError: a caller with its own cycle count passes
+    over an algorithm with no known length, never over a malformed config."""
     value = config.get(key, default)
     try:
         count = int(value)

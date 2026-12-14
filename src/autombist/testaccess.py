@@ -16,8 +16,8 @@ fuse_row_repair_en/fuse_faulty_row_addr (repair persistence load-in), and the ge
 a width-bug casualty). Wide ports need their own width geometry --
 ``num_diagnosis_entries``/``num_spare_rows``/``addr_width``/``repair_ports`` -- passed
 to classify_test_access_ports/wrap_test_access; see test_access_kwargs_from_config
-below for deriving them from an already-loaded config.yml snapshot (what the
-wrap-test-access CLI's ``--config`` flag does) rather than restating them by hand -- a
+below for deriving them from an already-loaded config.yml snapshot (what
+``add_jtag`` does for each controller) rather than restating them by hand -- a
 too-small manually-typed width doesn't error, it silently leaves a WRITE port's
 undriven upper bits floating.
 
