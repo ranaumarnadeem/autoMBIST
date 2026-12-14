@@ -285,6 +285,43 @@ def run_mbist_ops(graph: Any, root: Any, steps: list[PdlStep], *, access: Networ
     ]
 
 
+def tdr_ops(tdr: Any, steps: list[PdlStep], register_of: dict[str, str]) -> list[Any]:
+    """``steps`` over plain JTAG (warptap's ``TdrAccess``, ``access: jtag``): each
+    write or read, with its apply, is one DR scan of the register holding the
+    instrument (``register_of``), after loading that register's instruction when
+    another one is loaded. Every scan shifts the register's other WRITE bits back
+    in at their last values, which ``tdr`` keeps track of, so give it a fresh one."""
+    ops: list[Any] = []
+    selected: str | None = None
+    pending: PdlStep | None = None
+    for step in steps:
+        if step.kind in ("write", "read"):
+            if pending is not None:
+                raise TestbenchError(f"{pending.kind} of {pending.instrument} is not applied before the next one")
+            pending = step
+        elif step.kind == "apply":
+            if pending is None:
+                continue
+            register = register_of[pending.instrument]
+            if register != selected:
+                ops += tdr.select(register)
+                selected = register
+            if pending.kind == "write":
+                ops += tdr.write(register, {pending.instrument: pending.value})
+            else:
+                ops += tdr.read(register, {pending.instrument: pending.value})
+            pending = None
+        elif step.kind == "runloop":
+            from warptap.tap_ir import PulsePin
+
+            ops.append(PulsePin(SYSTEM_CLOCK, step.count))
+        else:
+            raise ValueError(f"unknown step {step.kind!r}")
+    if pending is not None:
+        raise TestbenchError(f"{pending.kind} of {pending.instrument} is never applied")
+    return ops
+
+
 def retarget(graph: Any, root: Any, steps: list[PdlStep], *, access: NetworkAccess) -> list[Vector]:
     """Retarget ``steps`` to vectors through the inserted network, starting and
     ending in Run-Test/Idle with ``access``'s instruction loaded first. Read ``k``
@@ -452,7 +489,7 @@ def stil_pins(ports: list[NetlistPort], idle_high: frozenset[str] = frozenset())
 
 def render_stil(
     top: str, ops: list[Any], ports: list[NetlistPort], timing: StilTiming, access: NetworkAccess | None = None,
-    *, idle_high: frozenset[str] = frozenset(), tool: str = "add_jtag",
+    *, idle_high: frozenset[str] = frozenset(), tool: str = "add_jtag", plain_jtag: bool = False,
 ) -> str:
     """``ops`` (from :func:`run_mbist_ops`) as a STIL file for a tester, through warptap's
     ``to_stil``, behind a reset lead-in: TRST and the MBIST's reset asserted while TCK
@@ -493,12 +530,14 @@ def render_stil(
         header.append(
             f"// Then loads {access.instruction} (IR {access.opcode_bits}), the instruction that selects the IJTAG network."
         )
+    elif plain_jtag:
+        header.append("// Plain JTAG: each controller's data register has its own instruction (see the BSDL).")
     return "\n".join(header) + "\n" + stil
 
 
 @dataclass(frozen=True)
 class JtagBistFiles:
-    pdl: Path
+    pdl: Path | None  # None for plain JTAG
     vectors: Path
     testbench: Path
     run_script: Path
@@ -551,6 +590,8 @@ def render_jtag_bist(
     idle_high: frozenset[str] = frozenset(),
     tool: str = "add_jtag",
     memory_label: str | None = None,
+    tdr: Any = None,
+    register_of: dict[str, str] | None = None,
 ) -> RenderedJtagBist:
     """Render ``<top>_run_mbist.pdl``, ``<top>_run_mbist.vec``,
     ``tb_<top>_jtag.sv`` and ``run_tb_jtag.sh`` for ``out`` (the directory
@@ -560,24 +601,35 @@ def render_jtag_bist(
 
     ``steps`` replaces the single-wrapper procedure (``run_cycles``/``program``)
     with one of :func:`schedule_steps`; ``memory_label`` then names the models
-    the run script needs (an MBIST top has several)."""
-    from warptap.icl_emit import INSTRUMENT_MODULE_PREFIX
+    the run script needs (an MBIST top has several).
 
+    With ``tdr`` (a fresh warptap ``TdrAccess``, plain JTAG) instead of
+    ``graph``/``root``, ``register_of`` maps each instrument to its register,
+    and no PDL is written: PDL reaches instruments through one network
+    instruction, and plain JTAG has one instruction per register."""
     if steps is None:
         steps = run_mbist_steps(run_cycles, program)
-    widths = _instrument_widths(graph.chain)
     used = {s.instrument for s in steps if s.instrument is not None}
-    absent = sorted(used - set(widths))
-    if absent:
-        raise TestbenchError(f"the IJTAG network wraps no {', '.join(absent)} port")
-    register_path = {name: f"{INSTRUMENT_MODULE_PREFIX}{name}.DR" for name in used}
-
     out = Path(out)
     texts: dict[Path, str] = {}
-    pdl = out / f"{top}_run_mbist.pdl"
-    texts[pdl] = render_pdl(top, steps, widths=widths, register_path=register_path, icl_file=icl_file,
-                            access=access, bist_cycles=bist_cycles, bsdl_file=bsdl_file, tool=tool)
-    ops = run_mbist_ops(graph, root, steps, access=access)
+    pdl: Path | None = None
+    if tdr is not None:
+        absent = sorted(used - set(register_of or {}))
+        if absent:
+            raise TestbenchError(f"no JTAG data register holds {', '.join(absent)}")
+        ops = tdr_ops(tdr, steps, register_of or {})
+    else:
+        from warptap.icl_emit import INSTRUMENT_MODULE_PREFIX
+
+        widths = _instrument_widths(graph.chain)
+        absent = sorted(used - set(widths))
+        if absent:
+            raise TestbenchError(f"the IJTAG network wraps no {', '.join(absent)} port")
+        register_path = {name: f"{INSTRUMENT_MODULE_PREFIX}{name}.DR" for name in used}
+        pdl = out / f"{top}_run_mbist.pdl"
+        texts[pdl] = render_pdl(top, steps, widths=widths, register_path=register_path, icl_file=icl_file,
+                                access=access, bist_cycles=bist_cycles, bsdl_file=bsdl_file, tool=tool)
+        ops = run_mbist_ops(graph, root, steps, access=access)
     vectors = vectors_from_ops(ops, steps)
     vec = out / f"{top}_run_mbist.vec"
     texts[vec] = "".join(v.line() + "\n" for v in vectors)
@@ -586,13 +638,17 @@ def render_jtag_bist(
     stil_path = None
     if stil is not None:
         stil_path = out / f"{top}_run_mbist.stil"
-        texts[stil_path] = render_stil(top, ops, ports, stil, access, idle_high=idle_high, tool=tool)
+        texts[stil_path] = render_stil(top, ops, ports, stil, None if tdr is not None else access,
+                                       idle_high=idle_high, tool=tool, plain_jtag=tdr is not None)
 
     labels = [f"{s.instrument} = {s.value}" for s in steps if s.kind == "read"]
     tb_file = f"tb_{top}_jtag.sv"
     tb = out / tb_file
-    texts[tb] = render_jtag_testbench(top, ports, vectors_file=vec.name, pdl_file=pdl.name, read_labels=labels,
-                                      instruction=access.instruction, idle_high=idle_high)
+    instruction = ("one instruction per data register: "
+                   + ", ".join(f"{r.name.upper()} ({r.opcode:04b})" for r in tdr.registers)) if tdr is not None \
+        else access.instruction
+    texts[tb] = render_jtag_testbench(top, ports, vectors_file=vec.name, pdl_file=pdl.name if pdl else "",
+                                      read_labels=labels, instruction=instruction, idle_high=idle_high)
     if memory_label is not None:
         run_sh = out / "run_tb_jtag.sh"
         texts[run_sh] = render_run_script(

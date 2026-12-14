@@ -1121,7 +1121,8 @@ def add_jtag_cmd(
     One branch per entry of jtag.yml's network. Always writes the inserted
     netlist, ICL, BSDL, the run procedure as PDL, its vectors, a self-checking
     JTAG testbench and STIL; plus chip.json, the record of what was built, and
-    test.yml, which `patterns` reads after tape-out.
+    test.yml, which `patterns` reads after tape-out. With `access: jtag` in
+    jtag.yml, plain JTAG instead: one instruction per branch, no ICL or PDL.
 
     Examples:
       autombist add_jtag out/jtag.yml
@@ -1137,15 +1138,24 @@ def add_jtag_cmd(
         _fail(str(exc))
     if _is_quiet():
         return
-    typer.echo(f"Inserted a JTAG TAP and IJTAG network into {result.settings.top}:")
+    plain = result.settings.access == "jtag"
+    typer.echo(f"Inserted a JTAG TAP {'(plain JTAG, no IJTAG network)' if plain else 'and IJTAG network'} "
+               f"into {result.settings.top}:")
     for branch, ctrls in result.settings.branches:
-        typer.echo(f"  branch {branch}: {', '.join(ctrls)}")
+        opcode = f" (instruction {branch.upper()}, {result.tap['instructions'][branch.upper()]})" if plain else ""
+        typer.echo(f"  {'register' if plain else 'branch'} {branch}: {', '.join(ctrls)}{opcode}")
     for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
                         ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
                         ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):
-        typer.echo(f"  {label + ':':<13}{path}")
-    typer.echo(f"  {'IDCODE:':<13}{result.tap['idcode']}"
-               + (" (warptap placeholder: set idcode: in jtag.yml)" if result.tap["idcode_is_placeholder"] else ""))
+        if path is not None:
+            typer.echo(f"  {label + ':':<13}{path}")
+    if plain:
+        typer.echo(f"  {'ICL, PDL:':<13}none (plain JTAG has no IJTAG network)")
+    if result.tap["idcode"] is None:
+        typer.echo(f"  {'IDCODE:':<13}none (idcode: off)")
+    else:
+        typer.echo(f"  {'IDCODE:':<13}{result.tap['idcode']}"
+                   + (" (warptap placeholder: set idcode: in jtag.yml)" if result.tap["idcode_is_placeholder"] else ""))
     if result.settings.tck_max_freq_mhz is None:
         typer.echo(f"  {'TCK max:':<13}10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)")
     typer.echo("")
@@ -1186,7 +1196,8 @@ def patterns_cmd(
         typer.echo(f"  schedule {n}: {', '.join(groups[n])}")
     for label, path in (("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
                         ("Testbench", result.files.testbench)):
-        typer.echo(f"  {label + ':':<11}{path}")
+        if path is not None:
+            typer.echo(f"  {label + ':':<11}{path}")
 
 
 def _load_failure_rates(path: Path) -> object:

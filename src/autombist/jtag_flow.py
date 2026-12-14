@@ -29,8 +29,9 @@ import yaml
 
 CHIP_FORMAT = "autombist-chip"
 CHIP_SCHEMA = 1
-_JTAG_KEYS = ("build", "top", "sources", "idcode", "tck_max_freq_mhz", "clk_period_ns", "access_instruction",
-              "network")
+_JTAG_KEYS = ("build", "top", "sources", "access", "idcode", "tck_max_freq_mhz", "clk_period_ns",
+              "access_instruction", "network")
+ACCESS_MODES = ("ijtag", "jtag")
 _TEST_KEYS = ("test", "schedule", "background", "pause_cycles")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -50,6 +51,8 @@ class JtagSettings:
     tck_max_freq_mhz: float | None = None
     clk_period_ns: float | None = None
     access_instruction: str = "ijtag-access"
+    access: str = "ijtag"               # jtag.yml access: ijtag (SIB network) or jtag (one instruction per branch)
+    has_idcode: bool = True             # jtag.yml idcode: off leaves the IDCODE register out
     design_top: str | None = None       # jtag.yml top: insert into this module instead
     design_sources: list[Path] = field(default_factory=list)  # jtag.yml sources: its files
 
@@ -72,10 +75,11 @@ class JtagSettings:
             "build": _rel(self.build_path, base),
             "top": self.design_top,
             "sources": [_rel(p, base) for p in self.design_sources] or None,
-            "idcode": self.idcode,
+            "access": self.access,
+            "idcode": self.idcode if self.has_idcode else False,
             "tck_max_freq_mhz": self.tck_max_freq_mhz,
             "clk_period_ns": self.clk_period_ns,
-            "access_instruction": self.access_instruction,
+            "access_instruction": self.access_instruction if self.access == "ijtag" else None,
             "network": [{"branch": b, "controllers": c} for b, c in self.branches],
         }
 
@@ -153,10 +157,24 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
     missing = [n for n in names if n not in placed]
     if missing:
         raise JtagFlowError(f"{where}: no branch holds {', '.join(missing)}; every controller needs one")
-    access = str(data.get("access_instruction", "ijtag-access"))
+    mode = data.get("access", "ijtag")
+    if mode not in ACCESS_MODES:
+        raise JtagFlowError(f"{where}: access must be ijtag (an IJTAG network: a SIB per branch) or jtag (plain "
+                            f"JTAG: one instruction per branch, smaller), got {mode!r}")
+    if mode == "jtag" and data.get("access_instruction") is not None:
+        raise JtagFlowError(f"{where}: access_instruction is for access: ijtag; with access: jtag each branch "
+                            "has an instruction of its own")
+    access = str(data.get("access_instruction") or "ijtag-access")
     if access not in ACCESS_INSTRUCTIONS:
         raise JtagFlowError(f"{where}: access_instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}")
-    settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access)
+    if mode == "jtag" and len(branches) > 12:
+        raise JtagFlowError(f"{where}: access: jtag has 12 free instructions, one per branch, and the network has "
+                            f"{len(branches)} branches: put several controllers in one branch (controllers: [...])")
+    settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access,
+                            access=mode)
+    if data.get("idcode") is False:  # idcode: off (YAML reads off/false as False)
+        settings.has_idcode = False
+        data = {k: v for k, v in data.items() if k != "idcode"}
     top, sources = data.get("top"), data.get("sources")
     if (top is None) != (sources is None):
         raise JtagFlowError(f"{where}: top: and sources: go together -- the module to insert into, and every "
@@ -177,7 +195,8 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
             continue
         if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
                 or value <= 0 or (kind is int and not isinstance(value, int))):
-            raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'finite number'}")
+            raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'finite number'}"
+                                + (", or off for no IDCODE register" if key == "idcode" else ""))
         setattr(settings, key, value)
     return settings
 
@@ -212,9 +231,14 @@ class Inserted:
     verilog: str
     graph: Any
     root: Any
-    icl: str
+    icl: str | None  # None for plain JTAG
     bsdl: str
     tap: dict[str, Any]
+    tdr: Any = None  # warptap's TdrAccess, for plain JTAG
+
+    def register_of(self) -> dict[str, str]:
+        """Each instrument and the data register (branch) holding it, for plain JTAG."""
+        return {i.name: r.name for r in self.tdr.registers for i in r.instruments}
 
 
 def insert(settings: JtagSettings) -> Inserted:
@@ -234,16 +258,40 @@ def insert(settings: JtagSettings) -> Inserted:
             kwargs = test_access_kwargs_from_config(settings.snapshot(ctrl))
             ports += controller_ports(f"{ctrl}_", **kwargs)
         branches.append((branch, ports))
+    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
+    if settings.access == "jtag":
+        return _insert_plain_jtag(settings, branches, tck_hz)
     verilog, graph, root = insert_test_access_network(
         _sources(settings), settings.top, branches, idcode_value=settings.idcode,
-        access_instruction=settings.access_instruction,
+        access_instruction=settings.access_instruction, has_idcode=settings.has_idcode,
     )
-    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=settings.idcode,
-                                           access_instruction=settings.access_instruction)
+                                           access_instruction=settings.access_instruction,
+                                           has_idcode=settings.has_idcode)
     tap = tap_facts(idcode_value=settings.idcode, description=description,
-                    access_instruction=settings.access_instruction)
+                    access_instruction=settings.access_instruction, has_idcode=settings.has_idcode)
+    tap["access"] = "ijtag"
     return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
+
+
+def _insert_plain_jtag(settings: JtagSettings, branches: list[tuple[str, list[Any]]], tck_hz: float) -> Inserted:
+    """access: jtag: one data register per branch, each behind its own instruction."""
+    from autombist.testaccess import describe_tdr_tap, insert_tdr_network_access
+
+    verilog, access = insert_tdr_network_access(
+        _sources(settings), settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
+    )
+    bsdl, entity = describe_tdr_tap(access, settings.top, tck_max_freq_hz=tck_hz)
+    tap = {
+        "access": "jtag",
+        "idcode": f"0x{access.idcode_value:08X}" if access.has_idcode else None,
+        "idcode_is_placeholder": access.has_idcode and settings.idcode is None,
+        "instruction_length": access.ir_width,
+        "instructions": {r.name.upper(): format(r.opcode, f"0{access.ir_width}b") for r in access.registers},
+        "bsdl_entity": entity,
+        "tck_max_freq_hz": tck_hz,
+    }
+    return Inserted(settings, verilog, None, None, None, bsdl, tap, access)
 
 
 @dataclass
@@ -311,6 +359,17 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     top = settings.top
     steps = schedule_steps(_runs_for(settings, runs))
+    if inserted.tdr is not None:
+        from autombist.testaccess import fresh_tdr_access
+
+        return render_jtag_bist(
+            out, top=top, graph=None, root=None, wrapped_verilog=inserted.verilog,
+            wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
+            icl_file=None, access=None, bsdl_file=f"{top}_test_access.bsd",
+            stil=StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS),
+            steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
+            tdr=fresh_tdr_access(inserted.tdr), register_of=inserted.register_of(),
+        )
     return render_jtag_bist(
         out, top=top, graph=inserted.graph, root=inserted.root, wrapped_verilog=inserted.verilog,
         wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
@@ -329,7 +388,7 @@ def _sha(text: str) -> str:
 class JtagOutput:
     out: Path
     verilog: Path
-    icl: Path
+    icl: Path | None  # None for plain JTAG
     bsdl: Path
     chip: Path
     test: Path
@@ -373,10 +432,15 @@ def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
     out.mkdir(parents=True, exist_ok=True)
     top = settings.top
     verilog = out / f"{top}_test_access.v"
-    icl = out / f"{top}_test_access.icl"
+    icl: Path | None = out / f"{top}_test_access.icl"
     bsdl = out / f"{top}_test_access.bsd"
     verilog.write_text(inserted.verilog, encoding="utf-8")
-    icl.write_text(inserted.icl, encoding="utf-8")
+    if inserted.icl is not None:
+        icl.write_text(inserted.icl, encoding="utf-8")
+    else:  # plain JTAG: no ICL or PDL; remove any an earlier access: ijtag run left
+        for stale in (icl, out / f"{top}_run_mbist.pdl"):
+            stale.unlink(missing_ok=True)
+        icl = None
     bsdl.write_text(inserted.bsdl, encoding="utf-8")
     files = write_jtag_bist(rendered)
     chip = out / "chip.json"
@@ -387,7 +451,7 @@ def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
         "jtag": settings.as_record(out),
         "files": {
             kind: {"path": path.name, "sha256": _sha(path.read_text(encoding="utf-8"))}
-            for kind, path in (("verilog", verilog), ("icl", icl), ("bsdl", bsdl))
+            for kind, path in (("verilog", verilog), ("icl", icl), ("bsdl", bsdl)) if path is not None
         },
         "tap": inserted.tap,
         "controllers": [
@@ -480,6 +544,10 @@ def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
     settings = settings_from_data(chip["jtag"], chip_path.parent, f"{chip_path}: jtag")
     inserted = insert(settings)
     for kind, text in (("verilog", inserted.verilog), ("icl", inserted.icl), ("bsdl", inserted.bsdl)):
+        if (text is None) != (kind not in chip["files"]):
+            raise JtagFlowError(f"chip.json's files do not match its access: {settings.access}: is it the one add_jtag wrote?")
+        if text is None:
+            continue
         if _sha(text) != chip["files"][kind]["sha256"]:
             raise JtagFlowError(
                 f"the {kind} rebuilt from {settings.build_path.parent} is not the recorded "

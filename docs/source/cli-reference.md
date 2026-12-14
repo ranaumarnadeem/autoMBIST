@@ -382,9 +382,13 @@ autombist add_jtag JTAG_YML [--out PATH]
 
 `jtag.yml` keys: `build` (the `build.json` it was written for), `network`
 (a list of `branch:` entries, each with an optional `controllers:` list; every
-controller in exactly one branch), and optionally `idcode`,
+controller in exactly one branch), and optionally `access` (`ijtag`, the
+default, or `jtag`: plain JTAG, one instruction and data register per branch,
+no ICL or PDL; see [test access](test-access.md#plain-jtag-for-small-chips)),
+`idcode` (a 32-bit value, or `off` for no IDCODE register),
 `tck_max_freq_mhz` (default 10), `clk_period_ns` (the STIL's clock period,
-default 100) and `access_instruction` (`ijtag-access` or `extest`).
+default 100) and `access_instruction` (`ijtag-access` or `extest`; `access:
+ijtag` only).
 
 To insert into your own design instead of the generated MBIST top, for
 example your chip top or a synthesized netlist, give `top` (its module name)

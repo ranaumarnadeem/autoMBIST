@@ -17,8 +17,9 @@ and what each output holds.
 
 ## Requirements
 
-- warptap 0.0.7 or later. The Nix package (`nix run`) and the dev shell build the
-  release `flake.lock` pins. An older warptap is refused with the version it
+- warptap 0.0.7 or later, and 0.0.9 or later for `access: jtag` and
+  `idcode: off`. The Nix package (`nix run`) and the dev shell build the
+  release `flake.lock` pins (0.0.9). An older warptap is refused with the version it
   needs; `autombist doctor` prints the installed one.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
   shell provide them.
@@ -165,8 +166,55 @@ vectors, STIL, BSDL and ICL `AccessLink` all name the chosen instruction, and
 `chip.json` records it, so `patterns` keeps it. The synchronizer and the
 chip-reset clear stay on with either choice.
 
-`add_jtag` always inserts an IJTAG network. Plain JTAG test data registers
-without IJTAG, for a small chip, are not available yet.
+## Plain JTAG for small chips
+
+An IJTAG network costs a SIB per port and per branch, and the TAP's 32-bit
+IDCODE register is most of the TAP. On a chip short of area, such as a Tiny
+Tapeout or Wafer.space design, set in `jtag.yml`:
+
+```yaml
+build: build.json
+access: jtag      # one instruction and data register per branch, no SIBs
+idcode: off       # no IDCODE register (either access)
+```
+
+With `access: jtag`, each branch gets a JTAG instruction of its own, named
+after the branch in capitals (`MBIST1`), at the lowest free opcodes from
+`0011`. That instruction puts the branch's controllers' test bits straight
+between TDI and TDO as one data register. There are 12 free opcodes, so 12
+branches at most; put several controllers in one branch to need fewer. EXTEST,
+SAMPLE and PRELOAD select BYPASS, as with `IJTAG_ACCESS`. The status
+synchronizers and the chip-reset clear are the same as in the IJTAG network.
+`access_instruction` does not apply.
+
+`idcode: off` leaves the IDCODE register out: the TAP resets to BYPASS and
+the BSDL declares no IDCODE. It works with either access.
+
+Area added to one memory on a fixed March C controller (4-bit address, 8-bit
+data), in Yosys `synth` cells for the whole design:
+
+| | Cells | Flip-flops |
+|---|---|---|
+| No JTAG | 206 | 20 |
+| IJTAG with IDCODE (the default) | 479 | 88 |
+| IJTAG, `idcode: off` | 393 | 54 |
+| `access: jtag` with IDCODE | 435 | 79 |
+| `access: jtag`, `idcode: off` | 355 | 47 |
+
+So plain JTAG without IDCODE adds 149 cells where the default adds 273. A
+programmable controller adds a control bit for every bit of its program
+registers, and those bits outweigh what either choice saves. On the
+two-controller design the tests use (a controller with `fits: [march-ss]` on
+three memories, 127 control bits, and a two-port memory on its own), JTAG added
+1,830 cells by default and 1,618 with `access: jtag` and `idcode: off`.
+
+`add_jtag` writes no ICL or PDL with `access: jtag`: IEEE 1687 reaches
+instruments through one network instruction, not one per register. It writes
+the netlist, the BSDL (each instruction with its register and length), the
+vectors, the JTAG testbench, the STIL and `chip.json`, and `patterns` works the
+same way. The vectors load a controller's instruction, then write or read its
+register. Every scan of a register writes all of its control bits, so the
+vectors shift each control bit's last value back in, reads included.
 
 ## Outputs
 
@@ -317,7 +365,7 @@ Two values the RTL cannot supply are set in `jtag.yml`:
 
 | Key | Default | Used in |
 |---|---|---|
-| `idcode` | warptap's placeholder `0x1A5A5003` | the inserted TAP, the BSDL, `chip.json` |
+| `idcode` | warptap's placeholder `0x1A5A5003`; `off` for none | the inserted TAP, the BSDL, `chip.json` |
 | `tck_max_freq_mhz` | 10 | the BSDL's TCK limit, the STIL's TCK period, `chip.json` |
 
 The placeholder IDCODE is not a registered manufacturer ID; ship your own. An
@@ -364,4 +412,4 @@ tools:
 - The IDCODE and the TCK limit are placeholders until you set them.
 - The network has one level of branches, and every controller runs on the one
   `clk` of the MBIST top.
-- Plain JTAG without IJTAG is not available yet.
+- `access: jtag` has 12 instructions free, so 12 branches at most.

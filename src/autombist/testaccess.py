@@ -407,6 +407,7 @@ def insert_test_access_network(
     chip_reset: str | None = CHIP_RESET,
     access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
     yosys_command: str | None = None,
+    has_idcode: bool = True,
 ) -> tuple[str, Any, Any]:
     """Like :func:`wrap_test_access`, for an MBIST top with several controllers:
     each ``(branch, ports)`` becomes one SIB gating a sub-network of those
@@ -426,16 +427,103 @@ def insert_test_access_network(
         for name, ports in branches
     ]
     return _insert(sources, top_module, specs, names, idcode_value=idcode_value, chip_reset=chip_reset,
-                   access=access, yosys_command=yosys_command)
+                   access=access, yosys_command=yosys_command, has_idcode=has_idcode)
+
+
+#: The oldest warptap with plain JTAG data registers and an optional IDCODE.
+MIN_WARPTAP_PLAIN_JTAG = (0, 0, 9)
+_NO_PLAIN_JTAG_SUPPORT = (
+    "the installed warptap has no plain JTAG data registers or optional IDCODE (access: jtag, "
+    "idcode: off) -- it needs warptap 0.0.9 or later, like the one the Nix dev shell pins"
+)
+
+
+def insert_tdr_network_access(
+    sources: list[Path | str],
+    top_module: str,
+    registers: Sequence[tuple[str, Sequence[TestAccessPort]]],
+    *,
+    idcode_value: int | None = None,
+    has_idcode: bool = True,
+    capture_sync: bool = True,
+    chip_reset: str | None = CHIP_RESET,
+    yosys_command: str | None = None,
+) -> tuple[str, Any]:
+    """Plain JTAG for an MBIST top (``access: jtag``): a TAP with one data register per
+    ``(name, ports)``, each behind an instruction of its own, and no IJTAG network.
+    Returns the inserted Verilog and warptap's ``TdrAccess``. A WRITE bit commits only
+    while its register's instruction is loaded. Raises ValueError for registers warptap
+    can't build (more than 12, a name BSDL can't use) or a failed insertion."""
+    _require_warptap()
+    try:
+        from warptap.tdr_access import TdrAccessError, TdrSpec, insert_tdr_access
+    except ImportError as exc:
+        raise TestAccessUnavailable(_NO_PLAIN_JTAG_SUPPORT) from exc
+    if idcode_value is not None:
+        _check_idcode(idcode_value)
+    names = [p.name for _, ports in registers for p in ports]
+    if len(set(names)) != len(names):
+        raise ValueError("two registers hold a port of the same name; give each controller its own prefix")
+    specs = [TdrSpec(name, tuple(build_instrument_specs(list(ports), capture_sync=capture_sync)))
+             for name, ports in registers]
+    extra: dict[str, Any] = {"has_idcode": has_idcode}
+    if idcode_value is not None:
+        extra["idcode_value"] = idcode_value
+    if chip_reset is not None:
+        extra["chip_reset"] = chip_reset
+    try:
+        return insert_tdr_access(sources, top_module, specs, yosys_command=yosys_command, use_sv=True, **extra)
+    except TdrAccessError as exc:
+        raise ValueError(f"plain JTAG: {exc}") from exc
+    except (IndexError, KeyError, WarptapError) as exc:
+        raise ValueError(
+            f"warptap insertion failed ({type(exc).__name__}: {exc}) while wrapping {names} -- a port "
+            "name or width doesn't match the ingested netlist"
+        ) from exc
+
+
+def fresh_tdr_access(access: Any) -> Any:
+    """A new ``TdrAccess`` like ``access`` with nothing written yet: its ops remember
+    each WRITE bit's last value, so every pattern starts from one of these."""
+    from warptap.tdr_access import plan_tdr_access
+
+    return plan_tdr_access(access.specs, has_idcode=access.has_idcode, idcode_value=access.idcode_value)
+
+
+def describe_tdr_tap(
+    access: Any, top: str, *, tck_max_freq_hz: float | None = None,
+) -> tuple[str, str]:
+    """``(bsdl, entity)`` for a plain-JTAG TAP (:func:`insert_tdr_network_access`): each
+    register's instruction and its register are declared. No ICL: IEEE 1687 reaches
+    instruments through one network instruction."""
+    from warptap.bsdl_emit import BsdlEmitError, to_bsdl
+
+    if tck_max_freq_hz is None:
+        tck_max_freq_hz = DEFAULT_TCK_MAX_FREQ_HZ
+    if (isinstance(tck_max_freq_hz, bool) or not isinstance(tck_max_freq_hz, (int, float))
+            or not math.isfinite(tck_max_freq_hz) or tck_max_freq_hz <= 0):
+        raise ValueError(f"the TCK's maximum frequency must be a finite number > 0 Hz, got {tck_max_freq_hz!r}")
+    failure: Exception | None = None
+    for entity in bsdl_entity_candidates(top):
+        try:
+            bsdl = to_bsdl(entity, tck_max_freq_hz=float(tck_max_freq_hz), idcode_value=access.idcode_value,
+                           has_idcode=access.has_idcode, tdr=access)
+        except BsdlEmitError as exc:
+            failure = exc
+            continue
+        return bsdl, entity
+    raise ValueError(f"no BSDL entity name works for module {top!r}: {failure}")
 
 
 def _insert(sources: list[Path | str], top_module: str, specs: list[Any], names: list[str], *,
             idcode_value: int | None, chip_reset: str | None, access: NetworkAccess,
-            yosys_command: str | None) -> tuple[str, Any, Any]:
+            yosys_command: str | None, has_idcode: bool = True) -> tuple[str, Any, Any]:
     # Only what was asked for, so an older warptap fails on the option it lacks, by name.
     extra: dict[str, Any] = {}
     if idcode_value is not None:
         extra["idcode_value"] = idcode_value
+    if not has_idcode:
+        extra["has_idcode"] = False
     if chip_reset is not None:
         extra["chip_reset"] = chip_reset
     # Always passed: warptap's own default is IJTAG_ACCESS, so EXTEST has to say None.
@@ -508,6 +596,8 @@ def _missing_feature(exc: TypeError, asked: Mapping[str, Any]) -> TestAccessUnav
     lacking = [name for name in asked if name in str(exc)]
     if not lacking:
         return None
+    if "has_idcode" in lacking:
+        return TestAccessUnavailable(_NO_PLAIN_JTAG_SUPPORT)
     if lacking == ["idcode_value"]:
         return TestAccessUnavailable(_NO_IDCODE_SUPPORT)
     return TestAccessUnavailable(_NO_HARDENING_SUPPORT)
@@ -561,6 +651,7 @@ def describe_test_access_tap(
     tck_max_freq_hz: float = DEFAULT_TCK_MAX_FREQ_HZ,
     idcode_value: int | None = None,
     access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
+    has_idcode: bool = True,
 ) -> TapDescription:
     """Render the ICL (with its AccessLink) and BSDL for the network ``wrap_test_access``
     inserted. Pass the same ``idcode_value`` and ``access_instruction`` given to
@@ -587,6 +678,8 @@ def describe_test_access_tap(
         raise TestAccessUnavailable(_NO_BSDL_SUPPORT) from exc
 
     extra: dict[str, Any] = {} if idcode_value is None else {"idcode_value": idcode_value}
+    if not has_idcode:
+        extra["has_idcode"] = False
     # Both stated either way: warptap's defaults are the dedicated instruction.
     extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
     icl_extra: dict[str, Any] = {"ijtag_access": access.dedicated}
@@ -613,6 +706,7 @@ def tap_facts(
     idcode_value: int | None = None,
     description: TapDescription | None = None,
     access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
+    has_idcode: bool = True,
 ) -> dict[str, Any]:
     """The TAP facts a consumer of the manifest needs, from warptap's own constants: the
     IDCODE the hardware holds after reset, the instruction register's length and the
@@ -625,8 +719,8 @@ def tap_facts(
     access = network_access(access_instruction)
     idcode = IDCODE_VALUE if idcode_value is None else idcode_value
     facts: dict[str, Any] = {
-        "idcode": f"0x{idcode:08X}",
-        "idcode_is_placeholder": idcode == IDCODE_VALUE,
+        "idcode": f"0x{idcode:08X}" if has_idcode else None,
+        "idcode_is_placeholder": has_idcode and idcode == IDCODE_VALUE,
         "instruction_length": access.ir_width,
         "network_access_instruction": access.instruction,
         "network_access_opcode": access.opcode_bits,
