@@ -31,24 +31,38 @@ afterward. Both pass.
 ```bash
 # 1. Generate each self-repair wrapper (same shape as flow/multimem/mbist/,
 #    new algo):
-autombist generate --algo march-x --out gen_x --config - <<'YAML'
-memory_name: "sram_wrap_x"
-wrapper_module_name: "selfrepair_x"
-addr_width: 8
-data_width: 32
-we_active_low: true
-read_latency: 0
-ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
-# sky130_sram_32b256w is column-muxed, 4 words per row (`ram-synth` prints it).
-redundancy: {num_spare_rows: 1, num_spare_cols: 0, words_per_row: 4, onchip_selfrepair: true}
+#    The wrapper module is <name>_<controller>: selfrepair_x.
+cat > x.yml <<'YAML'
+name: selfrepair
+memories:
+  ram:
+    module: sram_wrap_x        # the real-macro adapter in this directory
+    addr_width: 8
+    data_width: 32
+    we_active_low: true
+    read_latency: 0
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+controllers:
+  x:
+    memories: [ram]
+    test: march-x
+    # sky130_sram_32b256w is column-muxed, 4 words per row (`ram-synth` prints it).
+    repair: {num_spare_rows: 1, words_per_row: 4, onchip_selfrepair: true}
 YAML
+autombist generate x.yml --out gen_x
+# -> gen_x/controllers/x/sram_wrap_x/
 
 # 2. Harden (edit flow/newalgo/harden_x.yml's paths to your generated
 #    wrapper + units-normalized macro, same as flow/multimem/mbist/harden.yml):
 autombist harden --config flow/newalgo/harden_x.yml --run
 ```
 
-Same for `harden_mp.yml` / MATS+ / `sky130_sram_32b512w`.
+Same for `harden_mp.yml`: an `mp.yml` with memory `module: sram_wrap_mp`,
+`addr_width: 9`, controller `mp` with `test: mats-plus` (macro
+`sky130_sram_32b512w`), generated with `--out gen_mp`. For `harden_mp_col.yml`,
+an `mpc.yml` that also has `spare_wen: spare_wen0` in the ports and
+`num_spare_cols: 1, onchip_col_repair: true` in `repair`, generated with
+`--out gen_mpc`.
 
 ## selfrepair_x with physical-row repair (hardened 2026-11-19)
 
@@ -219,19 +233,28 @@ scripts/synthesize_sram.sh --tech sky130 --word-size 32 --num-words 256 \
 autombist fix-lef-units input/sky130_sram_1r1w_32b256w/sky130_sram_1r1w_32b256w.lef
 
 # 2. Generate the self-repair wrapper:
-autombist generate --algo march-1r1w --out gen_1r1w --config - <<'YAML'
-memory_name: "sram_wrap_1r1w"
-wrapper_module_name: "selfrepair_1r1w"
-addr_width: 8
-data_width: 32
-we_active_low: true
-read_latency: 0
-ports:
-  rport: {type: r, clk: clkA, addr: addrA, dout: doutA, csb: csbA}
-  wport: {type: w, clk: clkB, addr: addrB, din: dinB, csb: csbB, we: webB}
-# sky130_sram_1r1w_32b256w is column-muxed, 2 words per row (its datasheet.info).
-redundancy: {num_spare_rows: 2, num_spare_cols: 0, words_per_row: 2, onchip_selfrepair: true}
+#    A controller name can't start with a digit, so the wrapper is now
+#    selfrepair_r1w (it was selfrepair_1r1w when this was hardened).
+cat > r1w.yml <<'YAML'
+name: selfrepair
+memories:
+  ram:
+    module: sram_wrap_1r1w
+    addr_width: 8
+    data_width: 32
+    we_active_low: true
+    read_latency: 0
+    ports:
+      rport: {type: r, clk: clkA, addr: addrA, dout: doutA, csb: csbA}
+      wport: {type: w, clk: clkB, addr: addrB, din: dinB, csb: csbB, we: webB}
+controllers:
+  r1w:
+    memories: [ram]
+    test: march-1r1w
+    # sky130_sram_1r1w_32b256w is column-muxed, 2 words per row (its datasheet.info).
+    repair: {num_spare_rows: 2, words_per_row: 2, onchip_selfrepair: true}
 YAML
+autombist generate r1w.yml --out gen_1r1w
 
 # 3. Harden (flow/newalgo/sram_wrap_1r1w.sv is the real-macro adapter):
 autombist harden --config flow/newalgo/harden_1r1w.yml --run

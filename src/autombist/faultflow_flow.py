@@ -132,7 +132,7 @@ def memory_instances(config: dict[str, Any]) -> list[str]:
 def grading_manifest(config: dict[str, Any], module_outdir: Path) -> dict[str, Any]:
     """The instance manifest FaultFlow synthesizes the bundle's design from.
 
-    The same manifest `generate --emit-manifest` writes, rebuilt from the
+    The same manifest `generate` writes, rebuilt from the
     current config snapshot so it can never be stale, but with every source
     path absolute: the bundle keeps its own copy and leaves the output
     directory's manifest.json (owned by generate) alone.

@@ -658,7 +658,7 @@ def render_jtag_bist(
             data_files=(vec.name,),
         )
         return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path), texts)
-    # Wrapped from the memory's blackbox stub (wrap-test-access --manifest), the
+    # Wrapped from the memory's blackbox stub (add_jtag's default), the
     # netlist has no memory module and needs the model; wrapped from sources
     # that included the model, it already has it. With no config to name the
     # memory, the model is left optional.
@@ -666,7 +666,7 @@ def render_jtag_bist(
         rf"^module\s+\\?{re.escape(memory_name)}\b", wrapped_verilog, re.MULTILINE
     ) is not None
     # `generate` writes a behavioral model of the memory into tb/ next to the output
-    # directory this runs from (wrap-test-access --manifest); use it when no model is
+    # directory this runs from; use it when no model is
     # given, so this script runs bare like tb/run_tb.sh does.
     default_model = None
     if not model_inside and memory_name is not None:

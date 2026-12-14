@@ -38,22 +38,30 @@ A single broadcast `self_repair_start` runs all three; the top reports aggregate
 ## Reproduce
 
 ```bash
-# 1. Generate a self-repair wrapper per memory (repeat for b:9/32, c:10/8):
-cat > a.yml <<'YAML'
-memory_name: "sram_wrap_a"
-wrapper_module_name: "selfrepair_a"
-addr_width: 8
-data_width: 32
-we_active_low: true
-read_latency: 0          # REQUIRED for the real OpenRAM macro (see caveats below);
-                         # the default of 1 is for this project's toy fixtures and
-                         # would make self-repair phantom-fail on the real macro.
-ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
-# words_per_row: the macro's column-mux factor (4 for the 32-bit macros, 16 for
-# sky130_sram_8b1024w; `ram-synth` prints it), so a spare replaces a whole row.
-redundancy: {num_spare_rows: 1, num_spare_cols: 0, words_per_row: 4, onchip_selfrepair: true}
+# 1. Generate one self-repair controller per memory. Each memory is named by
+#    its adapter module (sram_wrap_a/b/c, in this directory), and the wrappers
+#    come out as <name>_<controller>: selfrepair_a, selfrepair_b, selfrepair_c.
+cat > mbist.yml <<'YAML'
+name: selfrepair
+memories:
+  # read_latency: 0 is REQUIRED for the real OpenRAM macro (see caveats below);
+  # the default of 1 makes self-repair phantom-fail on it.
+  a: {module: sram_wrap_a, addr_width: 8, data_width: 32, we_active_low: true, read_latency: 0,
+      ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}
+  b: {module: sram_wrap_b, addr_width: 9, data_width: 32, we_active_low: true, read_latency: 0,
+      ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}
+  c: {module: sram_wrap_c, addr_width: 10, data_width: 8, we_active_low: true, read_latency: 0,
+      ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}
+controllers:
+  # words_per_row: the macro's column-mux factor (4 for the 32-bit macros, 16
+  # for sky130_sram_8b1024w; `ram-synth` prints it), so a spare replaces a
+  # whole physical row.
+  a: {memories: [a], test: march-c, repair: {num_spare_rows: 1, words_per_row: 4, onchip_selfrepair: true}}
+  b: {memories: [b], test: march-c, repair: {num_spare_rows: 1, words_per_row: 4, onchip_selfrepair: true}}
+  c: {memories: [c], test: march-c, repair: {num_spare_rows: 1, words_per_row: 16, onchip_selfrepair: true}}
 YAML
-autombist generate --algo march-c --out gen_a --config a.yml
+autombist generate mbist.yml --out gen
+# -> gen/controllers/<a|b|c>/sram_wrap_<a|b|c>/sram_wrap_<a|b|c>_mbist.v
 
 # 2. Harden the assembled top with the proven macro recipe (dogfoods the CLI;
 #    edit flow/multimem/mbist/harden.yml paths to your generated wrappers/macros):
