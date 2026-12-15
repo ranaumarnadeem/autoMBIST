@@ -469,7 +469,7 @@ def run_simulation(
         build = next(i for i, part in enumerate(command) if part.startswith("SIM_BUILD="))
         command[build] += "_p"
     # The test runs once per data background; the march log's timeout scales with it.
-    runs = len(config.get("backgrounds") or [0])
+    runs = len(config.get("data_backgrounds") or [0])
     if runs > 1:
         command.insert(command.index("sim"), f"BACKGROUNDS={runs}")
     # Caller-supplied Make overrides (e.g. COCOTB_TEST_MODULES / REPAIR_PHASE for

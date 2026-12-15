@@ -412,8 +412,8 @@ def _test_note(config: dict[str, Any], data_width: int) -> str:
     """What the report adds to a controller's test name."""
     if config.get("programmable"):
         return " (programmable)"
-    if config.get("backgrounds") is not None:
-        return f" ({len(parse_backgrounds(config['backgrounds'], data_width))} data backgrounds)"
+    if config.get("data_backgrounds") is not None:
+        return f" ({len(parse_backgrounds(config['data_backgrounds'], data_width))} data backgrounds)"
     return ""
 
 

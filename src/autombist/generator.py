@@ -42,7 +42,7 @@ OPTIONAL_TOP_KEYS = (
     "tie_pins",
     "reset",
     "fail_ports",
-    "backgrounds",
+    "data_backgrounds",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -1193,20 +1193,20 @@ def load_config(config_path: Path) -> dict[str, Any]:
 
 
 def _validate_backgrounds(loaded: dict[str, Any]) -> None:
-    """``backgrounds: auto`` or a list of words: the whole test runs once under
+    """``data_backgrounds: auto`` or a list of words: the whole test runs once under
     each. Resolved to the list here, so the wrapper, the cycle model and the
     snapshot all read the same words."""
-    if "backgrounds" not in loaded:
+    if "data_backgrounds" not in loaded:
         return
     if loaded.get("programmable"):
         raise ConfigError(
-            "backgrounds is for the fixed controllers; a programmable controller takes its "
+            "data_backgrounds is for the fixed controllers; a programmable controller takes its "
             "background from prog_background with each program"
         )
     try:
-        loaded["backgrounds"] = parse_backgrounds(loaded["backgrounds"], loaded["data_width"])
+        loaded["data_backgrounds"] = parse_backgrounds(loaded["data_backgrounds"], loaded["data_width"])
     except ValueError as exc:
-        raise ConfigError(f"backgrounds {exc}") from None
+        raise ConfigError(f"data_backgrounds {exc}") from None
 
 
 _TIE_LITERAL = re.compile(r"^[1-9][0-9]*'[hdb][0-9a-fA-F_]+$")

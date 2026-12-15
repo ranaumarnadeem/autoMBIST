@@ -1,4 +1,4 @@
-"""``backgrounds:`` on a fixed controller finds shorts between two bits of a word,
+"""``data_backgrounds:`` on a fixed controller finds shorts between two bits of a word,
 which the solid words of the default controller miss.
 
 The memory is the generated behavioral model with a short written into it: the
@@ -140,8 +140,8 @@ def _first_fails(vvp: Path, pair: tuple[int, int], *plusargs: str) -> tuple[int,
 @pytest.mark.parametrize("case", ["march-c", "march-ss", "mats-plus", "checkerboard", "march-1r1w", "march-2rw"])
 def test_backgrounds_find_every_short_that_solid_words_miss(tmp_path: Path, case: str) -> None:
     _, solid = _bench(tmp_path / "solid", case)
-    wrapper, auto = _bench(tmp_path / "auto", case, backgrounds="auto")
-    words = wrapper.snapshot["backgrounds"]
+    wrapper, auto = _bench(tmp_path / "auto", case, data_backgrounds="auto")
+    words = wrapper.snapshot["data_backgrounds"]
     assert words == [0x00, 0x55, 0x33, 0x0F]
     for plusargs in ([], ["+OR"]):
         assert [pair for pair in PAIRS if _first_fails(solid, pair, *plusargs)[0]] == []
@@ -160,7 +160,7 @@ def test_a_fail_in_a_middle_background_is_kept_to_the_end(
 ) -> None:
     """Bits 0 and 2 differ in 0x33 only, the third of four backgrounds: the last
     one passes, and bist_fail must still be 1 with it."""
-    wrapper, vvp = _bench(tmp_path, case, backgrounds="auto", **options)
+    wrapper, vvp = _bench(tmp_path, case, data_backgrounds="auto", **options)
     assert _first_fails(vvp, (0, 2), *plusargs) == (1, {2})
     assert _first_fails(vvp, (0, 0), *plusargs) == (0, set())  # no short
     cycles = int(re.search(r"cycles=(\d+)", run_bench(vvp, *plusargs)).group(1))
@@ -215,7 +215,7 @@ def test_on_chip_self_repair_replaces_a_shorted_word(tmp_path: Path) -> None:
     short takes a spare; with solid words it stays in the memory, unseen."""
     case = CASES["selfrepair-2d-backgrounds"]
     for name, words, rows in (("auto", "auto", "01"), ("solid", [0], "00")):
-        wrapper = generate(tmp_path / name, {**case["config"], "backgrounds": words}, case["generate"])
+        wrapper = generate(tmp_path / name, {**case["config"], "data_backgrounds": words}, case["generate"])
         body = SELFREPAIR.format(max_cycles=4 * bist_cycle_bound(wrapper.snapshot))
         out = run_bench(compile_bench(wrapper, body, _shortable(wrapper)), "+WORD=5", "+A=0", "+B=2")
         assert f"REPAIR done=1 fail=0 rows={rows}" in out and "BIST done=1 fail=0" in out, out
@@ -226,7 +226,7 @@ def test_on_chip_self_repair_replaces_a_shorted_word(tmp_path: Path) -> None:
 ])
 def test_the_fault_injection_build_still_detects_its_faults(tmp_path: Path, case: str, fault_type: str) -> None:
     """``generate --test`` and ``simulate``: the cocotb bench, which pulses start."""
-    wrapper = generate(tmp_path, {**CASES[case]["config"], "backgrounds": "auto"},
+    wrapper = generate(tmp_path, {**CASES[case]["config"], "data_backgrounds": "auto"},
                        {**CASES[case]["generate"], "use_saboteur": True, "faults": 6, "fault_seed": 3,
                         "fault_type": fault_type})
     assert run_simulation(wrapper.directory).returncode == 0
@@ -249,7 +249,7 @@ def test_over_jtag_the_run_loop_covers_every_background(tmp_path: Path) -> None:
         "name": "chip_mbist",
         "memories": {"ram0": {"module": "sram_a", "addr_width": 4, "data_width": 8, "we_active_low": True,
                               "ports": CASES["march-c"]["config"]["ports"]}},
-        "controllers": {"mbist1": {"memories": ["ram0"], "backgrounds": "auto"}},
+        "controllers": {"mbist1": {"memories": ["ram0"], "data_backgrounds": "auto"}},
     }, sort_keys=False))
     out = tmp_path / "out"
     for command in (["generate", str(spec), "--out", str(out)], ["add_jtag", str(out / "jtag.yml")]):

@@ -86,7 +86,7 @@ def march_backgrounds(data_width: int) -> list[int]:
 
 
 def parse_backgrounds(value: object, data_width: int) -> list[int]:
-    """A controller's ``backgrounds:`` as words: ``auto`` is
+    """A controller's ``data_backgrounds:`` as words: ``auto`` is
     :func:`march_backgrounds`, a list is itself. Raises ValueError saying what is
     wrong, for the caller to put the key's place in front."""
     if value == "auto":

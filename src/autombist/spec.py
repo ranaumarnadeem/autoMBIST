@@ -48,7 +48,7 @@ _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "backgrounds")
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -78,7 +78,7 @@ class ControllerSpec:
     programmable: dict[str, Any] | None = None   # the sized block, or None
     repair: dict[str, Any] | None = None
     fail_ports: bool = False                     # each failing read on the wrapper's ports
-    backgrounds: Any = None                      # "auto" or a list of words, as written; None: solid words
+    data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
 
 
 @dataclass(frozen=True)
@@ -371,20 +371,20 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     fail_ports = block.get("fail_ports", False)
     if not isinstance(fail_ports, bool):
         raise SpecError(f"{where}.fail_ports must be true or false, got {fail_ports!r}")
-    backgrounds = block.get("backgrounds")
+    backgrounds = block.get("data_backgrounds")
     if backgrounds is not None:
         if programmable is not None:
             raise SpecError(
-                f"{where}.backgrounds is for the fixed controllers; a programmable one takes its background "
+                f"{where}.data_backgrounds is for the fixed controllers; a programmable one takes its background "
                 "with each test: background: in test.yml"
             )
         try:
             parse_backgrounds(backgrounds, first.data_width)
         except ValueError as exc:
-            raise SpecError(f"{where}.backgrounds {exc}") from None
+            raise SpecError(f"{where}.data_backgrounds {exc}") from None
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
-        fail_ports=fail_ports, backgrounds=backgrounds,
+        fail_ports=fail_ports, data_backgrounds=backgrounds,
     )
 
 
@@ -554,8 +554,8 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         ctrl["programmable"] = sized
     if config.get("fail_ports"):
         ctrl["fail_ports"] = True
-    if config.get("backgrounds") is not None:
-        ctrl["backgrounds"] = copy.deepcopy(config["backgrounds"])
+    if config.get("data_backgrounds") is not None:
+        ctrl["data_backgrounds"] = copy.deepcopy(config["data_backgrounds"])
     data = {
         "name": name,
         "memories": {n: copy.deepcopy(memory) for n in names},  # copies: no YAML anchors
@@ -641,8 +641,8 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["reset"] = spec.reset
         if ctrl.fail_ports:
             config["fail_ports"] = True
-        if ctrl.backgrounds is not None:
-            config["backgrounds"] = ctrl.backgrounds
+        if ctrl.data_backgrounds is not None:
+            config["data_backgrounds"] = ctrl.data_backgrounds
         builds.append(ControllerBuild(
             name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
         ))

@@ -135,8 +135,8 @@ def bist_cycles(config: dict[str, Any]) -> int:
     per_address = fixed + reads * _config_count(config, "read_latency", 1)
     test = words * per_address + _TAIL_CYCLES.get(algo, 0)
     reruns = 0
-    if "backgrounds" in config:
-        reruns = len(parse_backgrounds(config["backgrounds"], _config_count(config, "data_width"))) - 1
+    if "data_backgrounds" in config:
+        reruns = len(parse_backgrounds(config["data_backgrounds"], _config_count(config, "data_width"))) - 1
     return memories * (test + _CYCLES_PER_MEMORY + reruns * (test + _CYCLES_PER_RERUN))
 
 

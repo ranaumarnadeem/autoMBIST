@@ -218,7 +218,7 @@ shorted, both always hold the same value, every read is right and the memory
 passes. `checkerboard` has the same gap: it alternates words, not the bits in
 one.
 
-`backgrounds` on a controller repeats the whole test under several data words,
+`data_backgrounds` on a controller repeats the whole test under several data words,
 the backgrounds. Each is XORed into what the controller writes and into what it
 reads back, so two bits that differ in a background hold different values
 through that run, and a short between them fails:
@@ -228,7 +228,7 @@ controllers:
   mbist1:
     memories: [ram0]
     test: march-c
-    backgrounds: auto                  # derived from data_width
+    data_backgrounds: auto             # derived from data_width
 ```
 
 | Value | What runs |
@@ -260,7 +260,7 @@ of different memories can't short, so repeating the narrow memory's words is
 enough: seven 16-bit memories need 5 words of 112 bits, where `auto` would run 8.
 
 A `programmable:` controller takes its background with each program instead
-(`background:` in `test.yml`, {doc}`programmable`), so `backgrounds` is refused
+(`background:` in `test.yml`, {doc}`programmable`), so `data_backgrounds` is refused
 with it.
 
 ## Fault injection

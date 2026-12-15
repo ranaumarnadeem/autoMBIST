@@ -51,7 +51,7 @@ The generated controller is the same hardware; its module name becomes
   and wrong bits on the wrapper's ports (`bist_fail_valid`, `bist_fail_addr`,
   `bist_fail_bitmask`), without on-chip self-repair. A controller with several
   memories has one `bist_fail_valid_<memory>` each. Off by default.
-- `backgrounds:` on a fixed controller in `mbist.yml`: one BIST runs the whole
+- `data_backgrounds:` on a fixed controller in `mbist.yml`: one BIST runs the whole
   test once per data background, so it finds shorts between two bits of a word,
   which the solid words of every fixed test miss. `auto` derives the words from
   `data_width`; a list gives them. With `fail_ports: true` the wrapper also says
