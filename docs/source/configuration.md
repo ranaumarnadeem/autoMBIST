@@ -117,6 +117,7 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `test` | string | `march-1r1w` for an `r` + `w` memory, `march-2rw` for two `rw` ports, else `march-c` | a built-in test: `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`, `march-c-plus` | {doc}`configuring` |
 | `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
 | `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
+| `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask` | [Failing reads](configuring.md#failing-reads-on-the-ports) |
 
 A controller's memories are instantiated in its wrapper as `u_sram` (one
 memory) or `u_mem_<memory>` (several).

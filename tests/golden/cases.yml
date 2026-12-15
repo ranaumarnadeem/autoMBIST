@@ -758,3 +758,44 @@ programmable-2rw-selfrepair-2d:
       onchip_selfrepair: true
       onchip_col_repair: true
     programmable: true
+
+march-1r1w-fail-ports:
+  generate: {algo: march-1r1w}
+  config:
+    memory_name: sram_fp1r1w
+    wrapper_module_name: sram_fp1r1w_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports:
+      rport: {type: r, clk: clk0, addr: addr0, dout: dout0, csb: csb0}
+      wport: {type: w, clk: clk1, addr: addr1, din: din1, csb: csb1, we: web1}
+    fail_ports: true
+
+shared-bus-fail-ports:
+  generate: {algo: march-c}
+  config:
+    topology: shared-bus
+    memory_name: sram_fpbank
+    wrapper_module_name: shared_bus_fp_ctrl
+    memories:
+      - {name: mem_bank0}
+      - {name: mem_bank1}
+      - {name: mem_bank2}
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+    fail_ports: true
+
+selfrepair-row-fail-ports:
+  generate: {algo: march-c}
+  config:
+    memory_name: sram_fpsrow
+    wrapper_module_name: sram_fpsrow_mbist
+    addr_width: 4
+    data_width: 8
+    we_active_low: true
+    ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}
+    redundancy: {num_spare_rows: 2, num_spare_cols: 0, onchip_selfrepair: true}
+    fail_ports: true

@@ -10,6 +10,10 @@ march-1r1w:
   bist_cycles: 281
   cells: 171
   flops: 20
+march-1r1w-fail-ports:
+  bist_cycles: 281
+  cells: 181
+  flops: 20
 march-2rw:
   bist_cycles: 243
   cells: 205
@@ -113,6 +117,11 @@ selfrepair-row:
   cells: 330
   flops: 41
   selfrepair_cycles: 807
+selfrepair-row-fail-ports:
+  bist_cycles: 401
+  cells: 337
+  flops: 41
+  selfrepair_cycles: 807
 selfrepair-row-muxed-retry:
   bist_cycles: 401
   cells: 347
@@ -154,6 +163,10 @@ shared-bus-2rw-tester-2d:
   bist_cycles: 490
   cells: 453
   flops: 27
+shared-bus-fail-ports:
+  bist_cycles: 1209
+  cells: 291
+  flops: 22
 shared-bus-selfrepair-2d:
   bist_cycles: 806
   cells: 1079

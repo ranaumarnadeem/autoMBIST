@@ -543,6 +543,28 @@
 {% endfor %}
 {% endif %}
 {% endmacro %}
+{# fail_ports: the controller's fail stream on the wrapper's ports. Both bodies
+   place it just before u_algo_top, after mem_sel_q. The algo_fail_* nets are
+   the ones on-chip self-repair declares and reads; without it they are
+   declared here. #}
+{% macro fail_port_wiring() %}
+{% if not has_onchip_selfrepair %}
+    logic                  algo_fail_valid;
+    logic [ADDR_WIDTH-1:0] algo_fail_addr;
+{% endif %}
+{% if not has_onchip_col_repair %}
+    logic [DATA_WIDTH-1:0] algo_fail_bitmask;
+{% endif %}
+{% if is_shared_bus %}
+{% for mem in memories %}
+    assign bist_fail_valid_{{ mem.name }} = algo_fail_valid && (mem_sel_q == {{ loop.index0 }});
+{% endfor %}
+{% else %}
+    assign bist_fail_valid   = algo_fail_valid;
+{% endif %}
+    assign bist_fail_addr    = algo_fail_addr;
+    assign bist_fail_bitmask = algo_fail_bitmask;
+{%- endmacro %}
 {# The shared-bus sequencer: one controller run per memory, mem_sel_q = 0..N-1.
    Shared by the single- and multi-port bodies. #}
 {% macro shb_state_decls() %}
@@ -748,6 +770,19 @@ module {{ wrapper_module_name }} #(
   , input  logic [{{ programmable_rtl.pause_bits }}-1:0] prog_pause_cycles
   , output logic bist_pausing
 {% endif %}
+{% if fail_ports %}
+  // Each failing read, live: at a rising clk edge with the fail_valid 1,
+  // bist_fail_addr is its address and bist_fail_bitmask its wrong bits.
+{% if is_shared_bus %}
+{% for mem in memories %}
+  , output logic bist_fail_valid_{{ mem.name }}
+{% endfor %}
+{% else %}
+  , output logic bist_fail_valid
+{% endif %}
+  , output logic [ADDR_WIDTH-1:0] bist_fail_addr
+  , output logic [DATA_WIDTH-1:0] bist_fail_bitmask
+{% endif %}
 );
 
 {% if normalized_ports|length == 1 %}
@@ -926,6 +961,10 @@ module {{ wrapper_module_name }} #(
 {{ shb_sequencer_ff() }}
 {% endif %}
 
+{% if fail_ports %}
+{{ fail_port_wiring() }}
+
+{% endif %}
     {{ algo_top_module }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
@@ -961,11 +1000,11 @@ module {{ wrapper_module_name }} #(
         .bist_done(bist_done),
         .bist_fail(bist_fail),
 {% endif %}
-{% if has_onchip_selfrepair %}
+{% if has_onchip_selfrepair or fail_ports %}
         .bist_fail_valid(algo_fail_valid),
         .bist_fail_addr(algo_fail_addr),
 {% endif %}
-{% if has_onchip_col_repair %}
+{% if has_onchip_col_repair or fail_ports %}
         .bist_fail_bitmask(algo_fail_bitmask),
 {% endif %}
         .sram_clk0(mbist_sram_clk),
@@ -1594,6 +1633,10 @@ module {{ wrapper_module_name }} #(
 {{ shb_sequencer_ff() }}
 
 {% endif %}
+{% if fail_ports %}
+{{ fail_port_wiring() }}
+
+{% endif %}
     {{ algo_top_module }} #(
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH),
@@ -1629,11 +1672,11 @@ module {{ wrapper_module_name }} #(
         .bist_done(bist_done),
         .bist_fail(bist_fail),
 {% endif %}
-{% if has_onchip_selfrepair %}
+{% if has_onchip_selfrepair or fail_ports %}
         .bist_fail_valid(algo_fail_valid),
         .bist_fail_addr(algo_fail_addr),
 {% endif %}
-{% if has_onchip_col_repair %}
+{% if has_onchip_col_repair or fail_ports %}
         .bist_fail_bitmask(algo_fail_bitmask),
 {% endif %}
         {% for pname, pdata in normalized_ports.items() %}

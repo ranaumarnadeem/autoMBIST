@@ -40,6 +40,7 @@ OPTIONAL_TOP_KEYS = (
     "programmable",
     "tie_pins",
     "reset",
+    "fail_ports",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -1179,6 +1180,10 @@ def load_config(config_path: Path) -> dict[str, Any]:
     # filled in, so a config without it keeps its snapshot as it was.
     if loaded.get("reset", "async") not in RESET_STYLES:
         raise ConfigError(f"reset must be one of: {', '.join(RESET_STYLES)}, got {loaded['reset']!r}")
+
+    # Optional, default False: the controller's fail stream as wrapper ports.
+    if not isinstance(loaded.get("fail_ports", False), bool):
+        raise ConfigError("fail_ports must be a boolean")
 
     return loaded
 

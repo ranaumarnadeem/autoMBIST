@@ -47,6 +47,10 @@ The generated controller is the same hardware; its module name becomes
   repair blocks resets on a clock edge, for targets with no asynchronous reset,
   such as the LUT flops of many FPGA fabrics. The default, `async`, generates
   the same RTL as before.
+- `fail_ports: true` on a controller in `mbist.yml`: each failing read's address
+  and wrong bits on the wrapper's ports (`bist_fail_valid`, `bist_fail_addr`,
+  `bist_fail_bitmask`), without on-chip self-repair. A controller with several
+  memories has one `bist_fail_valid_<memory>` each. Off by default.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write

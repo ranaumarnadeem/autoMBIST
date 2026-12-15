@@ -47,7 +47,7 @@ _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair")
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -76,6 +76,7 @@ class ControllerSpec:
     test: str
     programmable: dict[str, Any] | None = None   # the sized block, or None
     repair: dict[str, Any] | None = None
+    fail_ports: bool = False                     # each failing read on the wrapper's ports
 
 
 @dataclass(frozen=True)
@@ -365,8 +366,12 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     if repair is not None:
         repair = dict(_mapping(repair, f"{where}.repair"))
         _check_keys(repair, tuple(sorted(_REDUNDANCY_KEYS)), f"{where}.repair")
+    fail_ports = block.get("fail_ports", False)
+    if not isinstance(fail_ports, bool):
+        raise SpecError(f"{where}.fail_ports must be true or false, got {fail_ports!r}")
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
+        fail_ports=fail_ports,
     )
 
 
@@ -534,6 +539,8 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         if test not in _TWO_PORT_TESTS:
             sized.setdefault("max_ops", 8)
         ctrl["programmable"] = sized
+    if config.get("fail_ports"):
+        ctrl["fail_ports"] = True
     data = {
         "name": name,
         "memories": {n: copy.deepcopy(memory) for n in names},  # copies: no YAML anchors
@@ -617,6 +624,8 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["tie_pins"] = {pin: level for pin, level in mem.tie}
         if spec.reset != "async":
             config["reset"] = spec.reset
+        if ctrl.fail_ports:
+            config["fail_ports"] = True
         builds.append(ControllerBuild(
             name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
         ))

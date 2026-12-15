@@ -257,6 +257,38 @@ several memories gives each memory its own functional port
 ({doc}`shared-bus`). `autombist add_jtag` puts the test ports behind a JTAG
 TAP ({doc}`test-access`).
 
+### Failing reads on the ports
+
+`bist_fail` says that a read was wrong, not which one. `fail_ports: true` on a
+controller brings out every failing read as it happens:
+
+```yaml
+controllers:
+  mbist1:
+    memories: [ram0]
+    fail_ports: true
+```
+
+| Port | Direction | Meaning |
+|---|---|---|
+| `bist_fail_valid` | out | 1 for the one `clk` cycle in which the controller finds a read wrong |
+| `bist_fail_addr` | out | that read's address, `addr_width` bits |
+| `bist_fail_bitmask` | out | one bit per data bit, 1 where the word read was wrong, `data_width` bits |
+
+Sample the three on the rising edge of `clk`; the address and the bits mean
+something only while `bist_fail_valid` is 1. A defective cell is read several
+times in a test, so it is reported several times. A controller with several
+memories has one `bist_fail_valid_<memory>` per memory and shares the address
+and the bits. The ports need no repair logic and work beside every `repair:`
+option and `programmable:`; during an on-chip self-repair they report the reads
+of each of its passes.
+
+They are plain pins of the MBIST top, `<controller>_bist_fail_valid` and so on.
+`add_jtag` and the APB block leave them out, because neither can follow a
+signal that lasts one `clk` cycle. Connect them to your own logic, for example a
+register that keeps the first failure. To read failing addresses over JTAG, use
+the diagnosis log ({doc}`redundancy`).
+
 ## Reset
 
 Every flop of a controller, and of the repair and diagnosis blocks beside it,
