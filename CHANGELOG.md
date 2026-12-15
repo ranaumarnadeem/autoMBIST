@@ -43,6 +43,13 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
+  top, so the chip's own CPU can start a test, load a program and read the
+  result. Every control pin `add_jtag` puts behind JTAG gets a read/write
+  register and every status pin a read-only one; `generate` also writes a C
+  header with each address. The APB registers are ORed with the JTAG ones, and
+  the side not in use is held in reset. One fixed March C controller gains 50
+  cells. See `docs/source/apb-access.md`.
 - Plain JTAG for small chips: `access: jtag` in `jtag.yml` gives each branch a
   JTAG instruction and data register of its own, with no IJTAG network, so no
   SIBs, ICL or PDL. `idcode: off` leaves out the IDCODE register, with either

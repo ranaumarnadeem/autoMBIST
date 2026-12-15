@@ -146,6 +146,7 @@ redundancy
 multi-port-guide
 shared-bus
 test-access
+apb-access
 programmable
 algo-shell-guide
 diagnosis-reports

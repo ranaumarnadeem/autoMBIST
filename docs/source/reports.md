@@ -13,6 +13,7 @@ commands that write them are in {doc}`cli-reference`.
 | `out/controllers/<controller>/spec_config.yml` | The config the spec gave this controller, as the generator read it |
 | `out/faults/<controller>/<module>/` | With `--test`: the same controller built for fault injection |
 | `out/<name>.v` | The MBIST top: one instance `u_<controller>` per controller |
+| `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word |
 | `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
 | `out/build.json` | The record of what was built, which `add_jtag` reads |
 | `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's |

@@ -421,6 +421,9 @@ def _generate_spec(spec: Path, out: Path, faults=None, *, quiet: bool = False):
     if not quiet and not _is_quiet():
         typer.echo(result.report.read_text(encoding="utf-8"))
         typer.echo(f"MBIST top:   {result.top}")
+        if result.apb is not None:
+            typer.echo(f"APB block:   {result.apb}")
+            typer.echo(f"C header:    {result.apb_header}")
         typer.echo(f"JTAG spec:   {result.jtag}")
         typer.echo(f"Report:      {result.report}")
         for name, path in result.fault_dirs.items():

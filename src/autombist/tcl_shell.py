@@ -354,6 +354,9 @@ class TclShell:
         except (SpecError, ConfigError, FileNotFoundError, OSError, ValueError) as exc:
             raise RuntimeError(str(exc)) from exc
         self._puts(f"MBIST top: {result.top}")
+        if result.apb is not None:
+            self._puts(f"APB block: {result.apb}")
+            self._puts(f"C header: {result.apb_header}")
         self._puts(f"JTAG spec: {result.jtag}")
         for path in result.fault_dirs.values():
             self._puts(f"Fault build: {path}")

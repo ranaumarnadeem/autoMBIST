@@ -26,6 +26,7 @@ controllers:
 | `name` | string | `mbist_top` | a Verilog identifier; the MBIST top's module name, and the prefix of every wrapper's module name (`<name>_<controller>`) |
 | `memories` | mapping | required | at least one memory; each key is a Verilog identifier, see [memories](#memories) |
 | `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
+| `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
 
 Rules for the whole file:
 
