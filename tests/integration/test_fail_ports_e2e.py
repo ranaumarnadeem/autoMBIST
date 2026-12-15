@@ -17,11 +17,11 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
-from autombist.generator import generate_from_config
 from autombist.manifest import _memory_connection_widths, _redundancy_flags
 from autombist.memory_model import render_memory_model
 from autombist.testaccess import warptap_version_problem
-from autombist.testbench import bist_cycle_bound, parse_wrapper_ports, rtl_sources
+from autombist.testbench import bist_cycle_bound
+from wrapper_bench import compile_bench, generate, run_bench
 
 pytestmark = pytest.mark.skipif(
     shutil.which("iverilog") is None or shutil.which("vvp") is None,
@@ -37,18 +37,7 @@ UNITS = ["march-c", "march-c-rl0-we-high", "march-c-rl2-fixed-geometry", "checke
          "programmable-march-c", "programmable-1r1w", "tester-row-repair", "selfrepair-row", "selfrepair-2d",
          "selfrepair-1r1w-2d", "shared-bus", "shared-bus-1r1w", "shared-bus-selfrepair-2d"]
 
-TB = """\
-`timescale 1ns/1ps
-module tb;
-    localparam integer ADDR_WIDTH = {addr_width};
-    localparam integer DATA_WIDTH = {data_width};
-    logic clk = 1'b0;
-    logic rst_n = 1'b0;
-{declarations}
-    {top} dut (
-{connections}
-    );
-    always #5 clk = ~clk;
+BODY = """\
 {loggers}
     integer cycles = 0;
     initial begin
@@ -63,35 +52,20 @@ module tb;
         $display("RESULT done=%0d fail=%0d", bist_done, bist_fail);
         $finish;
     end
-endmodule
 """
 
 
-def _log(tmp_path: Path, case: str, defects: dict[str, dict[int, int]]) -> tuple[int, dict[str, dict[int, int]]]:
+def _log(work: Path, case: str, defects: dict[str, dict[int, int]]) -> tuple[int, dict[str, dict[int, int]]]:
     """Run ``case``'s BIST with ``defects`` (memory -> {address: bits stuck at 1});
     returns bist_fail and what the ports reported, {memory: {address: wrong bits}}."""
-    spec = CASES[case]
-    config = tmp_path / "config.yml"
-    config.write_text(yaml.safe_dump({**spec["config"], "fail_ports": True}, sort_keys=False), encoding="utf-8")
-    wrapper = generate_from_config(config, tmp_path / "out", **spec["generate"])
-    module_dir = wrapper.parent
-    snapshot = yaml.safe_load((module_dir / "config.yml").read_text(encoding="utf-8"))
+    wrapper = generate(work, {**CASES[case]["config"], "fail_ports": True}, CASES[case]["generate"])
+    snapshot = wrapper.snapshot
     addr_w, data_w = _memory_connection_widths(snapshot, _redundancy_flags(snapshot))
-    masks = (module_dir / "sa0.hex", module_dir / "sa1.hex")
+    masks = (wrapper.directory / "sa0.hex", wrapper.directory / "sa1.hex")
     for mask, word in zip(masks, ((1 << data_w) - 1, 0)):
         mask.write_text(f"{word:X}\n" * (1 << addr_w))
-    model = module_dir / "stuck_model.v"
-    model.write_text(render_memory_model(snapshot, stuck_masks=(str(masks[0]), str(masks[1]))))
-
-    top = snapshot["wrapper_module_name"]
-    ports = parse_wrapper_ports(wrapper.read_text(encoding="utf-8"), top)
-    declarations, loggers = [], []
-    for port in ports:
-        if port.direction == "input" and port.name not in ("clk", "rst_n"):
-            idle = "'1" if port.name.startswith("func_csb") else "'0"
-            declarations.append(f"    logic {port.range}{port.name} = {idle};")
-        elif port.direction == "output":
-            declarations.append(f"    wire  {port.range}{port.name};")
+    loggers = []
+    for port in wrapper.ports:
         if port.name.startswith("bist_fail_valid"):
             memory = port.name[len("bist_fail_valid_"):] or "sram"
             loggers.append(f'    always @(posedge clk) if ({port.name} === 1\'b1) '
@@ -100,23 +74,12 @@ def _log(tmp_path: Path, case: str, defects: dict[str, dict[int, int]]) -> tuple
         f"        dut.{'u_sram' if memory == 'sram' else f'u_mem_{memory}'}.sa1_mask[{address}] = {bits};"
         for memory, cells in defects.items() for address, bits in cells.items()
     ]
-    tb = module_dir / "tb_fail.sv"
-    tb.write_text(TB.format(
-        addr_width=snapshot["addr_width"], data_width=snapshot["data_width"], top=top,
-        declarations="\n".join(declarations), loggers="\n".join(loggers), defects="\n".join(pokes),
-        connections=",\n".join(f"        .{p.name}({p.name})" for p in ports),
-        max_cycles=bist_cycle_bound(snapshot),
-    ))
-    vvp = module_dir / "tb_fail.vvp"
-    sources = [str(module_dir / s) for s in rtl_sources(snapshot, module_dir)]
-    build = subprocess.run(["iverilog", "-g2012", "-s", "tb", "-o", str(vvp), str(tb), str(model), *sources],
-                           capture_output=True, text=True)
-    assert build.returncode == 0, build.stdout + build.stderr
-    run = subprocess.run(["vvp", "-n", str(vvp)], capture_output=True, text=True)
-    result = re.search(r"RESULT done=1 fail=(\d)", run.stdout)
-    assert result, run.stdout + run.stderr
+    body = BODY.format(loggers="\n".join(loggers), defects="\n".join(pokes), max_cycles=bist_cycle_bound(snapshot))
+    output = run_bench(compile_bench(wrapper, body, render_memory_model(snapshot, stuck_masks=tuple(map(str, masks)))))
+    result = re.search(r"RESULT done=1 fail=(\d)", output)
+    assert result, output
     reported: dict[str, dict[int, int]] = {}
-    for memory, address, bits in re.findall(r"FAILING (\w+) (\d+) (\d+)", run.stdout):
+    for memory, address, bits in re.findall(r"FAILING (\w+) (\d+) (\d+)", output):
         cells = reported.setdefault(memory, {})
         cells[int(address)] = cells.get(int(address), 0) | int(bits)
     return int(result.group(1)), reported
@@ -125,8 +88,6 @@ def _log(tmp_path: Path, case: str, defects: dict[str, dict[int, int]]) -> tuple
 @pytest.mark.parametrize("case", UNITS)
 def test_the_ports_name_every_defect_and_nothing_else(tmp_path: Path, case: str) -> None:
     names = [m["name"] for m in CASES[case]["config"].get("memories", [])] or ["sram"]
-    (tmp_path / "good").mkdir()
-    (tmp_path / "bad").mkdir()
     assert _log(tmp_path / "good", case, {}) == (0, {})
     # Two bits in one word and one in another; on a shared bus, at different
     # addresses in each memory, the first memory good.
