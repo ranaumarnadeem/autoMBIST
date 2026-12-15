@@ -27,6 +27,7 @@ controllers:
 | `memories` | mapping | required | at least one memory; each key is a Verilog identifier, see [memories](#memories) |
 | `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
 | `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
+| `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
 
 Rules for the whole file:
 

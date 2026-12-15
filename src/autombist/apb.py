@@ -16,6 +16,8 @@ The register map, in 32-bit words:
 
 - ``0x000`` ``INFO`` (read only): ``0x4D42`` in bits 31:16, the map's version
   in bits 15:8, the number of controllers in bits 7:0.
+- From ``0x004``, with ``power_on:`` in the spec: ``post_done``, ``post_fail`` and
+  ``post_failed`` (read only).
 - Each controller from ``0x100`` on, each at the next multiple of ``0x100``:
   one register per pin, in the order :func:`autombist.testaccess.controller_ports`
   lists them. A pin wider than 32 bits takes several words, its bit ``k`` in word
@@ -38,6 +40,7 @@ from dataclasses import dataclass
 MAP_VERSION = 1
 MAGIC = 0x4D42  # "MB"
 INFO_OFFSET = 0x000
+TOP_PINS_OFFSET = 0x004  # pins of no one controller, up to the first controller's window
 CONTROLLER_STRIDE = 0x100
 MIN_ADDR_BITS = 12  # a 4 KiB window, the usual APB peripheral size
 
@@ -59,10 +62,10 @@ class ApbPin:
 @dataclass(frozen=True)
 class ApbRegister:
     """One 32-bit word of the map: bits ``lsb`` to ``lsb + width - 1`` of
-    ``controller``'s ``pin``."""
+    ``controller``'s ``pin`` (``controller`` None: a pin of the whole MBIST top)."""
 
     offset: int
-    controller: str
+    controller: str | None
     pin: ApbPin
     word: int   # which word of the pin, 0 for the first 32 bits
     lsb: int
@@ -90,17 +93,22 @@ class ApbMap:
         return (MAGIC << 16) | (MAP_VERSION << 8) | len(self.controllers)
 
 
-def plan_map(controllers: list[tuple[str, list[ApbPin]]]) -> ApbMap:
-    """The register map for ``controllers``, each ``(name, pins)`` in spec order."""
+def plan_map(controllers: list[tuple[str, list[ApbPin]]], top_pins: list[ApbPin] | None = None) -> ApbMap:
+    """The register map for ``controllers``, each ``(name, pins)`` in spec order,
+    and ``top_pins``, the MBIST top's own (from 0x004 on)."""
     if not controllers:
         raise ApbError("no controllers to give registers")
     if len(controllers) > 255:
         raise ApbError(f"{len(controllers)} controllers; the INFO register counts up to 255")
     registers: list[ApbRegister] = []
     bases: list[tuple[str, int]] = []
-    offset = CONTROLLER_STRIDE
-    for name, pins in controllers:
-        bases.append((name, offset))
+    if 4 * sum((pin.width + 31) // 32 for pin in top_pins or []) > CONTROLLER_STRIDE - TOP_PINS_OFFSET:
+        raise ApbError("the MBIST top's own pins do not fit below the first controller")
+    offset = TOP_PINS_OFFSET
+    blocks: list[tuple[str | None, list[ApbPin]]] = [(None, top_pins or []), *controllers]
+    for name, pins in blocks:
+        if name is not None:
+            bases.append((name, offset))
         for pin in pins:
             if pin.role not in ("control", "status"):
                 raise ApbError(f"{pin.name}: role must be control or status, not {pin.role!r}")
@@ -278,10 +286,13 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str) -> str:
         f"#define {p}_INFO 0x{INFO_OFFSET:03X}u  /* read only: 0x{amap.info_value():08X} */",
         f"#define {p}_INFO_VALUE 0x{amap.info_value():08X}u",
     ]
-    for name, offset in amap.controllers:
-        lines += ["", f"/* {name}, from 0x{offset:03X} */"]
+    blocks: list[tuple[str | None, str]] = [(name, f"{name}, from 0x{offset:03X}") for name, offset in amap.controllers]
+    if any(reg.controller is None for reg in amap.registers):
+        blocks.insert(0, (None, "the power-on self-test"))
+    for block, title in blocks:
+        lines += ["", f"/* {title} */"]
         for reg in amap.registers:
-            if reg.word != 0 or reg.controller != name:
+            if reg.word != 0 or reg.controller != block:
                 continue
             macro = f"{p}_{_macro(reg.pin.name)}"
             words = (reg.pin.width + 31) // 32

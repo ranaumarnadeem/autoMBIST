@@ -106,6 +106,8 @@ It builds each controller under `out/controllers/<controller>/` (see
 - **`out/<name>_apb.v` and `out/<name>_apb.h`**, with `apb:` in the spec. An
   APB register block in the MBIST top and its C header, so the chip's own CPU
   can run the tests in the field ({doc}`apb-access`).
+- **`out/<name>_post.v`**, with `power_on:` in the spec. A block in the MBIST
+  top that runs every controller by itself after reset ({doc}`power-on`).
 - **`out/jtag.yml`.** The proposed JTAG network, to review (next section).
 - **`out/build.json`.** The record of what was built, which `add_jtag` reads.
 

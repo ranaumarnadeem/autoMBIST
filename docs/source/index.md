@@ -147,6 +147,7 @@ multi-port-guide
 shared-bus
 test-access
 apb-access
+power-on
 programmable
 algo-shell-guide
 diagnosis-reports

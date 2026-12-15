@@ -58,6 +58,7 @@ rest of the chip off the memory while it runs.
 | Offset | Register | Access |
 |---|---|---|
 | `0x000` | `INFO`: `0x4D42` in bits 31:16, the map's version (1) in bits 15:8, the number of controllers in bits 7:0 | read only |
+| `0x004` | with `power_on:`, `post_done`, then `post_fail` and `post_failed` ({doc}`power-on`) | read only |
 | `0x100` | the first controller's pins, one register each, in the order the header lists them | controls read/write, statuses read only |
 | `0x200`, ... | each next controller, at the next multiple of `0x100` | |
 
@@ -113,6 +114,6 @@ over JTAG.
 - The header has no program words: a CPU that loads a test into a
   programmable controller takes its `prog_data` value from the PDL or from
   {doc}`programmable`'s encoding.
-- No schedule in hardware: the CPU starts each controller itself, in whatever
-  order and grouping it wants.
+- The CPU starts each controller itself, in whatever order and grouping it
+  wants. For a run with no CPU, use {doc}`power-on`.
 - One clock: the bus must be on the MBIST top's `clk`.
