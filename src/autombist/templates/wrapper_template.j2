@@ -22,6 +22,16 @@
    rtl/repair_remap_col.sv. #}
 {% set col_mux = has_col_repair and redundancy.words_per_row != 1 %}
 {% set col_bits = ("{0:b}".format(redundancy.words_per_row - 1) | length) if col_mux else 0 %}
+{% set reset_edge = "" if reset == "sync" else " or negedge rst_n" %}
+{# Data backgrounds: the words the whole test runs under, one run each, XORed into
+   the controller's write and read data. One word needs no sequencer; the
+   solid word alone is the default wrapper. #}
+{% set bg_words = backgrounds if backgrounds is defined and backgrounds != [0] else [] %}
+{% set has_bg_sequencer = bg_words|length > 1 %}
+{% set bg_bits = (bg_words|length - 1).bit_length() if has_bg_sequencer else 0 %}
+{% set bg_hex = "%0" ~ ((data_width + 3) // 4) ~ "x" %}
+{% set algo_din = "algo_sram_din" if bg_words else "mbist_sram_din" %}
+{% set algo_dout_xor = " ^ background" if bg_words else "" %}
 {# The on-chip self-repair instances -- analyzer, diagnosis log, controller --
    the same for single- and multi-port wrappers; one copy, so a fix lands in
    both (#46's diagnosis-enable bug was in each copy, #65). #}
@@ -543,6 +553,74 @@
 {% endfor %}
 {% endif %}
 {% endmacro %}
+{# backgrounds: the background word and, with several, the sequencer that runs the
+   test once per word. Both bodies place it just before u_algo_top. start, done
+   and fail are the nets that start one test and read its result: the
+   sequencer sits between them and u_algo_top, so what drives them (the pins,
+   on-chip self-repair, the shared-bus sequencer) sees one longer test. #}
+{% macro background_logic(start, done, fail) %}
+    // Data backgrounds. A solid word gives all its bits one value, so a short
+    // between two of them never shows. Each word below is XORed into the data
+    // the controller writes and into the data it reads back; its algorithm still
+    // works in solid words.
+    logic [DATA_WIDTH-1:0] background;
+{% for pname, pdata in normalized_ports.items() if pdata.type in ("w", "rw") %}
+{% set suffix = algo_port_suffixes[pname] if normalized_ports|length > 1 else "" %}
+    logic [DATA_WIDTH-1:0] algo_sram_din{{ suffix }};
+    assign mbist_sram_din{{ suffix }} = algo_sram_din{{ suffix }} ^ background;
+{% endfor %}
+{% if has_bg_sequencer %}
+
+    // The whole test runs once per background. bg_q changes while the
+    // controller goes from done to idle, so no access sees it change.
+    localparam logic [{{ bg_bits - 1 }}:0] BG_LAST = {{ bg_bits }}'d{{ bg_words|length - 1 }};
+    logic [{{ bg_bits - 1 }}:0] bg_q;
+    logic                  bg_run_q;   // a test is under way; start may drop
+    logic                  bg_fail_q;  // an earlier background failed
+    logic                  algo_run_start;
+    logic                  algo_run_busy;
+    logic                  algo_run_done;
+    logic                  algo_run_fail;
+
+    always_comb begin
+        case (bg_q)
+{% for word in bg_words %}
+            {{ bg_bits }}'d{{ loop.index0 }}: background = {{ data_width }}'h{{ bg_hex|format(word) }};
+{% endfor %}
+            default: background = '0;
+        endcase
+    end
+
+    // Dropping the controller's start for its done cycle returns it to idle,
+    // ready to run the next background.
+    assign algo_run_start = algo_run_done ? ((bg_q == BG_LAST) && ({{ start }}))
+                                          : (({{ start }}) || bg_run_q);
+    assign {{ done }} = algo_run_done && (bg_q == BG_LAST);
+    assign {{ fail }} = algo_run_fail || bg_fail_q;
+    assign mbist_busy = algo_run_busy || (bg_run_q && !{{ done }});
+
+    always_ff @(posedge clk{{ reset_edge }}) begin
+        if (!rst_n) begin
+            bg_q      <= '0;
+            bg_run_q  <= 1'b0;
+            bg_fail_q <= 1'b0;
+        end else if (algo_run_done && (bg_q != BG_LAST)) begin
+            bg_q      <= bg_q + 1'b1;
+            bg_fail_q <= bg_fail_q || algo_run_fail;
+        end else if (algo_run_done) begin
+            bg_run_q <= 1'b0;
+            if (!({{ start }})) begin
+                bg_q      <= '0;
+                bg_fail_q <= 1'b0;
+            end
+        end else if (({{ start }}) && !algo_run_busy) begin
+            bg_run_q <= 1'b1;
+        end
+    end
+{% else %}
+    assign background = {{ data_width }}'h{{ bg_hex|format(bg_words[0]) }};
+{% endif %}
+{%- endmacro %}
 {# fail_ports: the controller's fail stream on the wrapper's ports. Both bodies
    place it just before u_algo_top, after mem_sel_q. The algo_fail_* nets are
    the ones on-chip self-repair declares and reads; without it they are
@@ -561,6 +639,9 @@
 {% endfor %}
 {% else %}
     assign bist_fail_valid   = algo_fail_valid;
+{% endif %}
+{% if has_bg_sequencer %}
+    assign bist_fail_background = bg_q;
 {% endif %}
     assign bist_fail_addr    = algo_fail_addr;
     assign bist_fail_bitmask = algo_fail_bitmask;
@@ -583,7 +664,7 @@
     logic                    shb_fail_q;
 {%- endmacro %}
 {% macro shb_sequencer_ff() %}
-    always_ff @(posedge clk{{ "" if reset == "sync" else " or negedge rst_n" }}) begin
+    always_ff @(posedge clk{{ reset_edge }}) begin
         if (!rst_n) begin
             shb_state_q <= SHB_IDLE;
             mem_sel_q   <= '0;
@@ -782,6 +863,10 @@ module {{ wrapper_module_name }} #(
 {% endif %}
   , output logic [ADDR_WIDTH-1:0] bist_fail_addr
   , output logic [DATA_WIDTH-1:0] bist_fail_bitmask
+{% if has_bg_sequencer %}
+  // The data background of that read, counted from 0 in the order they run.
+  , output logic [{{ bg_bits - 1 }}:0] bist_fail_background
+{% endif %}
 {% endif %}
 );
 
@@ -961,6 +1046,10 @@ module {{ wrapper_module_name }} #(
 {{ shb_sequencer_ff() }}
 {% endif %}
 
+{% if bg_words %}
+{{ background_logic("algo_bist_start", "algo_bist_done", "algo_bist_fail") if is_shared_bus else background_logic(start_signal, "bist_done", "bist_fail") }}{# the macro ends with a block tag #}
+
+{% endif %}
 {% if fail_ports %}
 {{ fail_port_wiring() }}
 
@@ -989,7 +1078,12 @@ module {{ wrapper_module_name }} #(
         .prog_pause_cycles(prog_pause_cycles),
         .bist_pausing(bist_pausing),
 {% endif %}
-{% if is_shared_bus %}
+{% if has_bg_sequencer %}
+        .bist_start(algo_run_start),
+        .bist_busy(algo_run_busy),
+        .bist_done(algo_run_done),
+        .bist_fail(algo_run_fail),
+{% elif is_shared_bus %}
         .bist_start(algo_bist_start),
         .bist_busy(mbist_busy),
         .bist_done(algo_bist_done),
@@ -1011,8 +1105,8 @@ module {{ wrapper_module_name }} #(
         .sram_csb0(mbist_sram_csb),
         .sram_web0(mbist_sram_web),
         .sram_addr0(mbist_sram_addr),
-        .sram_din0(mbist_sram_din),
-        .sram_dout0(sram_dout)
+        .sram_din0({{ algo_din }}),
+        .sram_dout0(sram_dout{{ algo_dout_xor }})
     );
 
     assign mbist_write_req    = ~mbist_sram_web;
@@ -1633,6 +1727,10 @@ module {{ wrapper_module_name }} #(
 {{ shb_sequencer_ff() }}
 
 {% endif %}
+{% if bg_words %}
+{{ background_logic("algo_bist_start", "algo_bist_done", "algo_bist_fail") if is_shared_bus else background_logic(start_signal, "bist_done", "bist_fail") }}{# the macro ends with a block tag #}
+
+{% endif %}
 {% if fail_ports %}
 {{ fail_port_wiring() }}
 
@@ -1661,7 +1759,12 @@ module {{ wrapper_module_name }} #(
         .prog_pause_cycles(prog_pause_cycles),
         .bist_pausing(bist_pausing),
 {% endif %}
-{% if is_shared_bus %}
+{% if has_bg_sequencer %}
+        .bist_start(algo_run_start),
+        .bist_busy(algo_run_busy),
+        .bist_done(algo_run_done),
+        .bist_fail(algo_run_fail),
+{% elif is_shared_bus %}
         .bist_start(algo_bist_start),
         .bist_busy(mbist_busy),
         .bist_done(algo_bist_done),
@@ -1685,20 +1788,20 @@ module {{ wrapper_module_name }} #(
         .sram_clk{{ suffix }}(mbist_sram_clk{{ suffix }}),
         .sram_csb{{ suffix }}(mbist_sram_csb{{ suffix }}),
         .sram_addr{{ suffix }}(mbist_sram_addr{{ suffix }}),
-        .sram_dout{{ suffix }}(sram_dout{{ suffix }}){{ "," if not loop.last }}
+        .sram_dout{{ suffix }}(sram_dout{{ suffix }}{{ algo_dout_xor }}){{ "," if not loop.last }}
         {% elif pdata.type == "w" %}
         .sram_clk{{ suffix }}(mbist_sram_clk{{ suffix }}),
         .sram_csb{{ suffix }}(mbist_sram_csb{{ suffix }}),
         .sram_web{{ suffix }}(mbist_sram_web{{ suffix }}),
         .sram_addr{{ suffix }}(mbist_sram_addr{{ suffix }}),
-        .sram_din{{ suffix }}(mbist_sram_din{{ suffix }}){{ "," if not loop.last }}
+        .sram_din{{ suffix }}({{ algo_din }}{{ suffix }}){{ "," if not loop.last }}
         {% elif pdata.type == "rw" %}
         .sram_clk{{ suffix }}(mbist_sram_clk{{ suffix }}),
         .sram_csb{{ suffix }}(mbist_sram_csb{{ suffix }}),
         .sram_web{{ suffix }}(mbist_sram_web{{ suffix }}),
         .sram_addr{{ suffix }}(mbist_sram_addr{{ suffix }}),
-        .sram_din{{ suffix }}(mbist_sram_din{{ suffix }}),
-        .sram_dout{{ suffix }}(sram_dout{{ suffix }}){{ "," if not loop.last }}
+        .sram_din{{ suffix }}({{ algo_din }}{{ suffix }}),
+        .sram_dout{{ suffix }}(sram_dout{{ suffix }}{{ algo_dout_xor }}){{ "," if not loop.last }}
         {% endif %}
         {% endfor %}
     );

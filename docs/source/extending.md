@@ -199,7 +199,8 @@ A change that adds an instance or a port needs matching changes elsewhere:
 | Area, cycles or RTL coverage | the golden records ({doc}`development`) | `test_golden_metrics.py`, `test_rtl_coverage.py` |
 
 Behavioral tests run the generated RTL in `tests/integration/` through
-`runner.run_simulation` and a cocotb module in `tests/hardware/`. To give
+`runner.run_simulation` and a cocotb module in `tests/hardware/`, or, when a few
+lines of Verilog can drive the wrapper's pins, through `tests/wrapper_bench.py`. To give
 shared-bus memories different defects, write a `defparam` override module and
 pass it in `EXTRA_SOURCES` and `EXTRA_TOPLEVELS` ({doc}`development`).
 

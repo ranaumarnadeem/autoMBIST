@@ -16,6 +16,7 @@ from jinja2 import Environment, PackageLoader, TemplateNotFound
 # tests/software/test_repair_package_boundary.py), keeping it extractable.
 from .fsutil import copy_writable
 from .repair.types import SpareGeometry, SpareGeometryError
+from .word_oriented import parse_backgrounds
 from .yaml_io import construct_unique_mapping
 
 REQUIRED_TOP_KEYS = (
@@ -41,6 +42,7 @@ OPTIONAL_TOP_KEYS = (
     "tie_pins",
     "reset",
     "fail_ports",
+    "backgrounds",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -1185,7 +1187,26 @@ def load_config(config_path: Path) -> dict[str, Any]:
     if not isinstance(loaded.get("fail_ports", False), bool):
         raise ConfigError("fail_ports must be a boolean")
 
+    _validate_backgrounds(loaded)
+
     return loaded
+
+
+def _validate_backgrounds(loaded: dict[str, Any]) -> None:
+    """``backgrounds: auto`` or a list of words: the whole test runs once under
+    each. Resolved to the list here, so the wrapper, the cycle model and the
+    snapshot all read the same words."""
+    if "backgrounds" not in loaded:
+        return
+    if loaded.get("programmable"):
+        raise ConfigError(
+            "backgrounds is for the fixed controllers; a programmable controller takes its "
+            "background from prog_background with each program"
+        )
+    try:
+        loaded["backgrounds"] = parse_backgrounds(loaded["backgrounds"], loaded["data_width"])
+    except ValueError as exc:
+        raise ConfigError(f"backgrounds {exc}") from None
 
 
 _TIE_LITERAL = re.compile(r"^[1-9][0-9]*'[hdb][0-9a-fA-F_]+$")

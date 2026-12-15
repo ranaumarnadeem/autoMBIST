@@ -91,8 +91,7 @@ def test_every_golden_config_written_as_a_spec_gives_the_same_config(tmp_path, c
     controller = {"memories": names, "test": _CASES[case]["generate"]["algo"]}
     if "redundancy" in config:
         controller["repair"] = config["redundancy"]
-    if "fail_ports" in config:
-        controller["fail_ports"] = config["fail_ports"]
+    controller.update({key: config[key] for key in ("fail_ports", "backgrounds") if key in config})
     data = {"memories": {n: dict(memory) for n in names}, "controllers": {"c": controller}}
     build = controller_builds(_spec(tmp_path, data))[0]
     expected = {k: v for k, v in config.items() if k != "wrapper_module_name"}

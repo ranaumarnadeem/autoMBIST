@@ -47,6 +47,7 @@ def test_every_kind_of_wrapper_gets_the_ports_after_its_own(tmp_path: Path, case
         *((f"bist_fail_valid{m}", "output", "") for m in memories),
         ("bist_fail_addr", "output", "[ADDR_WIDTH-1:0]"),
         ("bist_fail_bitmask", "output", "[DATA_WIDTH-1:0]"),
+        *([("bist_fail_background", "output", "[1:0]")] if len(snapshot.get("backgrounds", [])) == 4 else []),
     ]
     # Live one-cycle signals: no JTAG data register or APB register for them.
     wrapped = classify_test_access_ports(**test_access_kwargs_from_config(snapshot))

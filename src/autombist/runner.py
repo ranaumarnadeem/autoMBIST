@@ -468,6 +468,10 @@ def run_simulation(
         command.insert(command.index("sim"), "PROGRAMMABLE=1")
         build = next(i for i, part in enumerate(command) if part.startswith("SIM_BUILD="))
         command[build] += "_p"
+    # The test runs once per data background; the march log's timeout scales with it.
+    runs = len(config.get("backgrounds") or [0])
+    if runs > 1:
+        command.insert(command.index("sim"), f"BACKGROUNDS={runs}")
     # Caller-supplied Make overrides (e.g. COCOTB_TEST_MODULES / REPAIR_PHASE for
     # the repair-row test). Appended as KEY=VALUE; make treats them as variable
     # overrides regardless of position relative to the `sim` goal.

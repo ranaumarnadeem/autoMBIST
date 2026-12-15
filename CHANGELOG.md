@@ -51,6 +51,12 @@ The generated controller is the same hardware; its module name becomes
   and wrong bits on the wrapper's ports (`bist_fail_valid`, `bist_fail_addr`,
   `bist_fail_bitmask`), without on-chip self-repair. A controller with several
   memories has one `bist_fail_valid_<memory>` each. Off by default.
+- `backgrounds:` on a fixed controller in `mbist.yml`: one BIST runs the whole
+  test once per data background, so it finds shorts between two bits of a word,
+  which the solid words of every fixed test miss. `auto` derives the words from
+  `data_width`; a list gives them. With `fail_ports: true` the wrapper also says
+  which background each failing read ran under (`bist_fail_background`). Absent,
+  the generated RTL is the same as before.
 - Documentation: use `read_latency: 0` for a memory whose read port is always
   enabled, such as many FPGA block RAMs. At `read_latency: 1` the two-port tests
   compare a second read, made while nothing is written, and miss a read that a
