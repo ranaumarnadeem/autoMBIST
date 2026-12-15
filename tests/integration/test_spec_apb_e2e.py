@@ -260,8 +260,9 @@ def test_generate_writes_the_block_the_header_and_the_record(tmp_path):
     if cc:
         main = tmp_path / "main.c"
         main.write_text(f'#include "{TOP}_apb.h"\nint main(void) {{ return CHIP_MBIST_MBIST1_BIST_DONE == 0; }}\n')
-        compiled = subprocess.run([cc, "-fsyntax-only", "-Wall", "-Werror", f"-I{out}", str(main)],
-                                  capture_output=True, text=True)
+        # -Wno-unused-...: Nix on macOS adds -L flags that clang, not linking here, warns about.
+        compiled = subprocess.run([cc, "-fsyntax-only", "-Wall", "-Werror", "-Wno-unused-command-line-argument",
+                                   f"-I{out}", str(main)], capture_output=True, text=True)
         assert compiled.returncode == 0, compiled.stderr
 
 
