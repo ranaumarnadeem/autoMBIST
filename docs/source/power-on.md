@@ -122,4 +122,4 @@ Most of it is the cycle counter behind the limit.
   ({doc}`configuring`) for that.
 - A self-repair that found and fixed a fault reports a pass, the same as a
   memory with no fault.
-- It does not save or restore what the memories held.
+- It does not save or restore what the memories held. {doc}`in-field` does.

@@ -196,6 +196,7 @@ def classify_test_access_ports(
     program_width: int = 0,
     data_width: int = 0,
     pause_bits: int = 0,
+    field_pattern_bits: int = 0,
 ) -> list[TestAccessPort]:
     """The control/status ports a generated wrapper exposes, for this redundancy
     configuration -- mirrors wrapper_template.j2's own has_onchip_selfrepair /
@@ -272,6 +273,17 @@ def classify_test_access_ports(
             TestAccessPort("prog_background", "control", width=data_width),
             TestAccessPort("prog_pause_cycles", "control", width=pause_bits),
             TestAccessPort("bist_pausing", "status"),
+        ]
+    # The contents-preserving test (in_field: in the config).
+    if field_pattern_bits > 0:
+        ports += [
+            TestAccessPort("field_start", "control"),
+            TestAccessPort("field_stop", "control"),
+            TestAccessPort("field_pattern", "control", width=field_pattern_bits),
+            TestAccessPort("field_busy", "status"),
+            TestAccessPort("field_done", "status"),
+            TestAccessPort("field_fail", "status"),
+            TestAccessPort("field_stopped", "status"),
         ]
     return ports
 
@@ -840,6 +852,8 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
             "pause_bits": _config_int(programmable, "pause_bits", "programmable_rtl.", minimum=1),
             "data_width": _config_int(config, "data_width", "", minimum=1),
         }
+    if config.get("in_field"):
+        program["field_pattern_bits"] = _config_int(config, "field_pattern_bits", "", minimum=1)
     return {
         **columns,
         **program,

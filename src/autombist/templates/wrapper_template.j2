@@ -152,7 +152,7 @@
     ){% endif %} u_onchip_selfrepair_ctrl (
         .clk(clk),
         .rst_n(rst_n),
-        .self_repair_start(self_repair_start),
+        .self_repair_start(self_repair_start{{ ' && !field_busy' if in_field }}),
         .self_repair_done(self_repair_done),
         .self_repair_fail(self_repair_fail),
         .self_repair_busy(self_repair_busy),
@@ -180,6 +180,13 @@
 {%- endmacro %}
 {% set mode_signal = "effective_test_mode" if has_onchip_selfrepair else "test_mode" %}
 {% set start_signal = "effective_bist_start" if has_onchip_selfrepair else "bist_start && test_mode" %}
+{# in_field: the contents-preserving test (rtl/march_field.sv). It shares the
+   BIST side of the memory mux, so the functional path keeps its one mux, and
+   a BIST or self-repair asked for while it runs waits for it to finish. #}
+{% if in_field %}
+{% set start_signal = "(" ~ start_signal ~ ") && !field_busy" %}
+{% endif %}
+{% set test_side = "(" ~ mode_signal ~ " || field_busy)" if in_field else mode_signal %}
 {# Shared-bus MBIST controller (docs/shared-hierarchical-mbist-plan.md §4a):
    one controller FSM (u_algo_top) sequenced across NUM_MEMORIES physical
    memories one at a time, mux-selected. `memories` is only ever defined by
@@ -851,6 +858,18 @@ module {{ wrapper_module_name }} #(
   , input  logic [{{ programmable_rtl.pause_bits }}-1:0] prog_pause_cycles
   , output logic bist_pausing
 {% endif %}
+{% if in_field %}
+  // A test that keeps the memory's contents, for use in the field (docs/source/
+  // in-field.md). Stay off the functional port from field_start until field_busy
+  // has fallen, and do not assert rst_n while field_busy is high.
+  , input  logic field_start
+  , input  logic field_stop
+  , input  logic [{{ field_pattern_bits }}-1:0] field_pattern
+  , output logic field_busy
+  , output logic field_done
+  , output logic field_fail
+  , output logic field_stopped
+{% endif %}
 {% if fail_ports %}
   // Each failing read, live: at a rising clk edge with the fail_valid 1,
   // bist_fail_addr is its address and bist_fail_bitmask its wrong bits.
@@ -897,6 +916,12 @@ module {{ wrapper_module_name }} #(
     logic selected_write_req;
 {% endif %}
     logic mbist_write_req;
+{% if in_field %}
+    logic                  field_en;
+    logic                  field_we;
+    logic [ADDR_WIDTH-1:0] field_addr;
+    logic [DATA_WIDTH-1:0] field_wdata;
+{% endif %}
 
 {% if has_onchip_selfrepair and not is_shared_bus %}
     // Declared here (not alongside their instantiations below) because Icarus
@@ -1110,8 +1135,34 @@ module {{ wrapper_module_name }} #(
     );
 
     assign mbist_write_req    = ~mbist_sram_web;
+{% if in_field %}
+
+    march_field #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH),
+        .READ_LATENCY({{ read_latency }}),
+        .PATTERN_BITS({{ field_pattern_bits }})
+    ) u_march_field (
+        .clk(clk),
+        .rst_n(rst_n),
+        .start(field_start),
+        .ready(!{{ mode_signal }} && !mbist_busy{% if has_onchip_selfrepair %} && !self_repair_start && !self_repair_busy{% endif %}),
+        .stop(field_stop),
+        .pattern(field_pattern),
+        .busy(field_busy),
+        .done(field_done),
+        .fail(field_fail),
+        .stopped(field_stopped),
+        .mem_en(field_en),
+        .mem_we(field_we),
+        .mem_addr(field_addr),
+        .mem_wdata(field_wdata),
+        .mem_rdata(sram_dout)
+    );
+
+{% endif %}
 {% if not is_shared_bus %}
-    assign selected_write_req = {{ mode_signal }} ? mbist_write_req : func_we;
+    assign selected_write_req = {{ test_side }} ? {{ "(field_busy ? field_we : mbist_write_req)" if in_field else "mbist_write_req" }} : func_we;
 
 {% if we_active_low %}
     assign sram_we = ~selected_write_req;
@@ -1119,9 +1170,9 @@ module {{ wrapper_module_name }} #(
     assign sram_we = selected_write_req;
 {% endif %}
 
-    assign sram_addr = {{ mode_signal }} ? mbist_sram_addr : func_addr;
-    assign sram_din  = {{ mode_signal }} ? mbist_sram_din : func_din;
-    assign sram_csb  = {{ mode_signal }} ? mbist_sram_csb : func_csb;
+    assign sram_addr = {{ test_side }} ? {{ "(field_busy ? field_addr : mbist_sram_addr)" if in_field else "mbist_sram_addr" }} : func_addr;
+    assign sram_din  = {{ test_side }} ? {{ "(field_busy ? field_wdata : mbist_sram_din)" if in_field else "mbist_sram_din" }} : func_din;
+    assign sram_csb  = {{ test_side }} ? {{ "(field_busy ? !field_en : mbist_sram_csb)" if in_field else "mbist_sram_csb" }} : func_csb;
     assign func_dout = sram_dout;
 {% endif %}
 

@@ -120,6 +120,7 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
 | `data_backgrounds` | `auto` or list | none (solid words) | the whole test runs once per word. `auto` derives the words from `data_width`; a list has at least one non-negative number, each within `data_width` bits and none twice. Refused with `programmable` | [Data backgrounds](configuring.md#data-backgrounds) |
 | `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds | [Failing reads](configuring.md#failing-reads-on-the-ports) |
+| `in_field` | boolean | `false` | adds a March SS test that keeps the memory's contents, on the `field_*` pins. One memory with one read/write port | {doc}`in-field` |
 
 A controller's memories are instantiated in its wrapper as `u_sram` (one
 memory) or `u_mem_<memory>` (several).

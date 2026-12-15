@@ -34,6 +34,7 @@ from typing import Any
 
 import yaml
 
+from autombist.in_field import field_cycles, field_patterns, stop_cycles
 from autombist.macro_reader import MacroReadError, Pin, module_ports
 from autombist.spec import ControllerBuild, Spec, SpecError, controller_builds, load_spec
 from autombist.word_oriented import parse_backgrounds
@@ -433,6 +434,19 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
     result.apb_header.write_text(apb_mod.render_header(spec.name, amap, spec.apb.base, spec_file), encoding="utf-8")
 
 
+def _in_field_numbers(ctrl: ControllerOutput) -> dict[str, int] | None:
+    """in_field: true: what the chip's designer needs to know of the test."""
+    config = ctrl.build.config
+    if not config.get("in_field"):
+        return None
+    size = (int(config["addr_width"]), int(config.get("read_latency", 1)))
+    return {
+        "patterns": field_patterns(int(config["data_width"])),
+        "cycles": field_cycles(*size),
+        "max_stop_cycles": stop_cycles(*size),
+    }
+
+
 def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
     out = result.out
 
@@ -457,6 +471,7 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
                 "pins": [{"top": l.top, "wrapper": l.wrapper, "direction": l.direction, "width": l.width}
                          for l in c.links],
                 "area": None if c.area is None else {"cells": c.area[0], "fixed_cells": c.area[1]},
+                **({"in_field": field} if (field := _in_field_numbers(c)) else {}),
             }
             for c in result.controllers
         ],
@@ -512,6 +527,12 @@ def render_report(result: SpecOutput) -> str:
         lines.append("  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip())
         if i == 0:
             lines.append("  ".join("-" * w for w in widths))
+    fields = [(c.build.name, numbers) for c in result.controllers if (numbers := _in_field_numbers(c))]
+    if fields:
+        lines += ["", "In-field test, keeps the memory's contents:"]
+        for name, n in fields:
+            lines.append(f"  {name}: {n['cycles']} clk cycles per run, at most {n['max_stop_cycles']} to stop, "
+                         f"flip patterns 0 to {n['patterns'] - 1}")
     if result.power_on_plan is not None:
         power = result.power_on_plan
         lines += ["", f"Power-on self-test, at most {power.max_cycles} clk cycles:"]

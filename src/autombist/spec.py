@@ -49,7 +49,7 @@ _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds")
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds", "in_field")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -80,6 +80,7 @@ class ControllerSpec:
     repair: dict[str, Any] | None = None
     fail_ports: bool = False                     # each failing read on the wrapper's ports
     data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
+    in_field: bool = False                       # a contents-preserving test beside the controller
 
 
 @dataclass(frozen=True)
@@ -392,9 +393,20 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
             parse_backgrounds(backgrounds, first.data_width)
         except ValueError as exc:
             raise SpecError(f"{where}.data_backgrounds {exc}") from None
+    in_field = block.get("in_field", False)
+    if not isinstance(in_field, bool):
+        raise SpecError(f"{where}.in_field must be true or false, got {in_field!r}")
+    if in_field and len(listed) > 1:
+        raise SpecError(
+            f"{where}.in_field needs a controller with one memory, and this one has {len(listed)}: "
+            "give the memory a controller of its own"
+        )
+    if in_field and first.port_types != ("rw",):
+        raise SpecError(f"{where}.in_field is for memories with one read/write port; {listed[0]} has "
+                        + " + ".join(first.port_types))
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
-        fail_ports=fail_ports, data_backgrounds=backgrounds,
+        fail_ports=fail_ports, data_backgrounds=backgrounds, in_field=in_field,
     )
 
 
@@ -588,6 +600,8 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         ctrl["programmable"] = sized
     if config.get("fail_ports"):
         ctrl["fail_ports"] = True
+    if config.get("in_field"):
+        ctrl["in_field"] = True
     if config.get("data_backgrounds") is not None:
         ctrl["data_backgrounds"] = copy.deepcopy(config["data_backgrounds"])
     data = {
@@ -675,6 +689,8 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["reset"] = spec.reset
         if ctrl.fail_ports:
             config["fail_ports"] = True
+        if ctrl.in_field:
+            config["in_field"] = True
         if ctrl.data_backgrounds is not None:
             config["data_backgrounds"] = ctrl.data_backgrounds
         builds.append(ControllerBuild(

@@ -17,6 +17,7 @@ from jinja2 import Environment, PackageLoader, TemplateNotFound
 from .fsutil import copy_writable
 from .repair.types import SpareGeometry, SpareGeometryError
 from .word_oriented import parse_backgrounds
+from .in_field import pattern_bits
 from .yaml_io import construct_unique_mapping
 
 REQUIRED_TOP_KEYS = (
@@ -43,6 +44,7 @@ OPTIONAL_TOP_KEYS = (
     "reset",
     "fail_ports",
     "data_backgrounds",
+    "in_field",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -71,6 +73,7 @@ _SNAPSHOT_ONLY_TOP_KEYS = (
     "algo_top_module",
     "algo_port_suffixes",
     "programmable_rtl",
+    "field_pattern_bits",
     "sa0_faults_file",
     "sa1_faults_file",
     "tf_up_faults_file",
@@ -1188,8 +1191,22 @@ def load_config(config_path: Path) -> dict[str, Any]:
         raise ConfigError("fail_ports must be a boolean")
 
     _validate_backgrounds(loaded)
+    _validate_in_field(loaded)
 
     return loaded
+
+
+def _validate_in_field(loaded: dict[str, Any]) -> None:
+    """``in_field: true``: the contents-preserving test beside the controller."""
+    value = loaded.get("in_field", False)
+    if not isinstance(value, bool):
+        raise ConfigError("in_field must be a boolean")
+    if not value:
+        return
+    if loaded.get("topology", "dedicated") == "shared-bus":
+        raise ConfigError("in_field needs a controller with one memory; give this memory a controller of its own")
+    if len(loaded["normalized_ports"]) != 1:
+        raise ConfigError("in_field is for memories with one read/write port; this one has two ports")
 
 
 def _validate_backgrounds(loaded: dict[str, Any]) -> None:
@@ -1417,12 +1434,14 @@ def synchronous_reset(text: str, name: str) -> str:
     return text
 
 
-def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None, *, reset: str = "async") -> None:
+def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None, *, reset: str = "async",
+                   in_field: bool = False) -> None:
     """Copy the selected algorithm RTL and shared models into the output directory.
 
     Only the chosen ``algo_dir`` is copied (not every algorithm family), and the
     demo ``input_demo_*`` macros are skipped — they are never compiled from the
-    output directory and only add clutter. With ``reset`` ``"sync"`` the copies
+    output directory and only add clutter. So is ``march_field.sv`` without
+    ``in_field``. With ``reset`` ``"sync"`` the copies
     reset synchronously; otherwise they are the rtl/ files byte for byte.
     """
     rtl_dir = _find_rtl_dir()
@@ -1433,7 +1452,7 @@ def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None, *, reset: str = "a
         top = relative_path.parts[0]
         if top in _CONTROLLER_DIRS and algo_dir is not None and top != algo_dir:
             continue
-        if top.startswith("input_demo"):
+        if top.startswith("input_demo") or (top == "march_field.sv" and not in_field):
             continue
         destination_path = outdir / relative_path
         destination_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1573,6 +1592,10 @@ def generate_from_config(
         render_config["algo_top_module"] = programmable_rtl["top"]
         controller_dir = programmable_rtl["dir"]
 
+    render_config.pop("field_pattern_bits", None)
+    if config.get("in_field"):
+        render_config["field_pattern_bits"] = pattern_bits(config["data_width"])
+
     if use_saboteur:
         from .fault_gen import FaultType, generate_fault_files
 
@@ -1628,7 +1651,8 @@ def generate_from_config(
     wrapper_path = module_outdir / f"{output_stem}_mbist.v"
     wrapper_path.write_text(wrapper_text, encoding="utf-8")
 
-    copy_mbist_rtl(module_outdir, controller_dir, reset=config.get("reset", "async"))
+    copy_mbist_rtl(module_outdir, controller_dir, reset=config.get("reset", "async"),
+                   in_field=bool(config.get("in_field")))
 
     # A port-only (* blackbox *) model of the memory for synthesis, the same
     # one grade-controller's bundle uses, so any downstream consumer of

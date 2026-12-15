@@ -68,6 +68,12 @@ The generated controller is the same hardware; its module name becomes
   controller that hangs fails at a cycle limit, and the result is on pins and,
   with `apb:`, in read-only registers. One fixed March C controller gains 94
   cells. See `docs/source/power-on.md`.
+- In-field test: `in_field: true` on a controller in `mbist.yml` adds a March SS
+  test that keeps the memory's contents, so the chip can run it while in use. It
+  can be stopped early, and its pins are also APB registers and on the JTAG
+  network. It needs the memory to itself for the whole run and roughly
+  quadruples a small controller's area. For one memory with one read/write
+  port. See `docs/source/in-field.md`.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write

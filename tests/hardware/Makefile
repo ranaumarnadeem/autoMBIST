@@ -75,6 +75,9 @@ else
 REMAP_SOURCE :=
 endif
 
+# The contents-preserving test (in_field: true), which generate copies only then.
+FIELD_SOURCE := $(wildcard $(MODULE_OUTDIR)/march_field.sv)
+
 # Caller-supplied extra Verilog sources, compiled into the same unit as
 # everything else below -- e.g. a defparam-override module a test writes to
 # give two otherwise-identical shared-bus memory instances distinct baked-in
@@ -108,6 +111,7 @@ else
 VERILOG_SOURCES := $(WRAPPER_FILE) \
                    $(SABOTEUR_SOURCE) \
                    $(REMAP_SOURCE) \
+                   $(FIELD_SOURCE) \
                    $(SRAM_SOURCE) \
                    $(CONTROLLER_SOURCES) \
                    $(EXTRA_SOURCES)

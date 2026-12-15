@@ -69,6 +69,7 @@ after tape-out. {doc}`reports` lists every file and format.
 | Repair | Spare rows and columns; tester-driven repair pins, or on-chip self-repair with no tester; column-muxed macros (`words_per_row`) |
 | On-chip extras | Diagnosis log, spare retry, deferred two-pass analyzer, reloadable repair signature |
 | Data backgrounds | Repeat the whole test under several data words, to find shorts between the bits of a word (`data_backgrounds:`); see {doc}`configuring` |
+| In-field test | Test a memory while the chip is in use and keep its contents (`in_field:`); see {doc}`in-field` |
 | Programmable MBIST | Load a march test, data background and retention pauses after tape-out (`programmable:`); see {doc}`programmable` |
 | Test access | JTAG TAP + IJTAG network through [warptap](https://github.com/ranaumarnadeem/warptap) |
 | Research engine | 43 built-in functional fault primitives; nine built-in march algorithms; a custom algorithm format; a march-test synthesizer |
@@ -149,6 +150,7 @@ shared-bus
 test-access
 apb-access
 power-on
+in-field
 programmable
 algo-shell-guide
 diagnosis-reports
