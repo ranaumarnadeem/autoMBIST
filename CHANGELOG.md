@@ -43,6 +43,13 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- Power-on self-test: `power_on:` in `mbist.yml` adds a block to the MBIST top
+  that runs every controller after reset, with no tester and no CPU. A
+  controller with on-chip self-repair runs that sequence, so its repair is in
+  place when `post_done` rises. Controllers can be grouped to limit power, a
+  controller that hangs fails at a cycle limit, and the result is on pins and,
+  with `apb:`, in read-only registers. One fixed March C controller gains 94
+  cells. See `docs/source/power-on.md`.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write

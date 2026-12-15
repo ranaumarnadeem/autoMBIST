@@ -41,8 +41,9 @@ class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers", "apb")
+_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on")
 _APB_KEYS = ("base",)
+_POWER_ON_KEYS = ("schedule",)
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
@@ -85,6 +86,7 @@ class Spec:
     controllers: dict[str, ControllerSpec]
     path: Path | None = None
     apb: ApbSpec | None = None   # apb: in the spec, or None for no APB block
+    power_on: PowerOnSpec | None = None   # power_on: in the spec, or None
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,14 @@ class ApbSpec:
     SoC maps it; it only goes into the C header."""
 
     base: int = 0
+
+
+@dataclass(frozen=True)
+class PowerOnSpec:
+    """``power_on:``, a power-on self-test block in the MBIST top. ``schedule`` has
+    every controller's group number, None for one it leaves out."""
+
+    schedule: dict[str, int | None]
 
 
 @dataclass(frozen=True)
@@ -411,7 +421,8 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     untested = [m for m in memories if m not in owner]
     if untested:
         raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
-    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")))
+    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")),
+                power_on=_load_power_on(data.get("power_on"), tuple(controllers)))
 
 
 def _load_apb(value: Any) -> ApbSpec | None:
@@ -426,6 +437,29 @@ def _load_apb(value: Any) -> ApbSpec | None:
     if isinstance(base, bool) or not isinstance(base, int) or base < 0 or base >= 1 << 32 or base % 4:
         raise SpecError(f"apb.base must be a 32-bit address that is a multiple of 4, got {base!r}")
     return ApbSpec(base=base)
+
+
+def _load_power_on(value: Any, controllers: tuple[str, ...]) -> PowerOnSpec | None:
+    """``power_on: true`` (every controller at once), or ``power_on: { schedule:
+    { mbist1: 0, mbist2: 1, mbist3: off } }``; a controller not listed is in group 0."""
+    if value is None or value is False:
+        return None
+    schedule: dict[str, int | None] = dict.fromkeys(controllers, 0)
+    if value is not True:
+        block = _mapping(value, "power_on")
+        _check_keys(block, _POWER_ON_KEYS, "power_on")
+        listed = _mapping(block.get("schedule", {}), "power_on.schedule")
+        _check_keys(listed, controllers, "power_on.schedule")
+        for ctrl, group in listed.items():
+            if group is False:
+                schedule[ctrl] = None
+            elif isinstance(group, bool) or not isinstance(group, int) or group < 0:
+                raise SpecError(f"power_on.schedule.{ctrl} must be a group number from 0 up, or off, got {group!r}")
+            else:
+                schedule[ctrl] = group
+    if all(group is None for group in schedule.values()):
+        raise SpecError("power_on.schedule turns every controller off; remove power_on: instead")
+    return PowerOnSpec(schedule)
 
 
 _STARTER_HEADER = """\

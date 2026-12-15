@@ -162,7 +162,7 @@ def _stub_generate_spec(
             fault_dirs["mbist1"].mkdir(parents=True, exist_ok=True)
         return NS(
             spec=NS(controllers={"mbist1": NS(memories=("ram0",))}, memories={"ram0": NS(model=None)}),
-            out=out, top=out / "top.v", jtag=out / "jtag.yml", fault_dirs=fault_dirs, apb=None,
+            out=out, top=out / "top.v", jtag=out / "jtag.yml", fault_dirs=fault_dirs, apb=None, power_on=None,
             controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
         )
 

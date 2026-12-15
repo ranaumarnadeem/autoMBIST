@@ -7,6 +7,8 @@ What it writes under ``out``::
     <name>.v                           the MBIST top: one instance per controller
     <name>_apb.v, <name>_apb.h         with apb: in the spec, the APB register
                                        block and its C header (autombist.apb)
+    <name>_post.v                      with power_on: in the spec, the power-on
+                                       self-test block (autombist.power_on)
     jtag.yml                           the proposed JTAG/IJTAG network, to review
     build.json                         the record add_jtag reads
     report.txt                         memory -> controller -> test, and area
@@ -72,6 +74,8 @@ class SpecOutput:
     apb: Path | None = None         # <name>_apb.v, with apb: in the spec
     apb_header: Path | None = None  # <name>_apb.h
     apb_map: Any = None             # autombist.apb.ApbMap
+    power_on: Path | None = None    # <name>_post.v, with power_on: in the spec
+    power_on_plan: Any = None       # autombist.power_on.PowerOnPlan
 
 
 @dataclass(frozen=True)
@@ -118,11 +122,15 @@ def _decl(link: PortLink) -> str:
     return f"{link.direction:<6} logic {width}{link.top}"
 
 
-def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], amap: Any = None) -> str:
+def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], amap: Any = None,
+               power: Any = None) -> str:
     """The MBIST top: shared clk/rst_n, then each controller's pins. With
     ``amap`` (an :class:`autombist.apb.ApbMap`), also the APB pins and the APB
-    block, its registers ORed into each control pin."""
+    block, its registers ORed into each control pin. With ``power`` (an
+    :class:`autombist.power_on.PowerOnPlan`), the power-on self-test block the same way."""
     from autombist import apb as apb_mod
+    from autombist import power_on as post_mod
+
     shared: dict[str, PortLink] = {}
     seen: set[str] = set()
     groups: list[tuple[str, list[PortLink]]] = []
@@ -156,6 +164,16 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             "// registers are ORed with the control pins, which JTAG drives: keep the side",
             "// not in use in reset (apb_presetn low on a tester, TRST low in the field).",
         ]
+    post_controls: set[str] = set()
+    if power is not None:
+        post_controls = power.controls
+        lines += [
+            "//",
+            "// post_*: the power-on self-test. Tie post_en high to run it after every reset,",
+            "// and keep the chip off the memories until post_done. A tester holds it low.",
+            "// post_failed, one bit per controller: "
+            + ", ".join(f"{i} {r.controller}" for i, r in enumerate(power.runs)) + ".",
+        ]
     lines += ["", f"module {name} ("]
     decls: list[str] = []
     for ctrl_name, own in groups:
@@ -165,6 +183,9 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         if not ctrl_name and amap is not None:
             decls.append("    // APB")
             decls += [f"    {d}," for d in apb_mod.top_port_decls(amap)]
+        if not ctrl_name and power is not None:
+            decls.append("    // Power-on self-test")
+            decls += [f"    {d}," for d in post_mod.top_port_decls(power)]
     # The last declaration ends without a comma; comments never carry one.
     for i in range(len(decls) - 1, -1, -1):
         if decls[i].endswith(","):
@@ -190,13 +211,20 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         ]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
+    if power is not None:
+        lines += post_mod.render_instance(name, power)
+
+    def drive(pin: str) -> str:
+        drivers = [pin]
+        if pin in controls:
+            drivers.append(f"apb_{pin}")
+        if pin in post_controls:
+            drivers.append(post_mod.post_wire(pin))
+        return " | ".join(drivers)
+
     for ctrl in controllers:
         lines.append(f"    {ctrl.build.wrapper} u_{ctrl.build.name} (")
-        conns = [
-            f"        .{link.wrapper}({link.top} | apb_{link.top})" if link.top in controls
-            else f"        .{link.wrapper}({link.top})"
-            for link in ctrl.links
-        ]
+        conns = [f"        .{link.wrapper}({drive(link.top)})" for link in ctrl.links]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
     lines.append("endmodule")
@@ -322,16 +350,53 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True, faults: Faul
             result.fault_dirs[build.name] = wrapper.parent
 
     spec_file = spec_path.name
-    for stale in (out / f"{spec.name}_apb.v", out / f"{spec.name}_apb.h"):
-        stale.unlink(missing_ok=True)
+    for stale in ("apb.v", "apb.h", "post.v"):
+        (out / f"{spec.name}_{stale}").unlink(missing_ok=True)
+    if spec.power_on is not None:
+        _write_power_on(result, spec_file)  # before the APB map, which has its results
     if spec.apb is not None:
         _write_apb(result, spec_file)
-    result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map), encoding="utf-8")
+    result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map, result.power_on_plan),
+                          encoding="utf-8")
     if not result.jtag.exists():  # a reviewed jtag.yml is the user's; never overwritten
         result.jtag.write_text(render_jtag_yml(spec, result.build.name), encoding="utf-8")
     result.build.write_text(json.dumps(build_record(result, spec_path), indent=2) + "\n", encoding="utf-8")
     result.report.write_text(render_report(result), encoding="utf-8")
     return result
+
+
+def self_repair_bound(snapshot: dict[str, Any]) -> int:
+    """An upper bound on the on-chip self-repair sequence's length in clk cycles:
+    one BIST per analyze and verify pass, and with spare retry that again for
+    each spare it can retire."""
+    from autombist.testbench import bist_cycles, cycle_bound
+
+    red = snapshot.get("redundancy") or {}
+    passes = 3 if red.get("onchip_analyzer") == "deferred" else 2
+    if red.get("onchip_spare_retry"):
+        spares = int(red.get("num_spare_rows", 0))
+        if red.get("onchip_col_repair"):
+            spares += int(red.get("num_spare_cols", 0))
+        passes *= 1 + spares
+    return cycle_bound(passes * bist_cycles(snapshot))
+
+
+def _write_power_on(result: SpecOutput, spec_file: str) -> None:
+    """power_on: in the spec: each controller's run and cycle limit, and the block."""
+    from autombist import power_on as post_mod
+    from autombist.testbench import bist_cycle_bound
+
+    spec = result.spec
+    assert spec.power_on is not None
+    runs = []
+    for ctrl in result.controllers:
+        snapshot = yaml.safe_load(ctrl.snapshot.read_text(encoding="utf-8"))
+        repairs = f"{ctrl.build.name}_self_repair_start" in {link.top for link in ctrl.links}
+        limit = self_repair_bound(snapshot) if repairs else bist_cycle_bound(snapshot)
+        runs.append(post_mod.PowerOnRun(ctrl.build.name, spec.power_on.schedule[ctrl.build.name], limit, repairs))
+    result.power_on_plan = post_mod.plan(runs)
+    result.power_on = result.out / f"{spec.name}_post.v"
+    result.power_on.write_text(post_mod.render_power_on(spec.name, result.power_on_plan, spec_file), encoding="utf-8")
 
 
 def _write_apb(result: SpecOutput, spec_file: str) -> None:
@@ -351,8 +416,12 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
         if missing:
             raise SpecError(f"{ctrl.build.name}: the MBIST top has no pin {', '.join(missing)} for the APB block")
         planned.append((ctrl.build.name, [apb_mod.ApbPin(p.name, p.role, p.width) for p in ports]))
+    own = []
+    if result.power_on_plan is not None:
+        own = [apb_mod.ApbPin("post_done", "status"), apb_mod.ApbPin("post_fail", "status"),
+               apb_mod.ApbPin("post_failed", "status", len(result.controllers))]
     try:
-        amap = apb_mod.plan_map(planned)
+        amap = apb_mod.plan_map(planned, own)
     except apb_mod.ApbError as exc:
         raise SpecError(f"apb: {exc}") from None
     result.apb_map = amap
@@ -404,6 +473,19 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
                 for r in amap.registers
             ],
         }
+    if result.power_on is not None:
+        power = result.power_on_plan
+        record["power_on"] = {
+            "verilog": rel(result.power_on),
+            "module": f"{result.spec.name}_post",
+            "max_cycles": power.max_cycles,
+            "groups": [
+                [{"controller": r.controller, "runs": "self_repair" if r.self_repair else "bist", "limit": r.limit}
+                 for r in group]
+                for group in power.groups
+            ],
+            "failed_bits": [r.controller for r in power.runs],
+        }
     return record
 
 
@@ -419,6 +501,15 @@ def render_report(result: SpecOutput) -> str:
         lines.append("  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip())
         if i == 0:
             lines.append("  ".join("-" * w for w in widths))
+    if result.power_on_plan is not None:
+        power = result.power_on_plan
+        lines += ["", f"Power-on self-test, at most {power.max_cycles} clk cycles:"]
+        for g, group in enumerate(power.groups):
+            names = ", ".join(r.controller + (" (self-repair)" if r.self_repair else "") for r in group)
+            lines.append(f"  group {g}: {names}")
+        skipped = [r.controller for r in power.runs if r.group is None]
+        if skipped:
+            lines.append(f"  not run: {', '.join(skipped)}")
     areas = [c for c in result.controllers if c.area]
     if areas:
         lines += ["", "Programmable controllers, generic cells (yosys), memory excluded:"]

@@ -60,6 +60,9 @@ All of it is described in {doc}`redundancy`.
 - APB access (`apb:`): a register block in the MBIST top and a C header, so
   the chip's own CPU can start a test, load a program and read the result in
   the field. See {doc}`apb-access`.
+- A power-on self-test (`power_on:`): a block in the MBIST top that runs every
+  controller, or its self-repair, after reset, in groups, with a cycle limit
+  and one pass/fail result on pins and over APB. See {doc}`power-on`.
 - Controller grading with FaultFlow (`grade-controller`): scan ATPG on the
   MBIST logic, driven by the manifest.
 - Example LibreLane hardening of wrapped OpenRAM sky130 macros, with `harden`,
@@ -92,9 +95,7 @@ All of it is described in {doc}`redundancy`.
   and read-disturb tests), address windows, 2^i and address-complement
   counting, and the adjacent-row and adjacent-column two-port relations. See
   {doc}`programmable`.
-- A power-on self-test that runs the `test.yml` schedule by itself after
-  reset, with one pass/fail result readable over APB or JTAG; and program
-  words for the APB C header.
+- Program words for the APB C header.
 - The spec flow, beyond the first version: a clock per controller and deeper
   network trees. See {doc}`spec-flow`.
 - Transparent, periodic in-field BIST that restores the memory's contents, and

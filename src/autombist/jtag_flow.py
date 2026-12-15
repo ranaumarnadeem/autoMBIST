@@ -224,6 +224,9 @@ def _sources(settings: JtagSettings) -> list[Path]:
             seen.setdefault(digest, path)
     apb = settings.build.get("apb")
     extra = [settings.out / apb["verilog"]] if apb else []
+    power_on = settings.build.get("power_on")
+    if power_on:
+        extra.append(settings.out / power_on["verilog"])
     return [*seen.values(), *extra, settings.out / settings.build["top"]]
 
 
