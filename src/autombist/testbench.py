@@ -19,6 +19,7 @@ from typing import Any
 
 from .generator import _render_template
 from .manifest import synthesis_sources
+from .word_oriented import parse_backgrounds
 
 TB_DIRNAME = "tb"
 
@@ -51,8 +52,11 @@ _CYCLES_PER_ADDRESS: dict[str, tuple[int, int]] = {
     "march-2rw": (12, 3),
 }
 # Cycles per memory outside the address loop: start, done, and a shared
-# controller's switch to its next memory.
+# controller's switch to its next memory. Two of them, done and the return to
+# idle, come again with each further run of the test on that memory (one per
+# data background).
 _CYCLES_PER_MEMORY = 3
+_CYCLES_PER_RERUN = 2
 # Write-only tail steps (ISSUE -> CHECK, 2 cycles each) a two-port controller adds
 # once per read-and-write element: its writes trail its reads by one address, so
 # the last address of such an element is written after the sweep.
@@ -129,7 +133,11 @@ def bist_cycles(config: dict[str, Any]) -> int:
         raise ValueError(f"config memories must be a list, not {listed!r}")
     memories = len(listed) or 1
     per_address = fixed + reads * _config_count(config, "read_latency", 1)
-    return memories * (words * per_address + _CYCLES_PER_MEMORY + _TAIL_CYCLES.get(algo, 0))
+    test = words * per_address + _TAIL_CYCLES.get(algo, 0)
+    reruns = 0
+    if "data_backgrounds" in config:
+        reruns = len(parse_backgrounds(config["data_backgrounds"], _config_count(config, "data_width"))) - 1
+    return memories * (test + _CYCLES_PER_MEMORY + reruns * (test + _CYCLES_PER_RERUN))
 
 
 def _config_count(config: dict[str, Any], key: str, default: int | None = None) -> int:

@@ -35,20 +35,21 @@ from typing import Any
 import yaml
 
 from autombist.macro_reader import MacroReadError, MemoryShape, read_model
+from autombist.word_oriented import parse_backgrounds
 
 
 class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on")
+_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on", "reset")
 _APB_KEYS = ("base",)
 _POWER_ON_KEYS = ("schedule",)
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair")
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -77,6 +78,8 @@ class ControllerSpec:
     test: str
     programmable: dict[str, Any] | None = None   # the sized block, or None
     repair: dict[str, Any] | None = None
+    fail_ports: bool = False                     # each failing read on the wrapper's ports
+    data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ class Spec:
     path: Path | None = None
     apb: ApbSpec | None = None   # apb: in the spec, or None for no APB block
     power_on: PowerOnSpec | None = None   # power_on: in the spec, or None
+    reset: str = "async"         # how every controller's flops reset: async or sync
 
 
 @dataclass(frozen=True)
@@ -374,8 +378,23 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     if repair is not None:
         repair = dict(_mapping(repair, f"{where}.repair"))
         _check_keys(repair, tuple(sorted(_REDUNDANCY_KEYS)), f"{where}.repair")
+    fail_ports = block.get("fail_ports", False)
+    if not isinstance(fail_ports, bool):
+        raise SpecError(f"{where}.fail_ports must be true or false, got {fail_ports!r}")
+    backgrounds = block.get("data_backgrounds")
+    if backgrounds is not None:
+        if programmable is not None:
+            raise SpecError(
+                f"{where}.data_backgrounds is for the fixed controllers; a programmable one takes its background "
+                "with each test: background: in test.yml"
+            )
+        try:
+            parse_backgrounds(backgrounds, first.data_width)
+        except ValueError as exc:
+            raise SpecError(f"{where}.data_backgrounds {exc}") from None
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
+        fail_ports=fail_ports, data_backgrounds=backgrounds,
     )
 
 
@@ -422,7 +441,20 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     if untested:
         raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
     return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")),
-                power_on=_load_power_on(data.get("power_on"), tuple(controllers)))
+                power_on=_load_power_on(data.get("power_on"), tuple(controllers)),
+                reset=_load_reset(data.get("reset")))
+
+
+def _load_reset(value: Any) -> str:
+    """``reset: sync`` or ``async``. One for the whole spec: the MBIST top gives
+    every controller the same ``rst_n``."""
+    from autombist.generator import RESET_STYLES
+
+    if value is None:
+        return "async"
+    if value not in RESET_STYLES:
+        raise SpecError(f"reset must be one of: {', '.join(RESET_STYLES)}, got {value!r}")
+    return value
 
 
 def _load_apb(value: Any) -> ApbSpec | None:
@@ -554,11 +586,17 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         if test not in _TWO_PORT_TESTS:
             sized.setdefault("max_ops", 8)
         ctrl["programmable"] = sized
+    if config.get("fail_ports"):
+        ctrl["fail_ports"] = True
+    if config.get("data_backgrounds") is not None:
+        ctrl["data_backgrounds"] = copy.deepcopy(config["data_backgrounds"])
     data = {
         "name": name,
         "memories": {n: copy.deepcopy(memory) for n in names},  # copies: no YAML anchors
         "controllers": {controller: ctrl},
     }
+    if config.get("reset", "async") != "async":
+        data["reset"] = config["reset"]
     header = (
         "# MBIST spec converted from a one-controller config by `autombist convert`.\n"
         "# The memory's pins are written out; replace them with model: <its Verilog\n"
@@ -633,6 +671,12 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["programmable"] = dict(ctrl.programmable)
         if mem.tie:
             config["tie_pins"] = {pin: level for pin, level in mem.tie}
+        if spec.reset != "async":
+            config["reset"] = spec.reset
+        if ctrl.fail_ports:
+            config["fail_ports"] = True
+        if ctrl.data_backgrounds is not None:
+            config["data_backgrounds"] = ctrl.data_backgrounds
         builds.append(ControllerBuild(
             name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
         ))

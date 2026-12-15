@@ -36,6 +36,7 @@ import yaml
 
 from autombist.macro_reader import MacroReadError, Pin, module_ports
 from autombist.spec import ControllerBuild, Spec, SpecError, controller_builds, load_spec
+from autombist.word_oriented import parse_backgrounds
 
 BUILD_FORMAT = "autombist-spec-build"
 BUILD_SCHEMA = 1
@@ -396,7 +397,8 @@ def _write_power_on(result: SpecOutput, spec_file: str) -> None:
         runs.append(post_mod.PowerOnRun(ctrl.build.name, spec.power_on.schedule[ctrl.build.name], limit, repairs))
     result.power_on_plan = post_mod.plan(runs)
     result.power_on = result.out / f"{spec.name}_post.v"
-    result.power_on.write_text(post_mod.render_power_on(spec.name, result.power_on_plan, spec_file), encoding="utf-8")
+    result.power_on.write_text(
+        post_mod.render_power_on(spec.name, result.power_on_plan, spec_file, reset=spec.reset), encoding="utf-8")
 
 
 def _write_apb(result: SpecOutput, spec_file: str) -> None:
@@ -489,12 +491,21 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
     return record
 
 
+def _test_note(config: dict[str, Any], data_width: int) -> str:
+    """What the report adds to a controller's test name."""
+    if config.get("programmable"):
+        return " (programmable)"
+    if config.get("data_backgrounds") is not None:
+        return f" ({len(parse_backgrounds(config['data_backgrounds'], data_width))} data backgrounds)"
+    return ""
+
+
 def render_report(result: SpecOutput) -> str:
     rows = [("memory", "model", "controller", "test")]
     for c in result.controllers:
         for mem in c.build.memories:
             m = result.spec.memories[mem]
-            rows.append((mem, m.module, c.build.name, c.build.algo + (" (programmable)" if c.build.config.get("programmable") else "")))
+            rows.append((mem, m.module, c.build.name, c.build.algo + _test_note(c.build.config, m.data_width)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     lines = [f"MBIST top {result.spec.name}: {len(result.controllers)} controller(s)", ""]
     for i, row in enumerate(rows):

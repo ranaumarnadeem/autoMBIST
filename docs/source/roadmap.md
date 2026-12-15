@@ -47,6 +47,9 @@ All of it is described in {doc}`redundancy`.
 
 ### Test access and handoff
 
+- Data backgrounds for the fixed controllers (`data_backgrounds:`): one BIST repeats
+  the test under several data words and finds shorts inside a word. See
+  {doc}`configuring`.
 - Programmable MBIST (`programmable:`): the controller reads its march test,
   data background and retention pauses from pins, loaded over JTAG after
   tape-out, and runs its built-in test when they idle. Every memory shape

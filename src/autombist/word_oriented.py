@@ -69,6 +69,40 @@ def dbs_sequence(data_width: int) -> list[int]:
     return sequence
 
 
+def march_backgrounds(data_width: int) -> list[int]:
+    """The data backgrounds a whole march test runs under so that any two bits of
+    a word hold different values in at least one of them: all-zero, then one word
+    per bit of the bit index, whose bit ``i`` is the inverse of that index bit
+    (0x5555, 0x3333, 0x0F0F, 0x00FF for 16 bits).
+
+    A march writes and reads each background and its inverse, so with these it
+    puts every pair of bits in all four states. They are the distinct words of
+    :func:`dbs_sequence`, a word and its inverse counted once, and unlike that
+    sequence they exist for any width."""
+    if data_width < 1:
+        raise ValueError(f"march_backgrounds needs data_width >= 1 (got {data_width})")
+    levels = (data_width - 1).bit_length()
+    return [0] + [sum(1 << i for i in range(data_width) if not (i >> level) & 1) for level in range(levels)]
+
+
+def parse_backgrounds(value: object, data_width: int) -> list[int]:
+    """A controller's ``data_backgrounds:`` as words: ``auto`` is
+    :func:`march_backgrounds`, a list is itself. Raises ValueError saying what is
+    wrong, for the caller to put the key's place in front."""
+    if value == "auto":
+        return march_backgrounds(data_width)
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"must be auto or a list of words such as [0x00, 0x55], got {value!r}")
+    for word in value:
+        if isinstance(word, bool) or not isinstance(word, int) or word < 0:
+            raise ValueError(f"must list non-negative numbers such as 0x55 (not quoted), got {word!r}")
+        if word >> data_width:
+            raise ValueError(f"has {word:#x}, which doesn't fit in data_width {data_width}")
+        if value.count(word) > 1:
+            raise ValueError(f"lists {word:#x} twice")
+    return list(value)
+
+
 def write_dbs_file(data_width: int, path) -> None:
     """Writes dbs_sequence(data_width) as one hex literal per line, the
     format word_oriented_engine.sv's `+DBS_FILE` plusarg reads via

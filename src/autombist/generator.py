@@ -16,6 +16,7 @@ from jinja2 import Environment, PackageLoader, TemplateNotFound
 # tests/software/test_repair_package_boundary.py), keeping it extractable.
 from .fsutil import copy_writable
 from .repair.types import SpareGeometry, SpareGeometryError
+from .word_oriented import parse_backgrounds
 from .yaml_io import construct_unique_mapping
 
 REQUIRED_TOP_KEYS = (
@@ -39,6 +40,9 @@ OPTIONAL_TOP_KEYS = (
     "memories",
     "programmable",
     "tie_pins",
+    "reset",
+    "fail_ports",
+    "data_backgrounds",
 )
 # load_config is reused to re-parse generate_from_config's own written-out
 # config.yml snapshot (runner.py's _load_simulation_config), not just a user's
@@ -536,6 +540,11 @@ _WRAPPER_RESERVED_PINS = frozenset({
 
 
 _VALID_TOPOLOGIES = ("dedicated", "shared-bus")
+
+#: How the generated flops reset on ``rst_n``: ``async`` (``@(posedge clk or
+#: negedge rst_n)``, the default) or ``sync`` (``@(posedge clk)``), for a target
+#: whose flops only reset on a clock edge, such as many FPGA fabrics.
+RESET_STYLES = ("async", "sync")
 
 
 def _validate_shared_memories(loaded: dict[str, Any]) -> None:
@@ -1169,7 +1178,35 @@ def load_config(config_path: Path) -> dict[str, Any]:
     _validate_programmable(loaded)
     _validate_tie_pins(loaded)
 
+    # Optional, default "async": how the generated flops reset on rst_n. Never
+    # filled in, so a config without it keeps its snapshot as it was.
+    if loaded.get("reset", "async") not in RESET_STYLES:
+        raise ConfigError(f"reset must be one of: {', '.join(RESET_STYLES)}, got {loaded['reset']!r}")
+
+    # Optional, default False: the controller's fail stream as wrapper ports.
+    if not isinstance(loaded.get("fail_ports", False), bool):
+        raise ConfigError("fail_ports must be a boolean")
+
+    _validate_backgrounds(loaded)
+
     return loaded
+
+
+def _validate_backgrounds(loaded: dict[str, Any]) -> None:
+    """``data_backgrounds: auto`` or a list of words: the whole test runs once under
+    each. Resolved to the list here, so the wrapper, the cycle model and the
+    snapshot all read the same words."""
+    if "data_backgrounds" not in loaded:
+        return
+    if loaded.get("programmable"):
+        raise ConfigError(
+            "data_backgrounds is for the fixed controllers; a programmable controller takes its "
+            "background from prog_background with each program"
+        )
+    try:
+        loaded["data_backgrounds"] = parse_backgrounds(loaded["data_backgrounds"], loaded["data_width"])
+    except ValueError as exc:
+        raise ConfigError(f"data_backgrounds {exc}") from None
 
 
 _TIE_LITERAL = re.compile(r"^[1-9][0-9]*'[hdb][0-9a-fA-F_]+$")
@@ -1364,12 +1401,29 @@ _ALGO_DIRS = set(RTL_ALGORITHMS.values())
 _CONTROLLER_DIRS = _ALGO_DIRS | set(PROGRAMMABLE_DIRS)
 
 
-def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None) -> None:
+_ASYNC_RESET = "@(posedge clk or negedge rst_n)"
+_SYNC_RESET = "@(posedge clk)"
+
+
+def synchronous_reset(text: str, name: str) -> str:
+    """``text``, the source of rtl/ file ``name``, with every flop resetting on the
+    clock edge. Every flop in rtl/ is written ``always_ff @(posedge clk or
+    negedge rst_n)`` with the reset as its first branch, so only the event list
+    changes; one written another way would keep its asynchronous reset, so it is
+    refused."""
+    text = text.replace(_ASYNC_RESET, _SYNC_RESET)
+    if re.search(r"\b(?:pos|neg)edge\s+rst_n\b", text):
+        raise ValueError(f"{name} resets on an edge of rst_n outside {_ASYNC_RESET!r}; reset: sync can't rewrite it")
+    return text
+
+
+def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None, *, reset: str = "async") -> None:
     """Copy the selected algorithm RTL and shared models into the output directory.
 
     Only the chosen ``algo_dir`` is copied (not every algorithm family), and the
     demo ``input_demo_*`` macros are skipped — they are never compiled from the
-    output directory and only add clutter.
+    output directory and only add clutter. With ``reset`` ``"sync"`` the copies
+    reset synchronously; otherwise they are the rtl/ files byte for byte.
     """
     rtl_dir = _find_rtl_dir()
     for source_path in rtl_dir.rglob("*"):
@@ -1384,6 +1438,9 @@ def copy_mbist_rtl(outdir: Path, algo_dir: str | None = None) -> None:
         destination_path = outdir / relative_path
         destination_path.parent.mkdir(parents=True, exist_ok=True)
         copy_writable(source_path, destination_path)
+        if reset == "sync" and source_path.suffix in (".sv", ".v"):
+            text = synchronous_reset(source_path.read_text(encoding="utf-8"), relative_path.as_posix())
+            destination_path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def generate_from_config(
@@ -1571,7 +1628,7 @@ def generate_from_config(
     wrapper_path = module_outdir / f"{output_stem}_mbist.v"
     wrapper_path.write_text(wrapper_text, encoding="utf-8")
 
-    copy_mbist_rtl(module_outdir, controller_dir)
+    copy_mbist_rtl(module_outdir, controller_dir, reset=config.get("reset", "async"))
 
     # A port-only (* blackbox *) model of the memory for synthesis, the same
     # one grade-controller's bundle uses, so any downstream consumer of

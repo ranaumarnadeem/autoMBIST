@@ -94,6 +94,11 @@ below are for a single-port algorithm; a two-port one is at the end.
    {doc}`cli-reference`, and to {doc}`roadmap`. The CLI's own `--algo` help is
    built from `RTL_ALGORITHMS` and needs no edit.
 
+Write every flop that resets as `always_ff @(posedge clk or negedge rst_n)`
+with the reset as its first branch. `reset: sync` rewrites exactly that event
+list in the generated copy and refuses a file with another one
+(`tests/software/test_reset_style.py`).
+
 A two-port algorithm needs a hand-written `_fsm.sv` and `_top.sv` (see
 `rtl/march_2rw/`), its port-type counts in `_MULTI_PORT_ROLE_REQUIREMENTS` and
 its name in `_MULTI_PORT_ALGOS` (both in `generator.py`), its port-suffix rule
@@ -194,7 +199,8 @@ A change that adds an instance or a port needs matching changes elsewhere:
 | Area, cycles or RTL coverage | the golden records ({doc}`development`) | `test_golden_metrics.py`, `test_rtl_coverage.py` |
 
 Behavioral tests run the generated RTL in `tests/integration/` through
-`runner.run_simulation` and a cocotb module in `tests/hardware/`. To give
+`runner.run_simulation` and a cocotb module in `tests/hardware/`, or, when a few
+lines of Verilog can drive the wrapper's pins, through `tests/wrapper_bench.py`. To give
 shared-bus memories different defects, write a `defparam` override module and
 pass it in `EXTRA_SOURCES` and `EXTRA_TOPLEVELS` ({doc}`development`).
 
