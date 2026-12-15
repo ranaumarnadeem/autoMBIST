@@ -230,7 +230,7 @@ memory and no repair:
 | Port | Direction | Meaning |
 |---|---|---|
 | `clk` | in | clock |
-| `rst_n` | in | asynchronous reset, active low |
+| `rst_n` | in | reset, active low; asynchronous unless the spec says `reset: sync` ([Reset](#reset)) |
 | `test_mode` | in | 1: the controller drives the memory; 0: the `func_*` port does |
 | `bist_start` | in | start the BIST (sampled only while `test_mode` is 1) |
 | `bist_done` | out | the BIST has finished |
@@ -256,6 +256,31 @@ Repair adds repair or self-repair ports ({doc}`redundancy`); a controller with
 several memories gives each memory its own functional port
 ({doc}`shared-bus`). `autombist add_jtag` puts the test ports behind a JTAG
 TAP ({doc}`test-access`).
+
+## Reset
+
+Every flop of a controller, and of the repair and diagnosis blocks beside it,
+resets asynchronously on `rst_n` by default (`@(posedge clk or negedge
+rst_n)`). Some targets have no such flop: the LUT flops of many FPGA fabrics
+reset only on a clock edge. For those, set the reset style at the top of the
+spec:
+
+```yaml
+reset: sync          # default: async
+memories:
+  ram0: { model: macros/sram.v }
+```
+
+Every flop is then written `@(posedge clk)`, with the same reset values, so
+the BIST and the self-repair take the same cycles to the same result. It is
+one setting for the whole spec, because the MBIST top gives every controller
+the same `rst_n`.
+
+- Hold `rst_n` low over at least one rising edge of `clk`. The testbenches,
+  the STIL and the JTAG testbench that autoMBIST writes already do.
+- A pulse on `rst_n` between two clock edges does nothing.
+- The APB block (`apb:`) resets synchronously with either setting. The JTAG
+  logic `add_jtag` inserts resets asynchronously with either.
 
 ## What generate writes
 

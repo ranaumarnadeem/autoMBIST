@@ -41,7 +41,7 @@ class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers", "apb")
+_TOP_KEYS = ("name", "memories", "controllers", "apb", "reset")
 _APB_KEYS = ("base",)
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
@@ -85,6 +85,7 @@ class Spec:
     controllers: dict[str, ControllerSpec]
     path: Path | None = None
     apb: ApbSpec | None = None   # apb: in the spec, or None for no APB block
+    reset: str = "async"         # how every controller's flops reset: async or sync
 
 
 @dataclass(frozen=True)
@@ -411,7 +412,20 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     untested = [m for m in memories if m not in owner]
     if untested:
         raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
-    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")))
+    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")),
+                reset=_load_reset(data.get("reset")))
+
+
+def _load_reset(value: Any) -> str:
+    """``reset: sync`` or ``async``. One for the whole spec: the MBIST top gives
+    every controller the same ``rst_n``."""
+    from autombist.generator import RESET_STYLES
+
+    if value is None:
+        return "async"
+    if value not in RESET_STYLES:
+        raise SpecError(f"reset must be one of: {', '.join(RESET_STYLES)}, got {value!r}")
+    return value
 
 
 def _load_apb(value: Any) -> ApbSpec | None:
@@ -525,6 +539,8 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         "memories": {n: copy.deepcopy(memory) for n in names},  # copies: no YAML anchors
         "controllers": {controller: ctrl},
     }
+    if config.get("reset", "async") != "async":
+        data["reset"] = config["reset"]
     header = (
         "# MBIST spec converted from a one-controller config by `autombist convert`.\n"
         "# The memory's pins are written out; replace them with model: <its Verilog\n"
@@ -599,6 +615,8 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["programmable"] = dict(ctrl.programmable)
         if mem.tie:
             config["tie_pins"] = {pin: level for pin, level in mem.tie}
+        if spec.reset != "async":
+            config["reset"] = spec.reset
         builds.append(ControllerBuild(
             name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
         ))

@@ -43,6 +43,10 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- `reset: sync` in `mbist.yml`: every flop of the generated controllers and
+  repair blocks resets on a clock edge, for targets with no asynchronous reset,
+  such as the LUT flops of many FPGA fabrics. The default, `async`, generates
+  the same RTL as before.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write
