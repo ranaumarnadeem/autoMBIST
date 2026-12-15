@@ -163,6 +163,22 @@ value first.
 Column repair on a column-muxed memory also depends on `read_latency` (see
 {doc}`redundancy`).
 
+### A read port that is always on
+
+Some memories ignore the chip select on their read port, or have it tied on:
+many FPGA block RAMs read on every `clk` edge. Set `read_latency: 0` for such a
+memory if its data is valid before the edge after the one that takes the
+address, as a block RAM without an output register gives it.
+
+`read_latency: 1` also passes a good memory, but compares the wrong read. The
+controller issues the read and then waits one cycle with the address held. A
+memory that is always reading reads that address again in the waiting cycle,
+and this second read is the one the controller compares. On a two-port memory
+the first read runs while the other port writes and the second one does not, so
+a read disturbed by that write is never seen
+({doc}`multi-port-guide`). `read_latency: 0` compares the first read, and
+shortens the test by one cycle per read.
+
 ## Choosing a test
 
 The test is the controller's `test:` key. Without it, a single-port memory

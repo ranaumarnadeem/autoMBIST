@@ -51,6 +51,10 @@ The generated controller is the same hardware; its module name becomes
   and wrong bits on the wrapper's ports (`bist_fail_valid`, `bist_fail_addr`,
   `bist_fail_bitmask`), without on-chip self-repair. A controller with several
   memories has one `bist_fail_valid_<memory>` each. Off by default.
+- Documentation: use `read_latency: 0` for a memory whose read port is always
+  enabled, such as many FPGA block RAMs. At `read_latency: 1` the two-port tests
+  compare a second read, made while nothing is written, and miss a read that a
+  write on the other port disturbs.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write
