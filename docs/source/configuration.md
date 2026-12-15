@@ -27,6 +27,7 @@ controllers:
 | `memories` | mapping | required | at least one memory; each key is a Verilog identifier, see [memories](#memories) |
 | `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
 | `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
+| `reset` | string | `async` | `async` or `sync`: how every controller's flops reset on `rst_n` ([Reset](configuring.md#reset)) |
 | `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
 
 Rules for the whole file:
@@ -117,6 +118,9 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `test` | string | `march-1r1w` for an `r` + `w` memory, `march-2rw` for two `rw` ports, else `march-c` | a built-in test: `march-c`, `march-raw`, `march-1r1w`, `march-2rw`, `march-x`, `mats-plus`, `checkerboard`, `march-ss`, `march-c-plus` | {doc}`configuring` |
 | `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
 | `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
+| `data_backgrounds` | `auto` or list | none (solid words) | the whole test runs once per word. `auto` derives the words from `data_width`; a list has at least one non-negative number, each within `data_width` bits and none twice. Refused with `programmable` | [Data backgrounds](configuring.md#data-backgrounds) |
+| `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds | [Failing reads](configuring.md#failing-reads-on-the-ports) |
+| `in_field` | boolean | `false` | adds a March SS test that keeps the memory's contents, on the `field_*` pins. One memory with one read/write port | {doc}`in-field` |
 
 A controller's memories are instantiated in its wrapper as `u_sram` (one
 memory) or `u_mem_<memory>` (several).

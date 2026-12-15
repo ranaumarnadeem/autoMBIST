@@ -911,10 +911,11 @@ _MARCH_CLOCK_NS = 10
 
 def _march_log_timeout_ns(addr_width: int, read_latency: int) -> int:
     """Generous bound on one BIST run: every algorithm here makes at most a few
-    dozen operations per address, each a few cycles plus the read latency."""
+    dozen operations per address, each a few cycles plus the read latency, once
+    per data background."""
     depth = 1 << addr_width
     cycles = 64 * depth * (read_latency + 4) + 2000
-    return 2 * cycles * _MARCH_CLOCK_NS
+    return 2 * cycles * _MARCH_CLOCK_NS * int(os.getenv("BACKGROUNDS", "1"))
 
 
 def _fail_strobes(dut, algo_name: str):

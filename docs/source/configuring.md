@@ -163,6 +163,22 @@ value first.
 Column repair on a column-muxed memory also depends on `read_latency` (see
 {doc}`redundancy`).
 
+### A read port that is always on
+
+Some memories ignore the chip select on their read port, or have it tied on:
+many FPGA block RAMs read on every `clk` edge. Set `read_latency: 0` for such a
+memory if its data is valid before the edge after the one that takes the
+address, as a block RAM without an output register gives it.
+
+`read_latency: 1` also passes a good memory, but compares the wrong read. The
+controller issues the read and then waits one cycle with the address held. A
+memory that is always reading reads that address again in the waiting cycle,
+and this second read is the one the controller compares. On a two-port memory
+the first read runs while the other port writes and the second one does not, so
+a read disturbed by that write is never seen
+({doc}`multi-port-guide`). `read_latency: 0` compares the first read, and
+shortens the test by one cycle per read.
+
 ## Choosing a test
 
 The test is the controller's `test:` key. Without it, a single-port memory
@@ -181,7 +197,8 @@ gets `march-c`, an `r` + `w` memory `march-1r1w` and a two-`rw` memory
 | `march-1r1w` | 1 read + 1 write | March C- with reads on the read port and writes on the write port | 10n |
 | `march-2rw` | 2 read/write | six elements over two symmetric ports | see {doc}`multi-port-guide` |
 
-Data backgrounds are all-zero and all-one words (`checkerboard` excepted).
+Every test gives all the bits of a word one value, so none of them sees a short
+between two bits of a word; add [data backgrounds](#data-backgrounds) for that.
 Every test supports on-chip self-repair.
 
 `march-c` is the default. `march-ss` is for memories where an escape costs more
@@ -193,6 +210,58 @@ example `march-c-plus` detects stuck-open cells, which `march-ss` misses.
 To compare the fault coverage of algorithms on your memory size before you
 pick one, use the research shell ({doc}`algo-shell-guide`). To change the test
 after tape-out, make the controller programmable ({doc}`programmable`).
+
+## Data backgrounds
+
+A march test writes all-zero and all-one words. If two bits of one word are
+shorted, both always hold the same value, every read is right and the memory
+passes. `checkerboard` has the same gap: it alternates words, not the bits in
+one.
+
+`data_backgrounds` on a controller repeats the whole test under several data words,
+the backgrounds. Each is XORed into what the controller writes and into what it
+reads back, so two bits that differ in a background hold different values
+through that run, and a short between them fails:
+
+```yaml
+controllers:
+  mbist1:
+    memories: [ram0]
+    test: march-c
+    data_backgrounds: auto             # derived from data_width
+```
+
+| Value | What runs |
+|---|---|
+| absent | the test once, with solid words |
+| `auto` | the test once per word of a set in which any two bits differ at least once: all-zero, then one word per bit of the bit index. For 16 bits: `0x0000`, `0x5555`, `0x3333`, `0x0F0F`, `0x00FF` |
+| a list, such as `[0x00, 0x55]` | the test once per listed word, in that order. Each word fits in `data_width`, and none appears twice |
+
+It is one BIST for the outside: one `bist_start`, one `bist_done` at the end, and
+`bist_fail` is 1 if any background failed. On-chip self-repair takes the fails of
+every background into account.
+
+**What it finds.** In simulation on an 8-bit memory, every short between two
+bits of a word, AND and OR type, 28 pairs each: solid words find none, `auto`
+finds all, with every test tried. In the research shell, `march_c` under the
+same backgrounds also finds all 112 state coupling faults inside an 8-bit word.
+Other coupling inside a word depends on the march as well: grade yours with
+`gen_faults --intra-word` and `run --backgrounds` ({doc}`algo-shell-guide`).
+
+**What it costs.** Test time, once per background: `auto` runs the test
+`1 + ceil(log2(data_width))` times, 5 for 16 bits and 6 for 32. The logic is
+small: with 8-bit words and 16 addresses, four backgrounds take the `march-c`
+wrapper from 185 to 223 generic cells. A list of one word needs no sequencer and
+takes the `march-1r1w` wrapper from 171 to 172.
+
+Give a list when you know the memory better than its width says. If one
+controller tests several narrow memories side by side as one wide word, the bits
+of different memories can't short, so repeating the narrow memory's words is
+enough: seven 16-bit memories need 5 words of 112 bits, where `auto` would run 8.
+
+A `programmable:` controller takes its background with each program instead
+(`background:` in `test.yml`, {doc}`programmable`), so `data_backgrounds` is refused
+with it.
 
 ## Fault injection
 
@@ -230,7 +299,7 @@ memory and no repair:
 | Port | Direction | Meaning |
 |---|---|---|
 | `clk` | in | clock |
-| `rst_n` | in | asynchronous reset, active low |
+| `rst_n` | in | reset, active low; asynchronous unless the spec says `reset: sync` ([Reset](#reset)) |
 | `test_mode` | in | 1: the controller drives the memory; 0: the `func_*` port does |
 | `bist_start` | in | start the BIST (sampled only while `test_mode` is 1) |
 | `bist_done` | out | the BIST has finished |
@@ -256,6 +325,65 @@ Repair adds repair or self-repair ports ({doc}`redundancy`); a controller with
 several memories gives each memory its own functional port
 ({doc}`shared-bus`). `autombist add_jtag` puts the test ports behind a JTAG
 TAP ({doc}`test-access`).
+
+### Failing reads on the ports
+
+`bist_fail` says that a read was wrong, not which one. `fail_ports: true` on a
+controller brings out every failing read as it happens:
+
+```yaml
+controllers:
+  mbist1:
+    memories: [ram0]
+    fail_ports: true
+```
+
+| Port | Direction | Meaning |
+|---|---|---|
+| `bist_fail_valid` | out | 1 for the one `clk` cycle in which the controller finds a read wrong |
+| `bist_fail_addr` | out | that read's address, `addr_width` bits |
+| `bist_fail_bitmask` | out | one bit per data bit, 1 where the word read was wrong, `data_width` bits |
+| `bist_fail_background` | out | with several [data backgrounds](#data-backgrounds): which one that read ran under, counted from 0 in the order they run |
+
+Sample them on the rising edge of `clk`; the others mean something only while
+`bist_fail_valid` is 1. Nothing is stored: every failing read is reported in its
+own cycle, first to last, and a defective cell is read several times in a test,
+so it is reported several times. A controller with several
+memories has one `bist_fail_valid_<memory>` per memory and shares the address
+and the bits. The ports need no repair logic and work beside every `repair:`
+option and `programmable:`; during an on-chip self-repair they report the reads
+of each of its passes.
+
+They are plain pins of the MBIST top, `<controller>_bist_fail_valid` and so on.
+`add_jtag` and the APB block leave them out, because neither can follow a
+signal that lasts one `clk` cycle. Connect them to your own logic, for example a
+register that keeps the first failure. To read failing addresses over JTAG, use
+the diagnosis log ({doc}`redundancy`).
+
+## Reset
+
+Every flop of a controller, of the repair and diagnosis blocks beside it and of
+the power-on self-test block (`power_on:`) resets asynchronously on `rst_n` by default (`@(posedge clk or negedge
+rst_n)`). Some targets have no such flop: the LUT flops of many FPGA fabrics
+reset only on a clock edge. For those, set the reset style at the top of the
+spec:
+
+```yaml
+reset: sync          # default: async
+memories:
+  ram0: { model: macros/sram.v }
+```
+
+Every flop is then written `@(posedge clk)`, with the same reset values, so
+the BIST and the self-repair take the same cycles to the same result. It is
+one setting for the whole spec, because the MBIST top gives every controller
+the same `rst_n`.
+
+- Hold `rst_n` low over at least one rising edge of `clk`. The testbenches,
+  the STIL and the JTAG testbench that autoMBIST writes already do.
+- A pulse on `rst_n` between two clock edges does nothing.
+- The APB block (`apb:`) resets synchronously with either setting. The JTAG
+  logic `add_jtag` inserts resets asynchronously with either.
 
 ## What generate writes
 

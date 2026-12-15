@@ -43,6 +43,24 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- `reset: sync` in `mbist.yml`: every flop of the generated controllers, repair
+  blocks and power-on self-test resets on a clock edge, for targets with no asynchronous reset,
+  such as the LUT flops of many FPGA fabrics. The default, `async`, generates
+  the same RTL as before.
+- `fail_ports: true` on a controller in `mbist.yml`: each failing read's address
+  and wrong bits on the wrapper's ports (`bist_fail_valid`, `bist_fail_addr`,
+  `bist_fail_bitmask`), without on-chip self-repair. A controller with several
+  memories has one `bist_fail_valid_<memory>` each. Off by default.
+- `data_backgrounds:` on a fixed controller in `mbist.yml`: one BIST runs the whole
+  test once per data background, so it finds shorts between two bits of a word,
+  which the solid words of every fixed test miss. `auto` derives the words from
+  `data_width`; a list gives them. With `fail_ports: true` the wrapper also says
+  which background each failing read ran under (`bist_fail_background`). Absent,
+  the generated RTL is the same as before.
+- Documentation: use `read_latency: 0` for a memory whose read port is always
+  enabled, such as many FPGA block RAMs. At `read_latency: 1` the two-port tests
+  compare a second read, made while nothing is written, and miss a read that a
+  write on the other port disturbs.
 - Power-on self-test: `power_on:` in `mbist.yml` adds a block to the MBIST top
   that runs every controller after reset, with no tester and no CPU. A
   controller with on-chip self-repair runs that sequence, so its repair is in
@@ -50,6 +68,12 @@ The generated controller is the same hardware; its module name becomes
   controller that hangs fails at a cycle limit, and the result is on pins and,
   with `apb:`, in read-only registers. One fixed March C controller gains 94
   cells. See `docs/source/power-on.md`.
+- In-field test: `in_field: true` on a controller in `mbist.yml` adds a March SS
+  test that keeps the memory's contents, so the chip can run it while in use. It
+  can be stopped early, and its pins are also APB registers and on the JTAG
+  network. It needs the memory to itself for the whole run and roughly
+  quadruples a small controller's area. For one memory with one read/write
+  port. See `docs/source/in-field.md`.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write

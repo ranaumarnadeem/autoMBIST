@@ -94,6 +94,11 @@ below are for a single-port algorithm; a two-port one is at the end.
    {doc}`cli-reference`, and to {doc}`roadmap`. The CLI's own `--algo` help is
    built from `RTL_ALGORITHMS` and needs no edit.
 
+Write every flop that resets as `always_ff @(posedge clk or negedge rst_n)`
+with the reset as its first branch. `reset: sync` rewrites exactly that event
+list in the generated copy and refuses a file with another one
+(`tests/software/test_reset_style.py`).
+
 A two-port algorithm needs a hand-written `_fsm.sv` and `_top.sv` (see
 `rtl/march_2rw/`), its port-type counts in `_MULTI_PORT_ROLE_REQUIREMENTS` and
 its name in `_MULTI_PORT_ALGOS` (both in `generator.py`), its port-suffix rule
@@ -188,13 +193,14 @@ A change that adds an instance or a port needs matching changes elsewhere:
 | What changed | Also update | Test that catches it |
 |---|---|---|
 | A new module instance | `manifest.py` `build_instances` (path, module, parameters, sources). The `tb/` testbench and the synthesis plan take their source lists from it | `tests/software/test_manifest.py`, `tests/integration/test_testbench_e2e.py` |
-| A new RTL file in `rtl/` | Nothing for `generate` (`copy_mbist_rtl` copies every file in `rtl/` except other algorithms' directories and `input_demo*`). For `simulate`, list it in `tests/hardware/Makefile` if it is compiled through that Makefile | the integration test for the feature |
+| A new RTL file in `rtl/` | Nothing for `generate` (`copy_mbist_rtl` copies every file in `rtl/` except other algorithms' directories, `input_demo*`, and `march_field.sv` without `in_field`). For `simulate`, list it in `tests/hardware/Makefile` if it is compiled through that Makefile | the integration test for the feature |
 | A new control or status port | `testaccess.classify_test_access_ports`, in the wrapper's port order, so `add_jtag` wraps it | `tests/software/test_testaccess_classification.py` |
 | A new input port that must idle high | `testbench._idles_high` (the testbench drives other inputs low) | `tests/integration/test_testbench_e2e.py` |
 | Area, cycles or RTL coverage | the golden records ({doc}`development`) | `test_golden_metrics.py`, `test_rtl_coverage.py` |
 
 Behavioral tests run the generated RTL in `tests/integration/` through
-`runner.run_simulation` and a cocotb module in `tests/hardware/`. To give
+`runner.run_simulation` and a cocotb module in `tests/hardware/`, or, when a few
+lines of Verilog can drive the wrapper's pins, through `tests/wrapper_bench.py`. To give
 shared-bus memories different defects, write a `defparam` override module and
 pass it in `EXTRA_SOURCES` and `EXTRA_TOPLEVELS` ({doc}`development`).
 

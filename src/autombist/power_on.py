@@ -123,8 +123,10 @@ def render_instance(top: str, power: PowerOnPlan) -> list[str]:
     return lines + ["    );", ""]
 
 
-def render_power_on(top: str, power: PowerOnPlan, spec_file: str) -> str:
-    """The power-on block, module ``<top>_post``."""
+def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str = "async") -> str:
+    """The power-on block, module ``<top>_post``. ``reset`` is the spec's: ``sync``
+    resets its flops on a clock edge, as the controllers' then do."""
+    reset_edge = "" if reset == "sync" else " or negedge rst_n"
     active = [run for group in power.groups for run in group]
     n = len(active)
     last = len(power.groups) - 1
@@ -185,7 +187,7 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str) -> str:
         "        endcase",
         "    end",
         "",
-        "    always_ff @(posedge clk or negedge rst_n) begin",
+        f"    always_ff @(posedge clk{reset_edge}) begin",
         "        if (!rst_n) begin",
         "            state    <= S_IDLE;",
         "            group    <= '0;",

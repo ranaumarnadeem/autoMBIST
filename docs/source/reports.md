@@ -16,8 +16,8 @@ commands that write them are in {doc}`cli-reference`.
 | `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word (`controller` is null for the power-on result) |
 | `out/<name>_post.v` | With `power_on:` in the spec: the power-on self-test block (instance `u_post` in the top, {doc}`power-on`). `build.json` then has a `power_on` entry: `verilog`, `module`, `max_cycles`, `groups` (each a list of `{controller, runs, limit}`, `runs` being `bist` or `self_repair`) and `failed_bits`, the controller behind each bit of `post_failed` |
 | `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
-| `out/build.json` | The record of what was built, which `add_jtag` reads |
-| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit |
+| `out/build.json` | The record of what was built, which `add_jtag` reads. A controller with `in_field: true` has an `in_field` entry: `patterns`, `cycles` (one run) and `max_stop_cycles` ({doc}`in-field`) |
+| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit; the length of each in-field test |
 
 `add_jtag` then writes `out/jtag/` and `out/test.yml`, and `patterns` writes
 `out/patterns/<test file name>/` (see [jtag/](#jtag)).
@@ -130,7 +130,7 @@ Each entry of `instances`:
 |---|---|
 | `hierarchical_path`, `instance_name` | e.g. `u_algo_top`, `u_sram`, or `u_mem_<name>` under shared-bus |
 | `module_type` | Module name |
-| `category` | `memory`, `mbist_controller`, `self_repair`, `diagnosis` or `repair_remap` |
+| `category` | `memory`, `mbist_controller`, `in_field_test`, `self_repair`, `diagnosis` or `repair_remap` |
 | `hierarchy_hint` | `blackbox` for memories, `separate` for test instruments |
 | `parameters` | Parameter values the wrapper instantiates it with (instruments only). Integers, except a programmable controller's `DEFAULT_PROG`, a sized Verilog literal such as `188'h...` (too wide for an integer parameter); pass it to Yosys `chparam` as written |
 | `sources` | Its source files, relative to the module directory |

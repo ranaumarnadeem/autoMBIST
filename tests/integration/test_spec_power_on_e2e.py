@@ -422,3 +422,31 @@ def test_the_limit_covers_a_self_repair_that_retires_a_faulty_spare(tmp_path):
     assert (result["done"], result["fail"]) == ("1", "0")
     one_pass = bist_cycles(yaml.safe_load((out / build["controllers"][0]["config"]).read_text()))
     assert 3 * one_pass < int(result["cycles"]) <= build["power_on"]["max_cycles"]
+
+
+@needs_sim
+def test_it_follows_the_specs_reset_style_and_waits_for_every_data_background(tmp_path):
+    """reset: sync reaches the block too, so the whole MBIST top has no flop with an
+    asynchronous reset. The limit counts each controller's data backgrounds: one
+    sized for a single run of the test would fail a good memory."""
+    from autombist.testbench import bist_cycle_bound
+
+    data = _data({"schedule": {"mbist1": False, "mbist3": 1}})
+    data["reset"] = "sync"
+    for controller in ("mbist2", "mbist3"):
+        data["controllers"][controller]["data_backgrounds"] = "auto"
+    out, build = _generate(tmp_path, data)
+    texts = [path.read_text() for path in _sources(out, build)]
+    assert any("module chip_mbist_post" in text and "always_ff @(posedge clk) begin" in text for text in texts)
+    assert not any("edge rst_n" in text for text in texts)
+
+    (result,) = _results(_simulate(tmp_path, out, build, _models(data), RUN))
+    assert (result["done"], result["fail"]) == ("1", "0")
+    snapshot = yaml.safe_load((out / build["controllers"][1]["config"]).read_text())
+    assert len(snapshot.pop("data_backgrounds")) == 4
+    assert 2 * bist_cycle_bound(snapshot) < int(result["cycles"]) <= build["power_on"]["max_cycles"]
+
+    # The default is unchanged.
+    data.pop("reset")
+    out, _ = _generate(tmp_path / "async", data)
+    assert "always_ff @(posedge clk or negedge rst_n) begin" in (out / f"{TOP}_post.v").read_text()

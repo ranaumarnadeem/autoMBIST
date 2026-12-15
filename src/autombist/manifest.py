@@ -412,6 +412,13 @@ def build_instances(config: dict[str, Any]) -> list[dict[str, Any]]:
     flags = _redundancy_flags(config)
     instances = _memory_instances(config, f"{config['memory_name']}_bbox.v")
     instances.append(_controller_instance(config))
+    if config.get("in_field"):
+        geo = _geometry(config)
+        instances.append(_instrument(
+            "u_march_field", "u_march_field", "march_field", "in_field_test", "in_field",
+            {"ADDR_WIDTH": geo["addr_width"], "DATA_WIDTH": geo["data_width"], "READ_LATENCY": geo["read_latency"],
+             "PATTERN_BITS": int(config["field_pattern_bits"])},
+        ))
     if _is_shared_bus(config):
         instances.extend(_shared_bus_instances(config, flags))
     else:

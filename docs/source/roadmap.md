@@ -47,6 +47,9 @@ All of it is described in {doc}`redundancy`.
 
 ### Test access and handoff
 
+- Data backgrounds for the fixed controllers (`data_backgrounds:`): one BIST repeats
+  the test under several data words and finds shorts inside a word. See
+  {doc}`configuring`.
 - Programmable MBIST (`programmable:`): the controller reads its march test,
   data background and retention pauses from pins, loaded over JTAG after
   tape-out, and runs its built-in test when they idle. Every memory shape
@@ -63,6 +66,8 @@ All of it is described in {doc}`redundancy`.
 - A power-on self-test (`power_on:`): a block in the MBIST top that runs every
   controller, or its self-repair, after reset, in groups, with a cycle limit
   and one pass/fail result on pins and over APB. See {doc}`power-on`.
+- An in-field test (`in_field:`): a March SS test that keeps the memory's
+  contents, with an early stop, on pins, APB and JTAG. See {doc}`in-field`.
 - Controller grading with FaultFlow (`grade-controller`): scan ATPG on the
   MBIST logic, driven by the manifest.
 - Example LibreLane hardening of wrapped OpenRAM sky130 macros, with `harden`,
@@ -98,8 +103,8 @@ All of it is described in {doc}`redundancy`.
 - Program words for the APB C header.
 - The spec flow, beyond the first version: a clock per controller and deeper
   network trees. See {doc}`spec-flow`.
-- Transparent, periodic in-field BIST that restores the memory's contents, and
-  awareness of ECC.
+- The in-field test, beyond the first version: controllers with several
+  memories, two-port memories, a failing address, and awareness of ECC.
 - A hierarchical controller of controllers on top of the shared bus.
 - A fuse or NVM model behind the persisted repair signature.
 - Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),

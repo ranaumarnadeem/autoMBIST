@@ -51,7 +51,8 @@ A programmable controller takes a new test the same way: write `prog_data`,
 (`iWrite mbist1_prog_data ...`).
 
 The BIST overwrites the memory, so save anything you need first, and keep the
-rest of the chip off the memory while it runs.
+rest of the chip off the memory while it runs. {doc}`in-field` has a test that
+keeps the contents, with its own registers.
 
 ## The register map
 

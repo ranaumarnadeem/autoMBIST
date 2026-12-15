@@ -16,6 +16,7 @@ ADDR_WIDTH ?= 10
 DATA_WIDTH ?= 32
 READ_LATENCY ?= 1
 NUM_MEMORIES ?= 2
+BACKGROUNDS ?= 1
 ALGO ?= march-c
 ALGO_DIR := $(subst -,_,$(ALGO))
 ALGO_TEST ?= 0
@@ -74,6 +75,9 @@ else
 REMAP_SOURCE :=
 endif
 
+# The contents-preserving test (in_field: true), which generate copies only then.
+FIELD_SOURCE := $(wildcard $(MODULE_OUTDIR)/march_field.sv)
+
 # Caller-supplied extra Verilog sources, compiled into the same unit as
 # everything else below -- e.g. a defparam-override module a test writes to
 # give two otherwise-identical shared-bus memory instances distinct baked-in
@@ -107,6 +111,7 @@ else
 VERILOG_SOURCES := $(WRAPPER_FILE) \
                    $(SABOTEUR_SOURCE) \
                    $(REMAP_SOURCE) \
+                   $(FIELD_SOURCE) \
                    $(SRAM_SOURCE) \
                    $(CONTROLLER_SOURCES) \
                    $(EXTRA_SOURCES)
@@ -129,6 +134,7 @@ export ADDR_WIDTH
 export DATA_WIDTH
 export READ_LATENCY
 export NUM_MEMORIES
+export BACKGROUNDS
 export NUM_DIAGNOSIS_ENTRIES
 export MEMORY_NAME
 export MODULE_OUTDIR

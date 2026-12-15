@@ -207,10 +207,9 @@ If the campaign grades a controller (`--fsm`), add `--check-sequence`.
 - No ISO 26262-5 Annex D mapping and no low/medium/high rating. The fault classes
   come from the memory-test literature and have not been checked against the
   standard.
-- Power-on BIST only. There is no transparent or periodic in-field BIST, so the
-  figures are no evidence for faults that appear while the chip runs. A
-  programmable wrapper can load a different march test after tape-out
-  ({doc}`programmable`), but it still destroys the memory's contents.
+- The figures are for the algorithm as `test` runs it, on fixed data. They do not
+  cover the in-field test ({doc}`in-field`), whose coverage of faults between
+  the bits of a word depends on the data in the memory.
 - No soft-error model and no ECC. Transient faults are not modelled.
 - No grading of the BIST controller's own faults.
 - No silicon data. The figures come from injecting the listed faults into a

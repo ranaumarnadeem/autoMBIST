@@ -10,6 +10,14 @@ march-1r1w:
   bist_cycles: 281
   cells: 171
   flops: 20
+march-1r1w-fail-ports:
+  bist_cycles: 281
+  cells: 181
+  flops: 20
+march-1r1w-one-background:
+  bist_cycles: 281
+  cells: 172
+  flops: 20
 march-2rw:
   bist_cycles: 243
   cells: 205
@@ -18,6 +26,10 @@ march-c:
   bist_cycles: 401
   cells: 185
   flops: 15
+march-c-backgrounds:
+  bist_cycles: 1607
+  cells: 223
+  flops: 17
 march-c-plus:
   bist_cycles: 593
   cells: 202
@@ -83,6 +95,11 @@ selfrepair-2d-1r1w-muxed:
   cells: 883
   flops: 94
   selfrepair_cycles: 567
+selfrepair-2d-backgrounds:
+  bist_cycles: 1607
+  cells: 626
+  flops: 59
+  selfrepair_cycles: 3219
 selfrepair-2d-deferred-diagnosis:
   bist_cycles: 401
   cells: 981
@@ -111,6 +128,11 @@ selfrepair-2rw-2d-retry:
 selfrepair-row:
   bist_cycles: 401
   cells: 330
+  flops: 41
+  selfrepair_cycles: 807
+selfrepair-row-fail-ports:
+  bist_cycles: 401
+  cells: 337
   flops: 41
   selfrepair_cycles: 807
 selfrepair-row-muxed-retry:
@@ -150,10 +172,18 @@ shared-bus-2rw:
   bist_cycles: 490
   cells: 273
   flops: 27
+shared-bus-2rw-backgrounds-fail-ports:
+  bist_cycles: 1466
+  cells: 358
+  flops: 29
 shared-bus-2rw-tester-2d:
   bist_cycles: 490
   cells: 453
   flops: 27
+shared-bus-fail-ports:
+  bist_cycles: 1209
+  cells: 291
+  flops: 22
 shared-bus-selfrepair-2d:
   bist_cycles: 806
   cells: 1079

@@ -150,7 +150,7 @@ autombist patterns out/test.yml
 | `test.yml` key | Meaning |
 |---|---|
 | `test` | `default` (the built-in test), a built-in name such as `march-ss`, or a program file, relative to `test.yml` |
-| `background` | The data background, a number such as `0x55`; default 0 |
+| `background` | The data background, a number such as `0x55`; default 0. One per program; a fixed controller can run several in one BIST ([Data backgrounds](configuring.md#data-backgrounds)) |
 | `pause_cycles` | The pause length in clk cycles; default the program's own `t<N>`, else 0 |
 
 The `run_mbist` PDL, the vectors, the JTAG testbench and the STIL all write

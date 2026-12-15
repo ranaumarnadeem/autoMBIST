@@ -137,6 +137,25 @@ E1 and E4 write two different addresses in one cycle, E2 reads one address
 through both ports in one cycle, and E3 reads and writes neighbouring
 addresses in one cycle.
 
+### Read latency on a read port that is always on
+
+The point of reading and writing in one cycle is to catch a read that the other
+port's write disturbs, so the read that is compared must be the one made in that
+cycle. On a memory whose read port is always enabled, as in many FPGA block
+RAMs, that depends on `read_latency`:
+
+| `read_latency` | What happens | A read disturbed by the other port's write |
+|---|---|---|
+| `1` | the controller waits a cycle in which no port writes; the memory, still enabled, reads the address again, and the controller compares this second read | missed |
+| `0` | the controller compares the first read | found |
+
+Use `read_latency: 0` for such a memory. It needs the read data to be valid
+before the `clk` edge after the one that takes the address, which a block RAM
+without an output register gives. This holds for `march-1r1w` (E1 to E4) and for
+`march-2rw` (E3). A memory that reads only while its chip select is active keeps
+the first read's data through the waiting cycle, so `read_latency: 1` compares
+the right read there.
+
 ## Fault injection
 
 `--test` works on both shapes. `march-1r1w` adds a fault type,
