@@ -332,8 +332,8 @@ def test_synthesize_sram_script_candidates_cover_an_installed_layout(tmp_path: P
 
     packaged, repo_relative = _script_candidates(module)
     assert packaged == module.parent / "scripts" / "synthesize_sram.py"
-    assert "autombist" in packaged.parts, "wheel lookup must stay inside the package"
-    assert "autombist" not in repo_relative.parts, (
+    assert module.parent in packaged.parents, "wheel lookup must stay inside the package"
+    assert module.parent not in repo_relative.parents, (
         "the old repo-relative form escapes the package in an installed layout "
         "-- that was the bug"
     )
