@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from .types import RepairSignature, RepairSolution, SpareGeometry
 
-__all__ = ["encode_repair", "encode_row_repair"]
+__all__ = ["decode_repair", "encode_repair", "encode_row_repair"]
 
 
 def _require_solution(solution: object, fn_name: str) -> None:
@@ -132,3 +132,36 @@ def encode_row_repair(
         faulty_row_addr |= faulty_addr << (spare_index * addr_width)
 
     return RepairSignature(row_repair_en=row_repair_en, faulty_row_addr=faulty_row_addr)
+
+
+def decode_repair(signature: RepairSignature, spare_geometry: SpareGeometry) -> RepairSolution:
+    """Unpack a signature into the rows and columns it repairs: the inverse of
+    :func:`encode_repair`, for one read back from a chip (the ``repaired_*`` pins
+    of ``onchip_repair_output``).
+
+    The slice of a spare that is not enabled is ignored: on a chip it can hold
+    anything. ``ValueError`` if an enable bit names a spare the geometry does not
+    have, or if two spares name the same row or column, which no analyzer does."""
+    if signature.row_repair_en >> spare_geometry.num_spare_rows or signature.row_repair_en < 0:
+        raise ValueError(
+            f"row_repair_en {signature.row_repair_en:#x} enables more than {spare_geometry.num_spare_rows} spare rows")
+    if signature.col_repair_en >> spare_geometry.num_spare_cols or signature.col_repair_en < 0:
+        raise ValueError(
+            f"col_repair_en {signature.col_repair_en:#x} enables more than {spare_geometry.num_spare_cols} spare columns")
+
+    def unpack(enables: int, packed: int, width: int, count: int, what: str) -> dict[int, int]:
+        found: dict[int, int] = {}
+        for spare in range(count):
+            if enables >> spare & 1:
+                value = packed >> (spare * width) & ((1 << width) - 1)
+                if value in found:
+                    raise ValueError(f"spare {what}s {found[value]} and {spare} both replace {what} {value}")
+                found[value] = spare
+        return found
+
+    return RepairSolution(
+        row_map=unpack(signature.row_repair_en, signature.faulty_row_addr, spare_geometry.addr_width,
+                       spare_geometry.num_spare_rows, "row"),
+        col_map=unpack(signature.col_repair_en, signature.faulty_bit, spare_geometry.bit_index_width,
+                       spare_geometry.num_spare_cols, "column"),
+    )

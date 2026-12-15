@@ -8,6 +8,7 @@
 {% set col_remap = has_onchip_col_repair if has_onchip_selfrepair else has_col_repair %}
 {% set has_dual_rw_col_repair = col_remap and (normalized_ports.values() | map(attribute='type') | list | sort) == ['rw', 'rw'] %}
 {% set has_onchip_repair_persistence = has_onchip_selfrepair and redundancy.onchip_repair_persistence %}
+{% set has_onchip_repair_output = has_onchip_selfrepair and redundancy.onchip_repair_output %}
 {% set has_onchip_diagnosis = has_onchip_selfrepair and redundancy.onchip_diagnosis %}
 {% set has_onchip_spare_retry = has_onchip_selfrepair and redundancy.onchip_spare_retry %}
 {% set spare_retry_limit = (redundancy.num_spare_rows + (redundancy.num_spare_cols if has_onchip_col_repair else 0)) if has_onchip_spare_retry else 0 %}
@@ -198,6 +199,28 @@
    (step 2), not handled here. #}
 {% set num_memories = memories|length if memories is defined else 1 %}
 {% set is_shared_bus = num_memories > 1 %}
+{# onchip_repair_output: one pin set, or one per memory, <pin>_<memory>. #}
+{% set repair_output_suffixes = [""] %}
+{% if is_shared_bus %}
+{% set repair_output_suffixes = [] %}
+{% for mem in memories %}{% set _ = repair_output_suffixes.append("_" ~ mem.name) %}{% endfor %}
+{% endif %}
+{% macro repair_output_assigns() %}
+    // The analyzer's registers change while a run is under way (a retry, the
+    // deferred second pass), so the pins show only a repair that passed.
+    logic repaired_valid;
+    assign repaired_valid = self_repair_done && !self_repair_fail;
+{% for s in repair_output_suffixes %}
+{% set src = ("_arr[" ~ loop.index0 ~ "]") if is_shared_bus else "" %}
+    assign repaired_row_en{{ s }}   = repaired_valid ? row_repair_en{{ src }} : '0;
+    assign repaired_row_addr{{ s }} = repaired_valid ? faulty_row_addr{{ src }} : '0;
+{% if has_onchip_col_repair %}
+    assign repaired_col_en{{ s }}   = repaired_valid ? col_repair_en{{ src }} : '0;
+    assign repaired_bit{{ s }}      = repaired_valid ? faulty_bit{{ src }} : '0;
+{% endif %}
+{% endfor %}
+
+{%- endmacro %}
 {% set mem_sel_width = (num_memories - 1).bit_length() if is_shared_bus else 1 %}
 {# Shared-bus self-repair: the per-memory controller signals and signatures. The
    single-port body's data-path arrays are included; a two-port body declares
@@ -834,6 +857,18 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 {% endif %}
   , output logic repair_load_done
+{% endif %}
+{% if has_onchip_repair_output %}
+  // The repair the last self-repair worked out, packed as the fuse_* inputs
+  // take it; 0 unless self_repair_done is high and self_repair_fail low.
+{% for s in repair_output_suffixes %}
+  , output logic [{{ redundancy.num_spare_rows }}-1:0] repaired_row_en{{ s }}
+  , output logic [{{ redundancy.num_spare_rows }}*ADDR_WIDTH-1:0] repaired_row_addr{{ s }}
+{% if has_onchip_col_repair %}
+  , output logic [{{ redundancy.num_spare_cols }}-1:0] repaired_col_en{{ s }}
+  , output logic [{{ redundancy.num_spare_cols }}*{{ redundancy.bit_index_width }}-1:0] repaired_bit{{ s }}
+{% endif %}
+{% endfor %}
 {% endif %}
 {% if has_onchip_diagnosis %}
 {% if is_shared_bus %}
@@ -2206,4 +2241,7 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 {% endif %}
 
+{% if has_onchip_repair_output %}
+{{ repair_output_assigns() }}
+{% endif %}
 endmodule

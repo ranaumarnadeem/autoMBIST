@@ -185,6 +185,7 @@ def classify_test_access_ports(
     *,
     onchip_selfrepair: bool = False,
     onchip_repair_persistence: bool = False,
+    onchip_repair_output: bool = False,
     onchip_diagnosis: bool = False,
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
@@ -256,6 +257,16 @@ def classify_test_access_ports(
                     TestAccessPort(f"fuse_faulty_bit{s}", "control", width=num_spare_cols * bit_index_width)
                 )
         ports.append(TestAccessPort("repair_load_done", "status"))
+    if onchip_repair_output:
+        for s in suffixes:
+            if num_spare_rows > 0 and addr_width > 0:
+                ports.append(TestAccessPort(f"repaired_row_en{s}", "status", width=num_spare_rows))
+                ports.append(TestAccessPort(f"repaired_row_addr{s}", "status", width=num_spare_rows * addr_width))
+            if num_spare_cols > 0 and bit_index_width > 0:
+                ports.append(TestAccessPort(f"repaired_col_en{s}", "status", width=num_spare_cols))
+                ports.append(
+                    TestAccessPort(f"repaired_bit{s}", "status", width=num_spare_cols * bit_index_width)
+                )
     if onchip_diagnosis:
         for s in suffixes:
             if num_diagnosis_entries > 0 and addr_width > 0:
@@ -331,6 +342,7 @@ def wrap_test_access(
     *,
     onchip_selfrepair: bool = False,
     onchip_repair_persistence: bool = False,
+    onchip_repair_output: bool = False,
     onchip_diagnosis: bool = False,
     num_spare_rows: int = 0,
     num_diagnosis_entries: int = 0,
@@ -386,6 +398,7 @@ def wrap_test_access(
     ports = classify_test_access_ports(
         onchip_selfrepair=onchip_selfrepair,
         onchip_repair_persistence=onchip_repair_persistence,
+        onchip_repair_output=onchip_repair_output,
         onchip_diagnosis=onchip_diagnosis,
         num_spare_rows=num_spare_rows,
         num_diagnosis_entries=num_diagnosis_entries,
@@ -852,11 +865,15 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
             "pause_bits": _config_int(programmable, "pause_bits", "programmable_rtl.", minimum=1),
             "data_width": _config_int(config, "data_width", "", minimum=1),
         }
+    output: dict[str, bool] = {}
+    if _config_bool(redundancy, "onchip_repair_output", "redundancy."):
+        output["onchip_repair_output"] = True
     if config.get("in_field"):
         program["field_pattern_bits"] = _config_int(config, "field_pattern_bits", "", minimum=1)
     return {
         **columns,
         **program,
+        **output,
         "memories": memories,
         "onchip_selfrepair": _config_bool(redundancy, "onchip_selfrepair", "redundancy."),
         "onchip_repair_persistence": _config_bool(redundancy, "onchip_repair_persistence", "redundancy."),

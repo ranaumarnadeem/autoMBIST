@@ -671,7 +671,7 @@ def _validate_repair_ports(loaded: dict[str, Any]) -> None:
 
 _REDUNDANCY_KEYS = frozenset({
     "num_spare_rows", "num_spare_cols", "words_per_row", "onchip_selfrepair",
-    "onchip_repair_persistence", "onchip_diagnosis", "num_diagnosis_entries",
+    "onchip_repair_persistence", "onchip_repair_output", "onchip_diagnosis", "num_diagnosis_entries",
     "onchip_col_repair", "onchip_spare_retry", "onchip_analyzer",
 })
 # What _validate_redundancy writes back into the block for the template; the
@@ -746,6 +746,15 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
             "redundancy.onchip_repair_persistence requires onchip_selfrepair: true -- "
             "the persisted-repair-signature load path extends the on-chip analyzer, "
             "which only exists when onchip_selfrepair is enabled"
+        )
+
+    onchip_repair_output = block.get("onchip_repair_output", False)
+    if not isinstance(onchip_repair_output, bool):
+        raise ConfigError("redundancy.onchip_repair_output must be a boolean")
+    if onchip_repair_output and not onchip_selfrepair:
+        raise ConfigError(
+            "redundancy.onchip_repair_output requires onchip_selfrepair: true -- "
+            "it puts the repair the on-chip self-repair worked out on output pins"
         )
 
     onchip_diagnosis = block.get("onchip_diagnosis", False)
@@ -1106,6 +1115,8 @@ def _validate_redundancy(loaded: dict[str, Any]) -> None:
         "onchip_spare_retry": onchip_spare_retry,
         "onchip_analyzer": onchip_analyzer,
     }
+    if onchip_repair_output:  # only when on: every other snapshot stays as it was
+        loaded["redundancy"]["onchip_repair_output"] = True
 
 
 def _reject_non_string_keys(node: Any, where: str) -> None:

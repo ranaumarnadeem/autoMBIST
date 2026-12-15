@@ -194,6 +194,11 @@ shared-bus-selfrepair-2d-deferred-retry-diagnosis:
   cells: 1859
   flops: 249
   selfrepair_cycles: 2426
+shared-bus-selfrepair-2d-output:
+  bist_cycles: 806
+  cells: 1176
+  flops: 106
+  selfrepair_cycles: 1618
 shared-bus-selfrepair-muxed:
   bist_cycles: 806
   cells: 464

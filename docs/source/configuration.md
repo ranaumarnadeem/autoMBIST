@@ -139,6 +139,7 @@ memory) or `u_mem_<memory>` (several).
 | `onchip_diagnosis` | boolean | `false` | needs `onchip_selfrepair` | [On-chip diagnosis log](redundancy.md#on-chip-diagnosis-log-onchip_diagnosis) |
 | `num_diagnosis_entries` | integer | `0` | at least 1 when `onchip_diagnosis` is true | [On-chip diagnosis log](redundancy.md#on-chip-diagnosis-log-onchip_diagnosis) |
 | `onchip_repair_persistence` | boolean | `false` | needs `onchip_selfrepair` | [Persisting the repair](redundancy.md#persisting-the-repair-onchip_repair_persistence) |
+| `onchip_repair_output` | boolean | `false` | needs `onchip_selfrepair` | [Reading the repair out](redundancy.md#reading-the-repair-out-onchip_repair_output) |
 
 These are the keys of the generator's `redundancy:` block; the generated
 `config.yml` snapshot shows them under that name. Rules across keys:

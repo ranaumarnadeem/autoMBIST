@@ -41,7 +41,8 @@ current limits are in {doc}`known-issues`.
   both modelled decision for decision in `autombist.yieldsim.onchip_model`.
 - Faulty-spare retirement (`onchip_spare_retry`), an on-chip diagnosis log
   (`onchip_diagnosis`) and a register-level persisted repair signature, rows
-  and columns (`onchip_repair_persistence`).
+  and columns (`onchip_repair_persistence`), with the repair self-repair worked
+  out on output pins to store (`onchip_repair_output`).
 
 All of it is described in {doc}`redundancy`.
 
