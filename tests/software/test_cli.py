@@ -68,7 +68,7 @@ def _stub_spec(monkeypatch, tmp_path: Path, *, fault: bool = False) -> Path:
     report.write_text("MBIST top top: 1 controller(s)\n", encoding="utf-8")
     result = NS(
         spec=NS(controllers={"mbist1": NS(memories=("sram_1rw",))}, memories={"sram_1rw": NS(model=None)}),
-        out=out, top=out / "top.v", jtag=out / "jtag.yml", report=report, fault_dirs=fault_dirs,
+        out=out, top=out / "top.v", jtag=out / "jtag.yml", report=report, fault_dirs=fault_dirs, apb=None,
         controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
     )
     monkeypatch.setattr("autombist.spec_flow.generate_spec", lambda *args, **kwargs: result)

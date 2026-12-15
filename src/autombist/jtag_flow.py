@@ -222,7 +222,9 @@ def _sources(settings: JtagSettings) -> list[Path]:
             path = settings.out / rel
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             seen.setdefault(digest, path)
-    return [*seen.values(), settings.out / settings.build["top"]]
+    apb = settings.build.get("apb")
+    extra = [settings.out / apb["verilog"]] if apb else []
+    return [*seen.values(), *extra, settings.out / settings.build["top"]]
 
 
 @dataclass

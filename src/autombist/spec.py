@@ -41,7 +41,8 @@ class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers")
+_TOP_KEYS = ("name", "memories", "controllers", "apb")
+_APB_KEYS = ("base",)
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
@@ -83,6 +84,15 @@ class Spec:
     memories: dict[str, MemorySpec]
     controllers: dict[str, ControllerSpec]
     path: Path | None = None
+    apb: ApbSpec | None = None   # apb: in the spec, or None for no APB block
+
+
+@dataclass(frozen=True)
+class ApbSpec:
+    """``apb:``: an APB register block in the MBIST top. ``base`` is where the
+    SoC maps it; it only goes into the C header."""
+
+    base: int = 0
 
 
 @dataclass(frozen=True)
@@ -401,7 +411,21 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     untested = [m for m in memories if m not in owner]
     if untested:
         raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
-    return Spec(name=name, memories=memories, controllers=controllers, path=path)
+    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")))
+
+
+def _load_apb(value: Any) -> ApbSpec | None:
+    """``apb: true``, or ``apb: { base: 0x40001000 }``; absent or false is none."""
+    if value is None or value is False:
+        return None
+    if value is True:
+        return ApbSpec()
+    block = _mapping(value, "apb")
+    _check_keys(block, _APB_KEYS, "apb")
+    base = block.get("base", 0)
+    if isinstance(base, bool) or not isinstance(base, int) or base < 0 or base >= 1 << 32 or base % 4:
+        raise SpecError(f"apb.base must be a 32-bit address that is a multiple of 4, got {base!r}")
+    return ApbSpec(base=base)
 
 
 _STARTER_HEADER = """\

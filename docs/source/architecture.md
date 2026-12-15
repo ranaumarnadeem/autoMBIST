@@ -35,7 +35,7 @@ model no single macro exhibits.
 | Generated testbench | `testbench.py` (`tb/`, BIST length model), `memory_model.py` (behavioral memory for `tb/`) |
 | Simulation and reports | `runner.py` (drives `tests/hardware/Makefile`), `reporting.py`, `bira_input.py` (fail bitmap for repair analysis) |
 | Synthesis plan | `manifest.py` (`manifest.json`, memory blackbox stub) |
-| Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL) |
+| Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL), `apb.py` (the APB register map, block and C header; standard library only) |
 | Controller grading | `faultflow_flow.py` (FaultFlow bundle for `grade-controller`) |
 | Physical design | `signoff.py` (`harden`, `fix-lef-units`, `macro-signoff`), `openram_flow.py` (`ram-synth`, `init`) |
 | Algo engine | `alg_spec.py`, `algos/*.alg`, `fault_primitives.py`, `fault_ram_gen.py`, `algo_engine.py`, `algo_shell.py`, `algo_reporting.py`, `synth_engine.py`, `fsm_harness.py`, `seq_check.py`, `word_oriented.py`, `engine/` |

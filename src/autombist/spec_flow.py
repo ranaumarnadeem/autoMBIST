@@ -5,6 +5,8 @@ What it writes under ``out``::
 
     controllers/<controller>/<stem>/   each controller, as `generate` writes it today
     <name>.v                           the MBIST top: one instance per controller
+    <name>_apb.v, <name>_apb.h         with apb: in the spec, the APB register
+                                       block and its C header (autombist.apb)
     jtag.yml                           the proposed JTAG/IJTAG network, to review
     build.json                         the record add_jtag reads
     report.txt                         memory -> controller -> test, and area
@@ -67,6 +69,9 @@ class SpecOutput:
     report: Path
     controllers: list[ControllerOutput] = field(default_factory=list)
     fault_dirs: dict[str, Path] = field(default_factory=dict)  # controller -> fault-injection build
+    apb: Path | None = None         # <name>_apb.v, with apb: in the spec
+    apb_header: Path | None = None  # <name>_apb.h
+    apb_map: Any = None             # autombist.apb.ApbMap
 
 
 @dataclass(frozen=True)
@@ -113,8 +118,11 @@ def _decl(link: PortLink) -> str:
     return f"{link.direction:<6} logic {width}{link.top}"
 
 
-def render_top(name: str, spec_file: str, controllers: list[ControllerOutput]) -> str:
-    """The MBIST top: shared clk/rst_n, then each controller's pins."""
+def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], amap: Any = None) -> str:
+    """The MBIST top: shared clk/rst_n, then each controller's pins. With
+    ``amap`` (an :class:`autombist.apb.ApbMap`), also the APB pins and the APB
+    block, its registers ORed into each control pin."""
+    from autombist import apb as apb_mod
     shared: dict[str, PortLink] = {}
     seen: set[str] = set()
     groups: list[tuple[str, list[PortLink]]] = []
@@ -139,21 +147,56 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput]) -
     ]
     for ctrl in controllers:
         lines.append(f"//   {ctrl.build.name}: {', '.join(ctrl.build.memories)} ({ctrl.build.algo})")
+    controls: set[str] = set()
+    if amap is not None:
+        controls = {p.name for p in amap.pins if p.role == "control"}
+        lines += [
+            "//",
+            f"// apb_*: an APB slave on clk ({name}_apb.h has the register map). Its",
+            "// registers are ORed with the control pins, which JTAG drives: keep the side",
+            "// not in use in reset (apb_presetn low on a tester, TRST low in the field).",
+        ]
     lines += ["", f"module {name} ("]
     decls: list[str] = []
     for ctrl_name, own in groups:
         if ctrl_name and own:
             decls.append(f"    // {ctrl_name}")
         decls += [f"    {_decl(link)}," for link in own]
+        if not ctrl_name and amap is not None:
+            decls.append("    // APB")
+            decls += [f"    {d}," for d in apb_mod.top_port_decls(amap)]
     # The last declaration ends without a comma; comments never carry one.
     for i in range(len(decls) - 1, -1, -1):
         if decls[i].endswith(","):
             decls[i] = decls[i][:-1]
             break
     lines += decls + [");", ""]
+    if amap is not None:
+        pins = amap.pins
+        for pin in pins:
+            if pin.role == "control":
+                width = f"[{pin.width - 1}:0] " if pin.width > 1 else ""
+                lines.append(f"    logic {width}{apb_mod.apb_port(pin)};")
+        lines += ["", f"    {apb_mod.module_name(name)} u_apb ("]
+        conns = [
+            "        .clk(clk)", "        .presetn(apb_presetn)", "        .psel(apb_psel)",
+            "        .penable(apb_penable)", "        .pwrite(apb_pwrite)", "        .paddr(apb_paddr)",
+            "        .pwdata(apb_pwdata)", "        .prdata(apb_prdata)", "        .pready(apb_pready)",
+            "        .pslverr(apb_pslverr)",
+        ]
+        conns += [
+            f"        .{apb_mod.apb_port(p)}({apb_mod.apb_port(p)})" if p.role == "control" else f"        .{p.name}({p.name})"
+            for p in pins
+        ]
+        lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
+        lines += ["    );", ""]
     for ctrl in controllers:
         lines.append(f"    {ctrl.build.wrapper} u_{ctrl.build.name} (")
-        conns = [f"        .{link.wrapper}({link.top})" for link in ctrl.links]
+        conns = [
+            f"        .{link.wrapper}({link.top} | apb_{link.top})" if link.top in controls
+            else f"        .{link.wrapper}({link.top})"
+            for link in ctrl.links
+        ]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
     lines.append("endmodule")
@@ -279,12 +322,44 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True, faults: Faul
             result.fault_dirs[build.name] = wrapper.parent
 
     spec_file = spec_path.name
-    result.top.write_text(render_top(spec.name, spec_file, result.controllers), encoding="utf-8")
+    for stale in (out / f"{spec.name}_apb.v", out / f"{spec.name}_apb.h"):
+        stale.unlink(missing_ok=True)
+    if spec.apb is not None:
+        _write_apb(result, spec_file)
+    result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map), encoding="utf-8")
     if not result.jtag.exists():  # a reviewed jtag.yml is the user's; never overwritten
         result.jtag.write_text(render_jtag_yml(spec, result.build.name), encoding="utf-8")
     result.build.write_text(json.dumps(build_record(result, spec_path), indent=2) + "\n", encoding="utf-8")
     result.report.write_text(render_report(result), encoding="utf-8")
     return result
+
+
+def _write_apb(result: SpecOutput, spec_file: str) -> None:
+    """apb: in the spec: plan the register map from each controller's test pins
+    (the same list add_jtag puts behind JTAG), and write the block and header."""
+    from autombist import apb as apb_mod
+    from autombist.testaccess import controller_ports, test_access_kwargs_from_config
+
+    spec = result.spec
+    assert spec.apb is not None
+    planned = []
+    for ctrl in result.controllers:
+        snapshot = yaml.safe_load(ctrl.snapshot.read_text(encoding="utf-8"))
+        ports = controller_ports(f"{ctrl.build.name}_", **test_access_kwargs_from_config(snapshot))
+        tops = {link.top for link in ctrl.links}
+        missing = [p.name for p in ports if p.name not in tops]
+        if missing:
+            raise SpecError(f"{ctrl.build.name}: the MBIST top has no pin {', '.join(missing)} for the APB block")
+        planned.append((ctrl.build.name, [apb_mod.ApbPin(p.name, p.role, p.width) for p in ports]))
+    try:
+        amap = apb_mod.plan_map(planned)
+    except apb_mod.ApbError as exc:
+        raise SpecError(f"apb: {exc}") from None
+    result.apb_map = amap
+    result.apb = result.out / f"{spec.name}_apb.v"
+    result.apb_header = result.out / f"{spec.name}_apb.h"
+    result.apb.write_text(apb_mod.render_apb(spec.name, amap, spec_file), encoding="utf-8")
+    result.apb_header.write_text(apb_mod.render_header(spec.name, amap, spec.apb.base, spec_file), encoding="utf-8")
 
 
 def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
@@ -293,7 +368,7 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
     def rel(p: Path) -> str:
         return Path(p).resolve().relative_to(out.resolve()).as_posix()
 
-    return {
+    record: dict[str, Any] = {
         "format": BUILD_FORMAT,
         "schema_version": BUILD_SCHEMA,
         "spec": Path(spec_path).resolve().as_posix(),
@@ -315,6 +390,21 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
             for c in result.controllers
         ],
     }
+    if result.apb is not None:
+        amap = result.apb_map
+        record["apb"] = {
+            "verilog": rel(result.apb),
+            "header": rel(result.apb_header),  # type: ignore[arg-type]
+            "module": f"{result.spec.name}_apb",
+            "base": result.spec.apb.base,  # type: ignore[union-attr]
+            "addr_bits": amap.addr_bits,
+            "registers": [
+                {"offset": r.offset, "controller": r.controller, "pin": r.pin.name, "word": r.word,
+                 "width": r.width, "access": "rw" if r.writable else "ro"}
+                for r in amap.registers
+            ],
+        }
+    return record
 
 
 def render_report(result: SpecOutput) -> str:
