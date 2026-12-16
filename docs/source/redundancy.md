@@ -407,14 +407,62 @@ The fuse inputs use the same packing as the tester-driven pins. To use it:
 3. Optionally run self-repair: the analyzer treats the restored rows and
    columns as already repaired and allocates only for new failures.
 
-The wrapper does not output the allocation self-repair computes, so the
-values to store come from the failing cells. Compute them with
-`autombist.repair` as in [Computing a signature](#computing-a-signature), from
-a tester fail map. Row-only repair can also use the failing rows the diagnosis
-log (`onchip_diagnosis`, above) holds; the log records no bit positions, so it
-cannot supply a column signature. Any signature that covers every failing cell
-restores a working memory; it need not match the on-chip allocation. Retired
-spares are not part of the signature.
+The values to store come from the chip itself with `onchip_repair_output`,
+below, or from a tester fail map with `autombist.repair`, as in
+[Computing a signature](#computing-a-signature). Any signature that covers every
+failing cell restores a working memory; it need not match the on-chip
+allocation. Retired spares are not part of the signature.
+
+Requires `onchip_selfrepair: true`.
+
+## Reading the repair out: `onchip_repair_output`
+
+With `onchip_repair_output: true` the wrapper shows the repair its last
+self-repair worked out, so the chip's CPU or a tester can store it:
+
+```yaml
+repair:
+  num_spare_rows: 2
+  onchip_selfrepair: true
+  onchip_repair_persistence: true   # to load it back
+  onchip_repair_output: true
+```
+
+| Output | Width | Load it back on |
+|---|---|---|
+| `repaired_row_en` | `num_spare_rows` | `fuse_row_repair_en` |
+| `repaired_row_addr` | `num_spare_rows * addr_width` | `fuse_faulty_row_addr` |
+| `repaired_col_en` | `num_spare_cols` | `fuse_col_repair_en` |
+| `repaired_bit` | `num_spare_cols * bit_index_width` | `fuse_faulty_bit` |
+
+The column pins exist with `onchip_col_repair`. On a controller with several
+memories each memory has its own set, `<pin>_<memory>`. JTAG and APB read them
+like any other status pin.
+
+1. Run self-repair and wait for `self_repair_done`.
+2. If `self_repair_fail` is low, read the pins and store every bit as it is.
+   They hold until the next self-repair or reset.
+3. After a reset, put the stored bits on the `fuse_*` pins and load them as
+   above. The memory is repaired at once, with no self-repair run.
+4. Run self-repair again when you want to look for new defects. It keeps what
+   was loaded, and the pins then show the old and the new repair together.
+
+The pins read 0 at all other times: before the first self-repair, while one
+runs, after one that failed, and after a load until a self-repair has passed.
+The slice of a spare that is not enabled means nothing.
+
+To see what a stored value repairs:
+
+```python
+from autombist.repair import RepairSignature, SpareGeometry, decode_repair
+
+geometry = SpareGeometry(base_words=1024, word_size=32, num_spare_rows=2)
+decode_repair(RepairSignature(row_repair_en=0b01, faulty_row_addr=0x12C), geometry)
+# RepairSolution(row_map={300: 0}, col_map={})   address 300 uses spare row 0
+```
+
+autoMBIST does not include the memory that stores the bits, or logic that
+writes it.
 
 Requires `onchip_selfrepair: true`.
 
@@ -431,6 +479,7 @@ Requires `onchip_selfrepair: true`.
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
 - `--test` (fault injection) is not supported on a controller with a
   `repair:` block.
-- The wrapper has no output for the allocation on-chip self-repair computes.
+- Nothing here stores a repair: `onchip_repair_output` shows it, and the chip
+  or a tester saves it.
 - `onchip_analyzer: deferred` is not available for row-only repair; the
   row-only analyzer has no row-or-column choice to make.

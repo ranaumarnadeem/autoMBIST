@@ -43,6 +43,11 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- `onchip_repair_output: true` in a `repair:` block: the repair on-chip
+  self-repair worked out, on output pins and over JTAG and APB, packed as the
+  load pins of `onchip_repair_persistence` take it. Store it, load it after a
+  reset, and the memory is repaired with no self-repair run.
+  `autombist.repair.decode_repair` says which rows and columns it replaces.
 - `reset: sync` in `mbist.yml`: every flop of the generated controllers, repair
   blocks and power-on self-test resets on a clock edge, for targets with no asynchronous reset,
   such as the LUT flops of many FPGA fabrics. The default, `async`, generates

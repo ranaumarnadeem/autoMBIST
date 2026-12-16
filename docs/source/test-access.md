@@ -92,6 +92,8 @@ own port order:
 | `repair_load` / `repair_load_done` | control / status | `onchip_repair_persistence` |
 | `fuse_row_repair_en`, `fuse_faulty_row_addr` | control | `onchip_repair_persistence` |
 | `fuse_col_repair_en`, `fuse_faulty_bit` | control | persistence with `onchip_col_repair` |
+| `repaired_row_en`, `repaired_row_addr` | status | `onchip_repair_output` |
+| `repaired_col_en`, `repaired_bit` | status | `onchip_repair_output` with `onchip_col_repair` |
 | `diag_valid`, `diag_addr`, `diag_overflow` | status | `onchip_diagnosis` |
 | `prog_en`, `prog_data`, `prog_background`, `prog_pause_cycles` / `bist_pausing` | control / status | `programmable:` |
 
