@@ -111,11 +111,12 @@ def top_port_decls(power: PowerOnPlan) -> list[str]:
     ]
 
 
-def render_instance(top: str, power: PowerOnPlan) -> list[str]:
-    """The MBIST top's wires for the block's control pins, and its instance."""
+def render_instance(top: str, power: PowerOnPlan, enable: str = TOP_INPUT) -> list[str]:
+    """The MBIST top's wires for the block's control pins, and its instance.
+    ``enable`` is what drives ``post_en``."""
     pins = [pin for group in power.groups for run in group for pin in run.starts]
     lines = [f"    logic {post_wire(pin)};" for pin in pins]
-    conns = [f".{p}({p})" for p in ("clk", "rst_n", TOP_INPUT, *TOP_OUTPUTS)]
+    conns = [f".{p}({enable if p == TOP_INPUT else p})" for p in ("clk", "rst_n", TOP_INPUT, *TOP_OUTPUTS)]
     conns += [f".{post_wire(pin)}({post_wire(pin)})" for pin in pins]
     conns += [f".{pin}({pin})" for group in power.groups for run in group for pin in (run.done, run.fail)]
     lines += ["", f"    {module_name(top)} u_post ("]

@@ -69,6 +69,7 @@ def _stub_spec(monkeypatch, tmp_path: Path, *, fault: bool = False) -> Path:
     result = NS(
         spec=NS(controllers={"mbist1": NS(memories=("sram_1rw",))}, memories={"sram_1rw": NS(model=None)}),
         out=out, top=out / "top.v", jtag=out / "jtag.yml", report=report, fault_dirs=fault_dirs, apb=None, power_on=None,
+        repair_store=None,
         controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
     )
     monkeypatch.setattr("autombist.spec_flow.generate_spec", lambda *args, **kwargs: result)

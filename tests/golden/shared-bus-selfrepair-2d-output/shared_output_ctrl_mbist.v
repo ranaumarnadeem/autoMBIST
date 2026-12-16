@@ -430,15 +430,18 @@ module shared_output_ctrl #(
 
     // The analyzer's registers change while a run is under way (a retry, the
     // deferred second pass), so the pins show only a repair that passed.
+    // A spare that is not in use shows 0: a retired one keeps its old address inside.
     logic repaired_valid;
     assign repaired_valid = self_repair_done && !self_repair_fail;
     assign repaired_row_en_mem_bank0   = repaired_valid ? row_repair_en_arr[0] : '0;
-    assign repaired_row_addr_mem_bank0 = repaired_valid ? faulty_row_addr_arr[0] : '0;
+    assign repaired_row_addr_mem_bank0[0*ADDR_WIDTH +: ADDR_WIDTH] = repaired_row_en_mem_bank0[0] ? faulty_row_addr_arr[0][0*ADDR_WIDTH +: ADDR_WIDTH] : '0;
+    assign repaired_row_addr_mem_bank0[1*ADDR_WIDTH +: ADDR_WIDTH] = repaired_row_en_mem_bank0[1] ? faulty_row_addr_arr[0][1*ADDR_WIDTH +: ADDR_WIDTH] : '0;
     assign repaired_col_en_mem_bank0   = repaired_valid ? col_repair_en_arr[0] : '0;
-    assign repaired_bit_mem_bank0      = repaired_valid ? faulty_bit_arr[0] : '0;
+    assign repaired_bit_mem_bank0[0*3 +: 3] = repaired_col_en_mem_bank0[0] ? faulty_bit_arr[0][0*3 +: 3] : '0;
     assign repaired_row_en_mem_bank1   = repaired_valid ? row_repair_en_arr[1] : '0;
-    assign repaired_row_addr_mem_bank1 = repaired_valid ? faulty_row_addr_arr[1] : '0;
+    assign repaired_row_addr_mem_bank1[0*ADDR_WIDTH +: ADDR_WIDTH] = repaired_row_en_mem_bank1[0] ? faulty_row_addr_arr[1][0*ADDR_WIDTH +: ADDR_WIDTH] : '0;
+    assign repaired_row_addr_mem_bank1[1*ADDR_WIDTH +: ADDR_WIDTH] = repaired_row_en_mem_bank1[1] ? faulty_row_addr_arr[1][1*ADDR_WIDTH +: ADDR_WIDTH] : '0;
     assign repaired_col_en_mem_bank1   = repaired_valid ? col_repair_en_arr[1] : '0;
-    assign repaired_bit_mem_bank1      = repaired_valid ? faulty_bit_arr[1] : '0;
+    assign repaired_bit_mem_bank1[0*3 +: 3] = repaired_col_en_mem_bank1[0] ? faulty_bit_arr[1][0*3 +: 3] : '0;
 
 endmodule

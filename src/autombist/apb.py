@@ -17,7 +17,8 @@ The register map, in 32-bit words:
 - ``0x000`` ``INFO`` (read only): ``0x4D42`` in bits 31:16, the map's version
   in bits 15:8, the number of controllers in bits 7:0.
 - From ``0x004``, with ``power_on:`` in the spec: ``post_done``, ``post_fail`` and
-  ``post_failed`` (read only).
+  ``post_failed`` (read only). With ``repair_store:``, then ``store_save`` and the
+  store's status pins.
 - Each controller from ``0x100`` on, each at the next multiple of ``0x100``:
   one register per pin, in the order :func:`autombist.testaccess.controller_ports`
   lists them. A pin wider than 32 bits takes several words, its bit ``k`` in word
@@ -287,8 +288,11 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str) -> str:
         f"#define {p}_INFO_VALUE 0x{amap.info_value():08X}u",
     ]
     blocks: list[tuple[str | None, str]] = [(name, f"{name}, from 0x{offset:03X}") for name, offset in amap.controllers]
-    if any(reg.controller is None for reg in amap.registers):
-        blocks.insert(0, (None, "the power-on self-test"))
+    own = [reg.pin.name for reg in amap.registers if reg.controller is None]
+    if own:
+        titles = [title for prefix, title in (("post_", "the power-on self-test"), ("store_", "the repair store"))
+                  if any(name.startswith(prefix) for name in own)]
+        blocks.insert(0, (None, " and ".join(titles)))
     for block, title in blocks:
         lines += ["", f"/* {title} */"]
         for reg in amap.registers:

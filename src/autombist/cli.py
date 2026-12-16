@@ -426,6 +426,8 @@ def _generate_spec(spec: Path, out: Path, faults=None, *, quiet: bool = False):
             typer.echo(f"C header:    {result.apb_header}")
         if result.power_on is not None:
             typer.echo(f"Power-on:    {result.power_on}")
+        if result.repair_store is not None:
+            typer.echo(f"Repair store: {result.repair_store}")
         typer.echo(f"JTAG spec:   {result.jtag}")
         typer.echo(f"Report:      {result.report}")
         for name, path in result.fault_dirs.items():

@@ -28,7 +28,7 @@ import copy
 import difflib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +42,10 @@ class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on", "reset")
+_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on", "repair_store", "reset")
 _APB_KEYS = ("base",)
 _POWER_ON_KEYS = ("schedule",)
+_REPAIR_STORE_KEYS = ("word_bits",)
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
@@ -91,6 +92,7 @@ class Spec:
     path: Path | None = None
     apb: ApbSpec | None = None   # apb: in the spec, or None for no APB block
     power_on: PowerOnSpec | None = None   # power_on: in the spec, or None
+    repair_store: RepairStoreSpec | None = None   # repair_store: in the spec, or None
     reset: str = "async"         # how every controller's flops reset: async or sync
 
 
@@ -108,6 +110,14 @@ class PowerOnSpec:
     every controller's group number, None for one it leaves out."""
 
     schedule: dict[str, int | None]
+
+
+@dataclass(frozen=True)
+class RepairStoreSpec:
+    """``repair_store:``, a block in the MBIST top that keeps the on-chip repair in
+    the chip's rewritable memory, ``word_bits`` to a word."""
+
+    word_bits: int
 
 
 @dataclass(frozen=True)
@@ -452,8 +462,11 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     untested = [m for m in memories if m not in owner]
     if untested:
         raise SpecError(f"no controller tests {', '.join(untested)}; add it to a controller's memories:")
+    store = _load_repair_store(data.get("repair_store"))
+    if store is not None:
+        controllers = _with_stored_repair(controllers)
     return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")),
-                power_on=_load_power_on(data.get("power_on"), tuple(controllers)),
+                power_on=_load_power_on(data.get("power_on"), tuple(controllers)), repair_store=store,
                 reset=_load_reset(data.get("reset")))
 
 
@@ -504,6 +517,37 @@ def _load_power_on(value: Any, controllers: tuple[str, ...]) -> PowerOnSpec | No
     if all(group is None for group in schedule.values()):
         raise SpecError("power_on.schedule turns every controller off; remove power_on: instead")
     return PowerOnSpec(schedule)
+
+
+def _load_repair_store(value: Any) -> RepairStoreSpec | None:
+    """``repair_store: true``, or ``repair_store: { word_bits: 8 }``."""
+    from autombist.repair_store import DEFAULT_WORD_BITS, WORD_BITS
+
+    if value is None or value is False:
+        return None
+    block = {} if value is True else _mapping(value, "repair_store")
+    _check_keys(block, _REPAIR_STORE_KEYS, "repair_store")
+    word_bits = block.get("word_bits", DEFAULT_WORD_BITS)
+    if isinstance(word_bits, bool) or word_bits not in WORD_BITS:
+        raise SpecError(f"repair_store.word_bits must be one of {', '.join(map(str, WORD_BITS))}, got {word_bits!r}")
+    return RepairStoreSpec(word_bits)
+
+
+def _with_stored_repair(controllers: dict[str, ControllerSpec]) -> dict[str, ControllerSpec]:
+    """Give every controller with on-chip self-repair the pins the store works through."""
+    stored = {}
+    for name, ctrl in controllers.items():
+        if not (ctrl.repair or {}).get("onchip_selfrepair"):
+            continue
+        for key in ("onchip_repair_persistence", "onchip_repair_output"):
+            if ctrl.repair.get(key) is False:  # type: ignore[union-attr]
+                raise SpecError(f"controllers.{name}.repair.{key} is false, but repair_store: needs it; remove the line")
+        stored[name] = replace(ctrl, repair={
+            **ctrl.repair, "onchip_repair_persistence": True, "onchip_repair_output": True})  # type: ignore[dict-item]
+    if not stored:
+        raise SpecError("repair_store: no controller has on-chip self-repair; give one repair: "
+                        "{ num_spare_rows: 2, onchip_selfrepair: true }")
+    return {**controllers, **stored}
 
 
 _STARTER_HEADER = """\

@@ -43,6 +43,11 @@ The generated controller is the same hardware; its module name becomes
   command; `chip.json` records the JTAG network instead.
 
 ### Added
+- `repair_store:` in `mbist.yml`: a block in the MBIST top that keeps the
+  on-chip repair in the chip's rewritable memory (flash, MRAM, EEPROM). It
+  loads the repair after a reset, before the power-on self-test, and saves a
+  new one only when asked, then reads it back. Pins and APB registers;
+  `out/<name>_store.v`. Off by default.
 - `onchip_repair_output: true` in a `repair:` block: the repair on-chip
   self-repair worked out, on output pins and over JTAG and APB, packed as the
   load pins of `onchip_repair_persistence` take it. Store it, load it after a

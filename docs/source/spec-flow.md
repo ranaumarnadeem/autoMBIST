@@ -108,6 +108,8 @@ It builds each controller under `out/controllers/<controller>/` (see
   can run the tests in the field ({doc}`apb-access`).
 - **`out/<name>_post.v`**, with `power_on:` in the spec. A block in the MBIST
   top that runs every controller by itself after reset ({doc}`power-on`).
+- **`out/<name>_store.v`**, with `repair_store:` in the spec. A block in the
+  MBIST top that keeps the on-chip repair through a reset ({doc}`repair-store`).
 - **`out/jtag.yml`.** The proposed JTAG network, to review (next section).
 - **`out/build.json`.** The record of what was built, which `add_jtag` reads.
 
