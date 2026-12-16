@@ -363,7 +363,7 @@ the diagnosis log ({doc}`redundancy`).
 ## Reset
 
 Every flop of a controller, of the repair and diagnosis blocks beside it and of
-the power-on self-test block (`power_on:`) resets asynchronously on `rst_n` by default (`@(posedge clk or negedge
+the power-on self-test and repair store blocks (`power_on:`, `repair_store:`) resets asynchronously on `rst_n` by default (`@(posedge clk or negedge
 rst_n)`). Some targets have no such flop: the LUT flops of many FPGA fabrics
 reset only on a clock edge. For those, set the reset style at the top of the
 spec:

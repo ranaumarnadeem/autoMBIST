@@ -60,6 +60,7 @@ keeps the contents, with its own registers.
 |---|---|---|
 | `0x000` | `INFO`: `0x4D42` in bits 31:16, the map's version (1) in bits 15:8, the number of controllers in bits 7:0 | read only |
 | `0x004` | with `power_on:`, `post_done`, then `post_fail` and `post_failed` ({doc}`power-on`) | read only |
+| next | with `repair_store:`, `store_save`, then `store_ready`, `store_busy`, `store_changed` and `store_error` ({doc}`repair-store`) | `store_save` read/write, the others read only |
 | `0x100` | the first controller's pins, one register each, in the order the header lists them | controls read/write, statuses read only |
 | `0x200`, ... | each next controller, at the next multiple of `0x100` | |
 

@@ -29,6 +29,7 @@ controllers:
 | `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
 | `reset` | string | `async` | `async` or `sync`: how every controller's flops reset on `rst_n` ([Reset](configuring.md#reset)) |
 | `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
+| `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
 
 Rules for the whole file:
 

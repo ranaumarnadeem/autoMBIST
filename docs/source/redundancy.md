@@ -449,7 +449,7 @@ like any other status pin.
 
 The pins read 0 at all other times: before the first self-repair, while one
 runs, after one that failed, and after a load until a self-repair has passed.
-The slice of a spare that is not enabled means nothing.
+The address of a spare that is not enabled reads 0 too.
 
 To see what a stored value repairs:
 
@@ -461,8 +461,8 @@ decode_repair(RepairSignature(row_repair_en=0b01, faulty_row_addr=0x12C), geomet
 # RepairSolution(row_map={300: 0}, col_map={})   address 300 uses spare row 0
 ```
 
-autoMBIST does not include the memory that stores the bits, or logic that
-writes it.
+To have the chip store and load the bits by itself, use {doc}`repair-store`. It
+needs a rewritable memory.
 
 Requires `onchip_selfrepair: true`.
 
@@ -479,7 +479,7 @@ Requires `onchip_selfrepair: true`.
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
 - `--test` (fault injection) is not supported on a controller with a
   `repair:` block.
-- Nothing here stores a repair: `onchip_repair_output` shows it, and the chip
-  or a tester saves it.
+- The repair is lost at a reset unless you store it, with `repair_store:`
+  ({doc}`repair-store`) or through the pins above.
 - `onchip_analyzer: deferred` is not available for row-only repair; the
   row-only analyzer has no row-or-column choice to make.

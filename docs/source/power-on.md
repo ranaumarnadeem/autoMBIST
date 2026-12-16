@@ -49,7 +49,8 @@ The result is held only while `post_en` stays high.
 With `onchip_repair_persistence`, load the stored repair first (`repair_load`)
 and raise `post_en` when `repair_load_done` is high. Self-repair then only adds
 what is new. With `onchip_repair_output`, the repair to store is on the
-`repaired_*` pins once `post_done` is high.
+`repaired_*` pins once `post_done` is high. With `repair_store:` the chip does
+both itself, and the self-test waits for the load ({doc}`repair-store`).
 
 With tester-driven repair pins, the test sees whatever repair is on the pins;
 drive the stored repair before `post_en` rises.

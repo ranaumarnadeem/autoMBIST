@@ -227,6 +227,9 @@ def _sources(settings: JtagSettings) -> list[Path]:
     power_on = settings.build.get("power_on")
     if power_on:
         extra.append(settings.out / power_on["verilog"])
+    store = settings.build.get("repair_store")
+    if store:
+        extra.append(settings.out / store["verilog"])
     return [*seen.values(), *extra, settings.out / settings.build["top"]]
 
 

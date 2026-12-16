@@ -208,15 +208,20 @@
 {% macro repair_output_assigns() %}
     // The analyzer's registers change while a run is under way (a retry, the
     // deferred second pass), so the pins show only a repair that passed.
+    // A spare that is not in use shows 0: a retired one keeps its old address inside.
     logic repaired_valid;
     assign repaired_valid = self_repair_done && !self_repair_fail;
 {% for s in repair_output_suffixes %}
 {% set src = ("_arr[" ~ loop.index0 ~ "]") if is_shared_bus else "" %}
     assign repaired_row_en{{ s }}   = repaired_valid ? row_repair_en{{ src }} : '0;
-    assign repaired_row_addr{{ s }} = repaired_valid ? faulty_row_addr{{ src }} : '0;
+{% for k in range(redundancy.num_spare_rows) %}
+    assign repaired_row_addr{{ s }}[{{ k }}*ADDR_WIDTH +: ADDR_WIDTH] = repaired_row_en{{ s }}[{{ k }}] ? faulty_row_addr{{ src }}[{{ k }}*ADDR_WIDTH +: ADDR_WIDTH] : '0;
+{% endfor %}
 {% if has_onchip_col_repair %}
     assign repaired_col_en{{ s }}   = repaired_valid ? col_repair_en{{ src }} : '0;
-    assign repaired_bit{{ s }}      = repaired_valid ? faulty_bit{{ src }} : '0;
+{% for k in range(redundancy.num_spare_cols) %}
+    assign repaired_bit{{ s }}[{{ k }}*{{ redundancy.bit_index_width }} +: {{ redundancy.bit_index_width }}] = repaired_col_en{{ s }}[{{ k }}] ? faulty_bit{{ src }}[{{ k }}*{{ redundancy.bit_index_width }} +: {{ redundancy.bit_index_width }}] : '0;
+{% endfor %}
 {% endif %}
 {% endfor %}
 

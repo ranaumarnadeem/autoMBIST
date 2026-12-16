@@ -67,6 +67,9 @@ All of it is described in {doc}`redundancy`.
 - A power-on self-test (`power_on:`): a block in the MBIST top that runs every
   controller, or its self-repair, after reset, in groups, with a cycle limit
   and one pass/fail result on pins and over APB. See {doc}`power-on`.
+- A repair store (`repair_store:`): a block in the MBIST top that keeps the
+  on-chip repair in the chip's rewritable memory, loads it after a reset and
+  saves a new one on request. See {doc}`repair-store`.
 - An in-field test (`in_field:`): a March SS test that keeps the memory's
   contents, with an early stop, on pins, APB and JTAG. See {doc}`in-field`.
 - Controller grading with FaultFlow (`grade-controller`): scan ATPG on the

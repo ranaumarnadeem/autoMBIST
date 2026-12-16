@@ -150,6 +150,7 @@ shared-bus
 test-access
 apb-access
 power-on
+repair-store
 in-field
 programmable
 algo-shell-guide

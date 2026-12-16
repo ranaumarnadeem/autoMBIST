@@ -9,6 +9,8 @@ What it writes under ``out``::
                                        block and its C header (autombist.apb)
     <name>_post.v                      with power_on: in the spec, the power-on
                                        self-test block (autombist.power_on)
+    <name>_store.v                     with repair_store: in the spec, the repair
+                                       store (autombist.repair_store)
     jtag.yml                           the proposed JTAG/IJTAG network, to review
     build.json                         the record add_jtag reads
     report.txt                         memory -> controller -> test, and area
@@ -78,6 +80,8 @@ class SpecOutput:
     apb_map: Any = None             # autombist.apb.ApbMap
     power_on: Path | None = None    # <name>_post.v, with power_on: in the spec
     power_on_plan: Any = None       # autombist.power_on.PowerOnPlan
+    repair_store: Path | None = None  # <name>_store.v, with repair_store: in the spec
+    repair_store_plan: Any = None   # autombist.repair_store.StorePlan
 
 
 @dataclass(frozen=True)
@@ -125,13 +129,16 @@ def _decl(link: PortLink) -> str:
 
 
 def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], amap: Any = None,
-               power: Any = None) -> str:
+               power: Any = None, store: Any = None) -> str:
     """The MBIST top: shared clk/rst_n, then each controller's pins. With
     ``amap`` (an :class:`autombist.apb.ApbMap`), also the APB pins and the APB
     block, its registers ORed into each control pin. With ``power`` (an
-    :class:`autombist.power_on.PowerOnPlan`), the power-on self-test block the same way."""
+    :class:`autombist.power_on.PowerOnPlan`), the power-on self-test block the same way;
+    with ``store`` (an :class:`autombist.repair_store.StorePlan`), the repair store, which
+    the power-on self-test waits for."""
     from autombist import apb as apb_mod
     from autombist import power_on as post_mod
+    from autombist import repair_store as store_mod
 
     shared: dict[str, PortLink] = {}
     seen: set[str] = set()
@@ -176,6 +183,19 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             "// post_failed, one bit per controller: "
             + ", ".join(f"{i} {r.controller}" for i, r in enumerate(power.runs)) + ".",
         ]
+    store_controls: set[str] = set()
+    if store is not None:
+        store_controls = store.controls
+        taken = seen & ({n for _, _, n in store_mod.top_ports(store)} | {store_mod.store_wire(p) for p in store_controls})
+        if taken:
+            raise SpecError(f"the repair store needs the name {sorted(taken)[0]}; rename the controller or memory "
+                            "whose pin has it")
+        lines += [
+            "//",
+            "// store_*, nvm_*: the repair store. Tie store_en high to load the stored repair",
+            "// after every reset. nvm_* goes to the chip's rewritable memory. A tester holds",
+            "// store_en low" + (", and then post_en does nothing." if power is not None else "."),
+        ]
     lines += ["", f"module {name} ("]
     decls: list[str] = []
     for ctrl_name, own in groups:
@@ -188,6 +208,9 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         if not ctrl_name and power is not None:
             decls.append("    // Power-on self-test")
             decls += [f"    {d}," for d in post_mod.top_port_decls(power)]
+        if not ctrl_name and store is not None:
+            decls.append("    // Repair store")
+            decls += [f"    {d}," for d in store_mod.top_port_decls(store)]
     # The last declaration ends without a comma; comments never carry one.
     for i in range(len(decls) - 1, -1, -1):
         if decls[i].endswith(","):
@@ -214,7 +237,7 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
     if power is not None:
-        lines += post_mod.render_instance(name, power)
+        lines += post_mod.render_instance(name, power, "post_en" if store is None else "post_en && store_ready")
 
     def drive(pin: str) -> str:
         drivers = [pin]
@@ -222,7 +245,12 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             drivers.append(f"apb_{pin}")
         if pin in post_controls:
             drivers.append(post_mod.post_wire(pin))
+        if pin in store_controls:
+            drivers.append(store_mod.store_wire(pin))
         return " | ".join(drivers)
+
+    if store is not None:
+        lines += store_mod.render_instance(name, store, drive("store_save"))
 
     for ctrl in controllers:
         lines.append(f"    {ctrl.build.wrapper} u_{ctrl.build.name} (")
@@ -352,13 +380,16 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True, faults: Faul
             result.fault_dirs[build.name] = wrapper.parent
 
     spec_file = spec_path.name
-    for stale in ("apb.v", "apb.h", "post.v"):
+    for stale in ("apb.v", "apb.h", "post.v", "store.v"):
         (out / f"{spec.name}_{stale}").unlink(missing_ok=True)
     if spec.power_on is not None:
         _write_power_on(result, spec_file)  # before the APB map, which has its results
+    if spec.repair_store is not None:
+        _write_repair_store(result, spec_file)  # the same
     if spec.apb is not None:
         _write_apb(result, spec_file)
-    result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map, result.power_on_plan),
+    result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map, result.power_on_plan,
+                                     result.repair_store_plan),
                           encoding="utf-8")
     if not result.jtag.exists():  # a reviewed jtag.yml is the user's; never overwritten
         result.jtag.write_text(render_jtag_yml(spec, result.build.name), encoding="utf-8")
@@ -402,10 +433,27 @@ def _write_power_on(result: SpecOutput, spec_file: str) -> None:
         post_mod.render_power_on(spec.name, result.power_on_plan, spec_file, reset=spec.reset), encoding="utf-8")
 
 
+def _write_repair_store(result: SpecOutput, spec_file: str) -> None:
+    """repair_store: in the spec: the record's layout from each controller's pins, and the block."""
+    from autombist import repair_store as store_mod
+
+    spec = result.spec
+    assert spec.repair_store is not None
+    pins = [(c.build.name, [(link.wrapper, link.width) for link in c.links]) for c in result.controllers]
+    try:
+        result.repair_store_plan = store_mod.plan(pins, spec.repair_store.word_bits)
+    except store_mod.RepairStoreError as exc:
+        raise SpecError(f"repair_store: {exc}") from None
+    result.repair_store = result.out / f"{spec.name}_store.v"
+    result.repair_store.write_text(
+        store_mod.render_store(spec.name, result.repair_store_plan, spec_file, reset=spec.reset), encoding="utf-8")
+
+
 def _write_apb(result: SpecOutput, spec_file: str) -> None:
     """apb: in the spec: plan the register map from each controller's test pins
     (the same list add_jtag puts behind JTAG), and write the block and header."""
     from autombist import apb as apb_mod
+    from autombist import repair_store as store_mod
     from autombist.testaccess import controller_ports, test_access_kwargs_from_config
 
     spec = result.spec
@@ -423,6 +471,9 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
     if result.power_on_plan is not None:
         own = [apb_mod.ApbPin("post_done", "status"), apb_mod.ApbPin("post_fail", "status"),
                apb_mod.ApbPin("post_failed", "status", len(result.controllers))]
+    if result.repair_store_plan is not None:
+        own += [apb_mod.ApbPin(pin, "control") for pin in store_mod.CONTROLS]
+        own += [apb_mod.ApbPin(pin, "status") for pin in store_mod.STATUSES]
     try:
         amap = apb_mod.plan_map(planned, own)
     except apb_mod.ApbError as exc:
@@ -503,6 +554,21 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
             ],
             "failed_bits": [r.controller for r in power.runs],
         }
+    if result.repair_store is not None:
+        store = result.repair_store_plan
+        fields = [(c.name, f) for c in store.controllers for f in c.fields]
+        record["repair_store"] = {
+            "verilog": rel(result.repair_store),
+            "module": f"{result.spec.name}_store",
+            "word_bits": store.word_bits,
+            "words": store.words,
+            "crc_start": store.crc_start,
+            "fields": [
+                {"controller": name, "pin": f.shown, "lsb": sum(g.width for _, g in fields[:i]),
+                 "width": f.width}
+                for i, (name, f) in enumerate(fields)
+            ],
+        }
     return record
 
 
@@ -542,6 +608,11 @@ def render_report(result: SpecOutput) -> str:
         skipped = [r.controller for r in power.runs if r.group is None]
         if skipped:
             lines.append(f"  not run: {', '.join(skipped)}")
+    if result.repair_store_plan is not None:
+        store = result.repair_store_plan
+        lines += ["", f"Repair store, {store.words} words of {store.word_bits} bits in the chip's rewritable memory:"]
+        for c in store.controllers:
+            lines.append(f"  {c.name}: {sum(f.width for f in c.fields)} bits of repair")
     areas = [c for c in result.controllers if c.area]
     if areas:
         lines += ["", "Programmable controllers, generic cells (yosys), memory excluded:"]

@@ -13,11 +13,12 @@ commands that write them are in {doc}`cli-reference`.
 | `out/controllers/<controller>/spec_config.yml` | The config the spec gave this controller, as the generator read it |
 | `out/faults/<controller>/<module>/` | With `--test`: the same controller built for fault injection |
 | `out/<name>.v` | The MBIST top: one instance `u_<controller>` per controller |
-| `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word (`controller` is null for the power-on result) |
+| `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word (`controller` is null for the power-on result and the repair store) |
 | `out/<name>_post.v` | With `power_on:` in the spec: the power-on self-test block (instance `u_post` in the top, {doc}`power-on`). `build.json` then has a `power_on` entry: `verilog`, `module`, `max_cycles`, `groups` (each a list of `{controller, runs, limit}`, `runs` being `bist` or `self_repair`) and `failed_bits`, the controller behind each bit of `post_failed` |
+| `out/<name>_store.v` | With `repair_store:` in the spec: the repair store (instance `u_store` in the top, {doc}`repair-store`). `build.json` then has a `repair_store` entry: `verilog`, `module`, `word_bits`, `words`, `crc_start` and `fields`, one `{controller, pin, lsb, width}` per pin, `lsb` counted from bit 0 of word 0, the CRC's start value in `crc_start` |
 | `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
 | `out/build.json` | The record of what was built, which `add_jtag` reads. A controller with `in_field: true` has an `in_field` entry: `patterns`, `cycles` (one run) and `max_stop_cycles` ({doc}`in-field`) |
-| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit; the length of each in-field test |
+| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit; the size of the repair store's record; the length of each in-field test |
 
 `add_jtag` then writes `out/jtag/` and `out/test.yml`, and `patterns` writes
 `out/patterns/<test file name>/` (see [jtag/](#jtag)).
