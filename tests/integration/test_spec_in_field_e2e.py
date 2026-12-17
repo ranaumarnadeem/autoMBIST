@@ -337,6 +337,12 @@ def test_spec_refuses_what_it_cannot_do() -> None:
     shared["controllers"] = {"mbist1": {"memories": ["ram0", "ram1"], "in_field": True}}
     with pytest.raises(SpecError, match="a controller with one memory"):
         spec_from_data(shared, base=Path("."))
+    both = data(in_field=True)
+    both["controllers"]["mbist2"]["in_field"] = True
+    with pytest.raises(SpecError, match="only one controller in a design .* mbist1, mbist2 have it"):
+        spec_from_data(both, base=Path("."))
+    both["controllers"]["mbist1"]["in_field"] = False
+    assert spec_from_data(both, base=Path(".")).controllers["mbist2"].in_field is True
 
 
 @needs_icarus

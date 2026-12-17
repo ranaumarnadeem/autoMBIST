@@ -453,6 +453,10 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
         _ident(ctrl, f"controllers.{ctrl}"): _load_controller(ctrl, block, memories, base)
         for ctrl, block in raw_controllers.items()
     }
+    in_field = [ctrl.name for ctrl in controllers.values() if ctrl.in_field]
+    if len(in_field) > 1:
+        raise SpecError(f"only one controller in a design can have in_field: true, and {', '.join(in_field)} have it; "
+                        "keep it on one of them")
     owner: dict[str, str] = {}
     for ctrl in controllers.values():
         for mem in ctrl.memories:

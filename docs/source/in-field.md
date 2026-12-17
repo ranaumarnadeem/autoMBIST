@@ -108,7 +108,7 @@ every time. After `field_stop`, the data is back within about
 | 256 words | 22017 cycles, 0.22 ms at 100 MHz | 1036 cycles, 0.01 ms |
 | 1024 words | 88065 cycles, 0.88 ms at 100 MHz | 4108 cycles, 0.04 ms |
 
-`report.txt` and `build.json` give both numbers for each controller.
+`report.txt` and `build.json` give both numbers.
 
 ## What it finds
 
@@ -146,7 +146,9 @@ multiplexer: the block shares the controller's side of the existing one.
 
 ## Limits
 
-- Memories with one read/write port, and a controller with one memory.
+- One controller per design: `generate` refuses a spec with `in_field: true` on
+  two or more.
+- A memory with one read/write port, on a controller with no other memory.
 - It only reports. It never starts a repair, but it does test a repaired memory
   through its repair.
 - The memory is unavailable for the whole run, not in short bursts.

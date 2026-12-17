@@ -107,8 +107,6 @@ All of it is described in {doc}`redundancy`.
 - Program words for the APB C header.
 - The spec flow, beyond the first version: a clock per controller and deeper
   network trees. See {doc}`spec-flow`.
-- The in-field test, beyond the first version: controllers with several
-  memories, two-port memories, a failing address, and awareness of ECC.
 - A hierarchical controller of controllers on top of the shared bus.
 - A fuse or NVM model behind the persisted repair signature.
 - Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),
