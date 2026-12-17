@@ -8,8 +8,10 @@ may fail."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -195,3 +197,29 @@ def test_generate_test_builds_every_controller_for_fault_injection(tmp_path):
     # The clean build is still there, untouched by the fault builds.
     assert not (out / "controllers" / "mbist1" / "Makefile").exists()
     assert json.loads((out / "build.json").read_text())["controllers"][0]["name"] == "mbist1"
+
+
+@pytest.mark.parametrize("term", [None, "dumb", "no-such-terminal"])
+def test_generate_finishes_without_a_terminal(tmp_path: Path, term: str | None) -> None:
+    """In a service or a CI job, with a long TMPDIR, the area estimate's Yosys
+    waited forever: ABC shortened the echo of the command that names its script."""
+    long_tmp = tmp_path / ("t" * 80)
+    long_tmp.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "TERM"}
+    env |= {"TMPDIR": str(long_tmp), "COLUMNS": "80"}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(SRC_ROOT), env.get("PYTHONPATH")]))
+    if term is not None:
+        env["TERM"] = term
+    out = tmp_path / "out"
+    run = subprocess.Popen(
+        [sys.executable, "-m", "autombist", "generate", str(_spec(tmp_path)), "--out", str(out)],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+    )
+    try:
+        output, _ = run.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        os.killpg(run.pid, signal.SIGKILL)  # Yosys and ABC too, or they wait on
+        run.communicate()
+        pytest.fail("generate hung")
+    assert run.returncode == 0, output
+    assert "generic cells (yosys)" in (out / "report.txt").read_text()

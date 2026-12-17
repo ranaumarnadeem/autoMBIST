@@ -5,9 +5,10 @@ instead of the RTL.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 from typing import Iterable
+
+from autombist.spec_flow import run_yosys
 
 # An instance line in a Yosys-written netlist: `  <module> <instance> (`, either
 # name possibly escaped (`\name `).
@@ -32,7 +33,7 @@ def synthesize(
     if flatten:
         commands.append("flatten")
     commands += [f"synth -top {top}", f"write_verilog -noattr {out}"]
-    result = subprocess.run(["yosys", "-q", "-p", "; ".join(commands)], capture_output=True, text=True)
+    result = run_yosys("-p", "; ".join(commands))
     assert result.returncode == 0, result.stdout + result.stderr
     return Path(out).read_text(encoding="utf-8")
 

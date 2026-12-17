@@ -48,6 +48,7 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from autombist.generator import generate_from_config  # noqa: E402
+from autombist.spec_flow import run_yosys  # noqa: E402
 from autombist.testbench import bist_cycle_bound, parse_wrapper_ports, rtl_sources  # noqa: E402
 from golden_tools import failing, record_tool_version  # noqa: E402
 
@@ -127,7 +128,7 @@ def _synthesize(module_dir: Path, snapshot: dict) -> dict[str, int]:
         f"synth -flatten -top {top}",
         f"tee -q -o {stat.as_posix()} stat -json",
     ]) + "\n", encoding="utf-8")
-    run = subprocess.run(["yosys", "-q", "-s", str(script)], capture_output=True, text=True)
+    run = run_yosys("-s", str(script))
     assert run.returncode == 0, run.stdout + run.stderr
     modules = json.loads(stat.read_text(encoding="utf-8"))["modules"]
     module = modules.get(f"\\{top}") or modules[top]
