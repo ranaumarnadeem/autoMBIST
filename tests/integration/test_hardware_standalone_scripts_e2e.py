@@ -43,6 +43,7 @@ SCRIPTS = [
     "run_march_2rw_tb.py",
     "run_mem_subsystem_tb.py",
     "run_mem_subsystem_mbist_tb.py",
+    "run_mem_subsystem_selfrepair_tb.py",
     "run_newalgo_real_macro_selfrepair_tb.py",
     "run_port_coupling_diff_tb.py",
     "run_soc_hw_selfrepair_tb.py",

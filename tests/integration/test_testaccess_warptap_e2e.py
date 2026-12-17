@@ -21,6 +21,7 @@ it; no bundled fallback exists in warptap either).
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 import sys
@@ -42,6 +43,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _warptap_checkout() -> Path:
+    """warptap's source tree, for the files its installed package leaves out."""
+    root = os.environ.get("WARPTAP_REPO")
+    if not root:
+        pytest.skip("set WARPTAP_REPO to a checkout of github.com/ranaumarnadeem/warptap to run this test")
+    return Path(root)
 
 
 def _tdo(value: str) -> int | str:
@@ -453,13 +462,12 @@ def test_self_repair_start_write_and_busy_read_through_real_jtag(tmp_path: Path)
     from warptap.tap_ir import GotoState, ShiftIR
     from warptap.tap_ir_play import to_cycles
 
-    warptap_fixtures = Path.home() / "warptap" / "tests" / "fixtures"
+    warptap_fixtures = _warptap_checkout() / "tests" / "fixtures"
     testbench = warptap_fixtures / "tb_mem_subsystem_mbist.v"
     if not testbench.is_file():
         pytest.skip(
             f"warptap's own test fixture not found at {testbench} -- this test reuses "
-            "it rather than duplicating it; clone github.com/ranaumarnadeem/warptap "
-            "to ~/warptap to enable this specific test"
+            "it rather than duplicating it; check WARPTAP_REPO"
         )
 
     wrapper_paths = _generate_wrappers(tmp_path)
@@ -542,11 +550,11 @@ def test_icl_round_trips_through_the_vendored_parser(tmp_path: Path) -> None:
     threw a bare AssertionError constructing an IclRegisterModel for ANY width>1
     instrument, and that construction happens inside import_icl below.
     """
-    icl_parser_dir = Path.home() / "warptap" / "third_party" / "icl_parser"
+    icl_parser_dir = _warptap_checkout() / "third_party" / "icl_parser"
     if not icl_parser_dir.is_dir() or not any(icl_parser_dir.iterdir()):
         pytest.skip(
             f"warptap's vendored icl_parser submodule not checked out at {icl_parser_dir} -- "
-            "run `git submodule update --init third_party/icl_parser` inside ~/warptap"
+            "run `git submodule update --init third_party/icl_parser` in WARPTAP_REPO"
         )
     src_dir = str(icl_parser_dir)
     if src_dir not in sys.path:

@@ -43,8 +43,8 @@
 # Usage:
 #   ./run_macro_signoff.sh                 # all three multimem macros
 #   ./run_macro_signoff.sh <name> ...      # specific macro dir name(s)
-# Env: MACRO_OUT (default ~/sky130_macro_out), PDK_ROOT (default ~/.ciel),
-#      OUTDIR (default ~/macro_signoff)
+# Env: MACRO_OUT (default ~/runs/autombist/sky130_macro_out), PDK_ROOT (default ~/.ciel),
+#      OUTDIR (default ~/runs/autombist/macro_signoff)
 #
 # EXIT CODE contract: 0 only when every macro's LVS reported a genuine match.
 # LVS is what gates, because per the box above it is the meaningful check here
@@ -94,7 +94,7 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
 
-MACRO_OUT="${MACRO_OUT:-$HOME/sky130_macro_out}"
+MACRO_OUT="${MACRO_OUT:-$HOME/runs/autombist/sky130_macro_out}"
 # Exported, not just set: magic's own sky130A.magicrc bootstrap reads
 # $env(PDK_ROOT) directly (a Tcl `$env(...)` lookup only sees real
 # environment variables, not a plain shell variable of the same name) and,
@@ -105,7 +105,7 @@ MACRO_OUT="${MACRO_OUT:-$HOME/sky130_macro_out}"
 # produces nothing or garbage, masquerading as a clean run or a spurious LVS
 # mismatch instead of the actual missing-PDK failure.
 export PDK_ROOT="${PDK_ROOT:-$HOME/.ciel}"
-OUTDIR="${OUTDIR:-$HOME/macro_signoff}"
+OUTDIR="${OUTDIR:-$HOME/runs/autombist/macro_signoff}"
 MAGICRC="$PDK_ROOT/sky130A/libs.tech/magic/sky130A.magicrc"
 NETGEN_SETUP="$PDK_ROOT/sky130A/libs.tech/netgen/sky130A_setup.tcl"
 

@@ -36,7 +36,7 @@ MBIST_DIR = MULTIMEM_DIR / "mbist"
 from autombist.generator import generate_from_config  # noqa: E402
 
 HW_TEST_DIR = REPO_ROOT / "tests" / "hardware"
-GEN_DIR = REPO_ROOT.parent / "mem_subsystem_mbist_gen_repo"  # avoid polluting the repo tree
+GEN_DIR = HW_TEST_DIR / "sim_build" / "mem_subsystem_mbist_gen"  # sim_build/ is git-ignored
 SIM_BUILD_DIR = HW_TEST_DIR / "sim_build" / "mem_subsystem_mbist"
 
 BASE_PORTS = {"clk": "clk0", "addr": "addr0", "din": "din0", "dout": "dout0", "we": "web0", "csb": "csb0"}
