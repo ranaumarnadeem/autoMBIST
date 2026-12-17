@@ -46,7 +46,7 @@ python3 scripts/synthesize_sram.py --tech sky130 \
     --word-size 32 --num-words 256 \
     --num-spare-rows 1 --num-spare-cols 1 \
     --output-name sky130_sram_32b256w \
-    --pdk-root ~/.ciel --output-root ~/sky130_macro_out
+    --pdk-root ~/.ciel --output-root ~/runs/autombist/sky130_macro_out
 ```
 
 Four hard-won OpenRAM findings (first two gate generation, last two were caught

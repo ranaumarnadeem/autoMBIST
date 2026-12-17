@@ -20,7 +20,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -30,6 +29,7 @@ from typer.testing import CliRunner
 from autombist.cli import app
 from autombist.manifest import build_test_access_block, synthesis_sources, update_manifest_with_test_access
 from autombist.spec import convert_config
+from autombist.spec_flow import run_yosys
 from autombist.testaccess import (
     CHIP_RESET,
     classify_test_access_ports,
@@ -183,7 +183,7 @@ def _wrap(tmp_path: Path, config: dict) -> tuple[Path, dict]:
 
 def _yosys(script: str, cwd: Path) -> None:
     (cwd / "run.ys").write_text(script, encoding="utf-8")
-    result = subprocess.run(["yosys", "-q", "-s", "run.ys"], cwd=cwd, capture_output=True, text=True)
+    result = run_yosys("-s", "run.ys", cwd=cwd)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

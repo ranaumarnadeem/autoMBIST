@@ -148,6 +148,8 @@ generates the same RTL as before, apart from the wrapper's module name.
 
 ### Fixed
 - `pip install` no longer warns that Typer has no `all` extra.
+- `generate` with a programmable controller no longer hangs where there is no
+  terminal (a service, a CI job) and `TMPDIR` is a long path.
 
 ## [0.8.1] - 2026-12-11
 

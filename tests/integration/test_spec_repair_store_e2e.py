@@ -25,6 +25,7 @@ from autombist.memory_model import render_memory_model
 from autombist.manifest import _memory_connection_widths, _redundancy_flags
 from autombist.repair import RepairSignature, SpareGeometry, decode_repair
 from autombist.spec import SpecError, spec_from_data
+from autombist.spec_flow import run_yosys
 from autombist.testaccess import warptap_version_problem
 
 TOP = "chip_mbist"
@@ -437,8 +438,8 @@ def test_the_synthesized_block_does_the_same(tmp_path):
     out, build = _generate(tmp_path, _data())
     netlist = tmp_path / "store_netlist.v"
     block = out / build["repair_store"]["verilog"]
-    synth = subprocess.run(["yosys", "-q", "-p", f"read_verilog -sv {block}; synth -flatten -top {TOP}_store; "
-                                                 f"write_verilog -noattr {netlist}"], capture_output=True, text=True)
+    synth = run_yosys("-p", f"read_verilog -sv {block}; synth -flatten -top {TOP}_store; "
+                            f"write_verilog -noattr {netlist}")
     assert synth.returncode == 0, synth.stderr
     sources = [netlist if s == block else s for s in _sources(out, build)]
     assert netlist in sources

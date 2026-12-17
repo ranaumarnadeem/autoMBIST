@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -21,6 +20,7 @@ import yaml
 
 from autombist.manifest import _memory_connection_widths, _redundancy_flags
 from autombist.memory_model import render_memory_model
+from autombist.spec_flow import run_yosys
 from autombist.testbench import bist_cycle_bound, rtl_sources
 from wrapper_bench import Wrapper, compile_bench, generate, run_bench
 
@@ -71,7 +71,7 @@ def _flops(wrapper: Wrapper) -> dict[str, int]:
     sources.append(directory / f"{snapshot['memory_name']}_bbox.v")
     stat = directory / "stat.json"
     script = f"read_verilog -sv {' '.join(map(str, sources))}; synth -flatten -top {top}; tee -q -o {stat} stat -json"
-    run = subprocess.run(["yosys", "-q", "-p", script], capture_output=True, text=True)
+    run = run_yosys("-p", script)
     assert run.returncode == 0, run.stdout + run.stderr
     modules = json.loads(stat.read_text(encoding="utf-8"))["modules"]
     cells = (modules.get(f"\\{top}") or modules[top])["num_cells_by_type"]

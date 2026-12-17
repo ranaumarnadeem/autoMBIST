@@ -27,6 +27,7 @@ memory's functional pins as ``<memory>_<pin>`` (``ram0_addr``).
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -287,6 +288,16 @@ def render_jtag_yml(spec: Spec, build_file: str) -> str:
     )
 
 
+def run_yosys(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """``yosys -q`` with ``args``, for any script with ``synth``, which starts ABC.
+
+    Yosys waits for ABC to echo the command that names its script in TMPDIR.
+    With no usable TERM, ABC shortens an echo wider than COLUMNS, and Yosys
+    would wait forever, so COLUMNS is set wide."""
+    return subprocess.run(["yosys", "-q", *args], cwd=cwd, capture_output=True, text=True,
+                          env={**os.environ, "COLUMNS": "10000"})
+
+
 def _area(module_dir: Path, snapshot: dict[str, Any]) -> int:
     """Generic-cell count of a controller wrapper, its memory a blackbox."""
     from autombist.testbench import rtl_sources
@@ -303,7 +314,7 @@ def _area(module_dir: Path, snapshot: dict[str, Any]) -> int:
             f"synth -flatten -top {top}",
             f'tee -q -o "{stat.as_posix()}" stat -json',
         ]) + "\n", encoding="utf-8")
-        run = subprocess.run(["yosys", "-q", "-s", str(script)], capture_output=True, text=True)
+        run = run_yosys("-s", str(script))
         if run.returncode != 0:
             raise SpecError(f"yosys could not synthesize {top} for its area: {(run.stderr or run.stdout)[-400:]}")
         modules = json.loads(stat.read_text(encoding="utf-8"))["modules"]
