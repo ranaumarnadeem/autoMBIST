@@ -83,7 +83,7 @@ The generated controller is the same hardware; its module name becomes
   can be stopped early, and its pins are also APB registers and on the JTAG
   network. It needs the memory to itself for the whole run and roughly
   quadruples a small controller's area. For one memory with one read/write
-  port. See `docs/source/in-field.md`.
+  port; one controller per design can have it. See `docs/source/in-field.md`.
 - APB access: `apb:` in `mbist.yml` puts an APB3 register block in the MBIST
   top, so the chip's own CPU can start a test, load a program and read the
   result. Every control pin `add_jtag` puts behind JTAG gets a read/write
