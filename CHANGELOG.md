@@ -10,9 +10,9 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-21
 
-**Breaking: the command line now works from an MBIST spec.** A design is
+**Upgrading from 0.8.1: breaking.** The command line now works from an MBIST spec. A design is
 described in one file, `mbist.yml`, and `generate`, `run` and `yield-sweep`
 take it as their argument. To move an existing project:
 

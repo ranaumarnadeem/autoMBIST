@@ -7,10 +7,8 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-On `main`, not released: programmable MBIST, the spec-file flow (`init`,
-`generate mbist.yml`, `add_jtag jtag.yml`, `patterns test.yml`) with the old
-commands removed, and plain JTAG (`access: jtag`, `idcode: off`). See
-`CHANGELOG.md` `[Unreleased]`. Open from that work:
+Nothing: everything on `main` is in 0.9.0. Open from the spec-file flow
+(`CHANGELOG.md` `[0.9.0]`):
 
 - `--bist-cycles` (a longer run loop than the computed one) has no
   replacement in `patterns`.
@@ -63,7 +61,7 @@ two-port memories. Not built:
   `sram_1rw` with march-c: controller 554/680 (81.47%), 126 faults
   testable only through the memory.
 - JTAG/IJTAG-wrapped designs (the old `wrap-test-access --manifest`'s
-  `test_access` block; now `add_jtag`'s `chip.json`, see Unreleased) — FaultFlow now builds the JTAG-wrapped netlist from that block
+  `test_access` block; now `add_jtag`'s `chip.json`, see 0.9.0) — FaultFlow now builds the JTAG-wrapped netlist from that block
   (`faultflow/integrations/autombist.py`): the TAP and IJTAG network are
   kept out of scan and tested through TCK, or made scan flops with
   `scan_tap`. Not re-verified end to end from autoMBIST's side, and
