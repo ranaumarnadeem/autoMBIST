@@ -82,6 +82,7 @@ class ControllerSpec:
     fail_ports: bool = False                     # each failing read on the wrapper's ports
     data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
     in_field: bool = False                       # a contents-preserving test beside the controller
+    programs: tuple[tuple[str, str | None], ...] = ()  # programmable: (test, name or file to load), own test first
 
 
 @dataclass(frozen=True)
@@ -295,9 +296,11 @@ def _default_test(types: tuple[str, ...]) -> str:
     return "march-c"
 
 
-def _size_programmable(value: Any, test: str, base: Path, where: str) -> dict[str, Any]:
+def _size_programmable(value: Any, test: str, base: Path,
+                       where: str) -> tuple[dict[str, Any], tuple[tuple[str, str | None], ...]]:
     """``programmable: true`` or a block; ``fits`` becomes the smallest
-    max_elements/max_ops that hold every listed program and the built-in test."""
+    max_elements/max_ops that hold every listed program and the built-in test.
+    Also returns those tests, as ``ControllerSpec.programs``."""
     from autombist import pmbist
     from autombist.generator import RTL_ALGORITHMS
 
@@ -347,7 +350,7 @@ def _size_programmable(value: Any, test: str, base: Path, where: str) -> dict[st
     for key in ("pause_bits", "words_per_row"):
         if key in block:
             sized[key] = block[key]
-    return sized
+    return sized, ((test, None), *((n, resolve(n)) for n in names))
 
 
 def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], base: Path) -> ControllerSpec:
@@ -383,8 +386,9 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
         hint = f" -- did you mean {guess[0]!r}?" if guess else ""
         raise SpecError(f"{where}.test: {test!r} is not a built-in test{hint}. One of: {', '.join(RTL_ALGORITHMS)}")
     programmable = None
+    programs: tuple[tuple[str, str | None], ...] = ()
     if block.get("programmable") not in (None, False):
-        programmable = _size_programmable(block["programmable"], test, base, f"{where}.programmable")
+        programmable, programs = _size_programmable(block["programmable"], test, base, f"{where}.programmable")
     repair = block.get("repair")
     if repair is not None:
         repair = dict(_mapping(repair, f"{where}.repair"))
@@ -417,6 +421,7 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
         fail_ports=fail_ports, data_backgrounds=backgrounds, in_field=in_field,
+        programs=programs,
     )
 
 

@@ -140,7 +140,7 @@ for the controller there and run `patterns`:
 ```yaml
 chip: jtag/chip.json
 controllers:
-  mbist1: { test: retention.alg, pause_cycles: 200000, schedule: 0 }
+  mbist1: { test: retention.alg, pause_cycles: 50000, schedule: 0 }
 ```
 
 ```bash
@@ -159,6 +159,9 @@ the program registers and set `prog_en` before starting the BIST, clear
 `patterns` refuses a test on a controller that is not programmable, and a
 program with more elements or ops than the controller holds, or a background
 or pause that does not fit its registers. See {doc}`spec-flow`.
+
+Over APB, from the chip's own CPU: the C header `generate` writes has the words
+of every test in `fits:`. See {doc}`apb-access`.
 
 ## Encoding
 

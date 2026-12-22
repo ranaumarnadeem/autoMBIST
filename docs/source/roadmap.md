@@ -104,7 +104,6 @@ All of it is described in {doc}`redundancy`.
   and read-disturb tests), address windows, 2^i and address-complement
   counting, and the adjacent-row and adjacent-column two-port relations. See
   {doc}`programmable`.
-- Program words for the APB C header.
 - The spec flow, beyond the first version: a clock per controller and deeper
   network trees. See {doc}`spec-flow`.
 - A hierarchical controller of controllers on top of the shared bus.

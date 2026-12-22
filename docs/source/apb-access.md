@@ -17,7 +17,8 @@ apb: { base: 0x40002000 }     # where your SoC maps it; `apb: true` for 0
 - **`out/<name>_apb.v`**, the register block, module `<name>_apb`, instantiated
   in the MBIST top as `u_apb`.
 - **`out/<name>_apb.h`**, the C header: the base address, a `<NAME>_REG(offset)`
-  accessor, and each register's offset and width.
+  accessor, each register's offset and width, and the words of each test a
+  programmable controller can load.
 
 `build.json` records the block, its file and every register (`apb` in
 {doc}`reports`), and `add_jtag` takes the block with the rest of the top.
@@ -44,11 +45,45 @@ int mbist1_failed(void) {
 }
 ```
 
-A programmable controller takes a new test the same way: write `prog_data`,
-`prog_background` and `prog_pause_cycles`, set `prog_en`, then start. The
-`prog_data` value is the program encoding in {doc}`programmable`, the same word
-`patterns` loads over JTAG; with an IJTAG network its PDL shows it
-(`iWrite mbist1_prog_data ...`).
+### Loading another test
+
+A programmable controller ({doc}`programmable`) takes a new test the same way:
+write it to `prog_data`, set `prog_en`, then start. The header has the words
+of the controller's own test and of every test in its `fits:`. For
+`fits: [march-ss]`:
+
+```c
+#define CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS { 0x08000805u, 0x20B75031u, 0x02DD41C4u, 0x00000000u }
+#define CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_WORDS 4u
+#define CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_PAUSE_CYCLES 0u
+#define CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_MAX_CYCLES 3448u
+```
+
+```c
+static const uint32_t march_ss[] = CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS;
+
+void mbist1_load_march_ss(void) {
+    for (unsigned k = 0; k < CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_WORDS; k++)
+        CHIP_MBIST_REG(CHIP_MBIST_MBIST1_PROG_DATA + 4 * k) = march_ss[k];
+    CHIP_MBIST_REG(CHIP_MBIST_MBIST1_PROG_PAUSE_CYCLES) = CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_PAUSE_CYCLES;
+    CHIP_MBIST_REG(CHIP_MBIST_MBIST1_PROG_EN) = 1;
+}
+```
+
+- Load while the controller is stopped, then run it as above. Set `prog_en`
+  back to 0 to return to the controller's own test.
+- `_MAX_CYCLES` is a limit for your timeout: the most `clk` cycles the run can
+  take, with some margin.
+- `_PAUSE_CYCLES` is the test's own `t<N>`, 0 if it has none. With a longer
+  pause, raise the timeout by the difference for every pause in the test.
+  If the test's pause does not fit the controller's counter (`pause_bits`),
+  the header has neither macro and you choose the length.
+- `prog_background` is 0 after reset. Write it to XOR a data background into
+  the test.
+- A program file is named after the file: `tests/retention.alg` becomes
+  `PROGRAM_RETENTION`. Two different files with one name are refused.
+
+`build.json` lists the same words under `apb.programs`.
 
 The BIST overwrites the memory, so save anything you need first, and keep the
 rest of the chip off the memory while it runs. {doc}`in-field` has a test that
@@ -113,9 +148,7 @@ over JTAG.
 ## Limits
 
 - No interrupt: poll `bist_done`.
-- The header has no program words: a CPU that loads a test into a
-  programmable controller takes its `prog_data` value from the PDL or from
-  {doc}`programmable`'s encoding.
+- The header only has the tests `mbist.yml` lists.
 - The CPU starts each controller itself, in whatever order and grouping it
   wants. For a run with no CPU, use {doc}`power-on`.
 - One clock: the bus must be on the MBIST top's `clk`.

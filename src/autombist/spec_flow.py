@@ -79,6 +79,7 @@ class SpecOutput:
     apb: Path | None = None         # <name>_apb.v, with apb: in the spec
     apb_header: Path | None = None  # <name>_apb.h
     apb_map: Any = None             # autombist.apb.ApbMap
+    apb_programs: list[Any] = field(default_factory=list)  # autombist.apb.ApbProgram, the header's
     power_on: Path | None = None    # <name>_post.v, with power_on: in the spec
     power_on_plan: Any = None       # autombist.power_on.PowerOnPlan
     repair_store: Path | None = None  # <name>_store.v, with repair_store: in the spec
@@ -460,6 +461,30 @@ def _write_repair_store(result: SpecOutput, spec_file: str) -> None:
         store_mod.render_store(spec.name, result.repair_store_plan, spec_file, reset=spec.reset), encoding="utf-8")
 
 
+def _apb_programs(ctrl: ControllerOutput, tests: tuple[tuple[str, str | None], ...], snapshot: dict[str, Any]) -> list[Any]:
+    """The tests a programmable controller was sized for, as the words the CPU loads."""
+    from autombist.apb import ApbProgram
+    from autombist.jtag_bist import ProgramLoadError, program_load
+    from autombist.testbench import cycle_bound
+
+    programs = []
+    for test, source in tests:
+        name = Path(source).stem if source is not None and Path(source).is_file() else test
+        pause: int | None
+        limit: int | None
+        try:
+            load, cycles = program_load(snapshot, source)
+            pause, limit = load.pause_cycles, cycle_bound(cycles)
+        except ProgramLoadError as exc:
+            if exc.field != "pause_cycles":
+                raise SpecError(f"{ctrl.build.name}: {test}: {exc}") from None
+            load, _ = program_load(snapshot, source, pause_cycles=0)
+            pause = limit = None
+        programs.append(ApbProgram(ctrl.build.name, test, name, load.word, int(snapshot["programmable_rtl"]["width"]),
+                                   pause, limit))
+    return programs
+
+
 def _write_apb(result: SpecOutput, spec_file: str) -> None:
     """apb: in the spec: plan the register map from each controller's test pins
     (the same list add_jtag puts behind JTAG), and write the block and header."""
@@ -470,8 +495,10 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
     spec = result.spec
     assert spec.apb is not None
     planned = []
+    programs = []
     for ctrl in result.controllers:
         snapshot = yaml.safe_load(ctrl.snapshot.read_text(encoding="utf-8"))
+        programs += _apb_programs(ctrl, spec.controllers[ctrl.build.name].programs, snapshot)
         ports = controller_ports(f"{ctrl.build.name}_", **test_access_kwargs_from_config(snapshot))
         tops = {link.top for link in ctrl.links}
         missing = [p.name for p in ports if p.name not in tops]
@@ -487,13 +514,15 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
         own += [apb_mod.ApbPin(pin, "status") for pin in store_mod.STATUSES]
     try:
         amap = apb_mod.plan_map(planned, own)
+        result.apb_programs = apb_mod.unique_programs(spec.name, programs)
     except apb_mod.ApbError as exc:
         raise SpecError(f"apb: {exc}") from None
     result.apb_map = amap
     result.apb = result.out / f"{spec.name}_apb.v"
     result.apb_header = result.out / f"{spec.name}_apb.h"
     result.apb.write_text(apb_mod.render_apb(spec.name, amap, spec_file), encoding="utf-8")
-    result.apb_header.write_text(apb_mod.render_header(spec.name, amap, spec.apb.base, spec_file), encoding="utf-8")
+    result.apb_header.write_text(
+        apb_mod.render_header(spec.name, amap, spec.apb.base, spec_file, result.apb_programs), encoding="utf-8")
 
 
 def _in_field_numbers(ctrl: ControllerOutput) -> dict[str, int] | None:
@@ -552,6 +581,12 @@ def build_record(result: SpecOutput, spec_path: Path) -> dict[str, Any]:
                 for r in amap.registers
             ],
         }
+        if result.apb_programs:
+            record["apb"]["programs"] = [
+                {"controller": p.controller, "test": p.test, "words": p.words, "pause_cycles": p.pause_cycles,
+                 "max_cycles": p.max_cycles}
+                for p in result.apb_programs
+            ]
     if result.power_on is not None:
         power = result.power_on_plan
         record["power_on"] = {

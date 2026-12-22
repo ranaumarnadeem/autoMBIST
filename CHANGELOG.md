@@ -10,6 +10,20 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
+## [Unreleased]
+
+### Added
+
+- The APB C header (`apb:`) has the words of each test a programmable
+  controller can load: its own test and every test in `fits:`, with the
+  test's pause and a cycle limit for the CPU's timeout. `build.json` lists
+  them under `apb.programs`. The RTL is unchanged. See `docs/source/apb-access.md`.
+
+### Fixed
+
+- The `pause_cycles` example in `docs/source/programmable.md` did not fit the
+  default 16-bit pause counter.
+
 ## [0.9.0] - 2026-12-21
 
 **Upgrading from 0.8.1: breaking.** The command line now works from an MBIST spec. A design is

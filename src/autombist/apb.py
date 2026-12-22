@@ -94,6 +94,31 @@ class ApbMap:
         return (MAGIC << 16) | (MAP_VERSION << 8) | len(self.controllers)
 
 
+@dataclass(frozen=True)
+class ApbProgram:
+    """A test the CPU can load into a programmable ``controller``: ``value`` is the
+    ``width``-bit ``prog_data`` word. ``pause_cycles`` and ``max_cycles`` (how long the
+    BIST can take with it, in clk cycles) are None when the test's own pause does not
+    fit the controller's pause counter."""
+
+    controller: str
+    test: str       # as the spec names it
+    name: str       # in the macro
+    value: int
+    width: int
+    pause_cycles: int | None = 0
+    max_cycles: int | None = None
+
+    @property
+    def words(self) -> list[int]:
+        return split_words(self.value, self.width)
+
+
+def split_words(value: int, width: int) -> list[int]:
+    """``value`` as the 32-bit words of a ``width``-bit pin's registers, bits 31:0 first."""
+    return [(value >> 32 * k) & 0xFFFFFFFF for k in range((width + 31) // 32)]
+
+
 def plan_map(controllers: list[tuple[str, list[ApbPin]]], top_pins: list[ApbPin] | None = None) -> ApbMap:
     """The register map for ``controllers``, each ``(name, pins)`` in spec order,
     and ``top_pins``, the MBIST top's own (from 0x004 on)."""
@@ -255,9 +280,57 @@ def _macro(name: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in name).upper()
 
 
-def render_header(top: str, amap: ApbMap, base: int, spec_file: str) -> str:
-    """A C header: the base address, each register's offset and width, and how a
-    run goes."""
+def _c_words(words: list[int]) -> str:
+    return "{ " + ", ".join(f"0x{w:08X}u" for w in words) + " }"
+
+
+def _program_macros(top: str, program: ApbProgram) -> list[tuple[str, str]]:
+    """``(name, value)`` of each macro the header has for ``program``."""
+    macro = f"{_macro(top)}_{_macro(program.controller)}_PROGRAM_{_macro(program.name)}"
+    macros = [(macro, _c_words(program.words)), (f"{macro}_WORDS", f"{len(program.words)}u")]
+    if program.pause_cycles is not None:
+        macros.append((f"{macro}_PAUSE_CYCLES", f"{program.pause_cycles}u"))
+    if program.max_cycles is not None:
+        macros.append((f"{macro}_MAX_CYCLES", f"{program.max_cycles}u"))
+    return macros
+
+
+def unique_programs(top: str, programs: list[ApbProgram]) -> list[ApbProgram]:
+    """``programs`` with a test listed twice kept once. Two different tests that
+    would share a macro are an error."""
+    kept: list[ApbProgram] = []
+    owner: dict[str, ApbProgram] = {}
+    for program in programs:
+        macros = [name for name, _ in _program_macros(top, program)]
+        first = owner.get(macros[0])
+        if first is not None and _program_macros(top, first) == _program_macros(top, program):
+            continue
+        for macro in macros:
+            other = owner.setdefault(macro, program)
+            if other is not program:
+                raise ApbError(f"{other.controller}'s test {other.test} and {program.controller}'s test {program.test} "
+                               f"would both be {macro} in the C header; rename one of the files")
+        kept.append(program)
+    return kept
+
+
+def _load_recipe(top: str, controller: str, words: str, pause: str) -> list[str]:
+    """Comment lines: how the CPU loads the program whose macros start with ``words``."""
+    reg = f"{_macro(top)}_REG"
+    c = f"{_macro(top)}_{_macro(controller)}"
+    return [
+        f" *   static const uint32_t program[] = {words};",
+        f" *   for (unsigned k = 0; k < {words}_WORDS; k++)",
+        f" *       {reg}({c}_PROG_DATA + 4 * k) = program[k];",
+        f" *   {reg}({c}_PROG_PAUSE_CYCLES) = {pause};",
+        f" *   {reg}({c}_PROG_EN) = 1;",
+    ]
+
+
+def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: list[ApbProgram] | None = None) -> str:
+    """A C header: the base address, each register's offset and width, how a run
+    goes, and the words of each of ``programs`` (from :func:`unique_programs`)."""
+    programs = programs or []
     p = _macro(top)
     c = f"{p}_{_macro(amap.controllers[0][0])}"
     guard = f"{p}_APB_H"
@@ -275,6 +348,21 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str) -> str:
         " *",
         " * A pin wider than 32 bits takes several words: its bit k is in word k / 32,",
         " * bit k % 32, at <PIN> + 4 * (k / 32).",
+    ]
+    if programs:
+        # Not a controller's own test (its first program), which runs without a load.
+        loaded = [q for k, q in enumerate(programs) if k and programs[k - 1].controller == q.controller]
+        example = next((q for q in loaded if q.pause_cycles is not None), programs[0])
+        macro = _program_macros(top, example)[0][0]
+        lines += [
+            " *",
+            f" * To load a test into a programmable controller before it starts ({example.test} into",
+            f" * {example.controller} here):",
+            *_load_recipe(top, example.controller, macro, f"{macro}_PAUSE_CYCLES"),
+            " * It then takes at most <test>_MAX_CYCLES clk cycles. Set PROG_EN back to 0 for the",
+            " * controller's own test. PROG_BACKGROUND, 0 after reset, is XORed into the data.",
+        ]
+    lines += [
         " */",
         f"#ifndef {guard}",
         f"#define {guard}",
@@ -306,5 +394,12 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str) -> str:
                 note += f", {words} words"
             lines.append(f"#define {macro} 0x{reg.offset:03X}u  /* {note} */")
             lines.append(f"#define {macro}_WIDTH {reg.pin.width}u")
+        for program in programs:
+            if program.controller != block:
+                continue
+            lines.append(f"/* {program.test}, for PROG_DATA */")
+            if program.pause_cycles is None:
+                lines.append("/* Its pause does not fit PROG_PAUSE_CYCLES: write a length of your own, and allow for it. */")
+            lines += [f"#define {name} {value}" for name, value in _program_macros(top, program)]
     lines += ["", f"#endif /* {guard} */"]
     return "\n".join(lines) + "\n"
