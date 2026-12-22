@@ -185,9 +185,10 @@ autombist patterns out/test.yml
 `patterns` rebuilds the JTAG network from the saved build and compares it with
 `chip.json`. If the netlist, ICL or BSDL differ, it stops: patterns are only
 made for the chip that was recorded. It then writes the PDL, vectors, STIL and
-JTAG testbench into `out/patterns/test/`. It refuses a test the chip can't
-run: a controller that isn't programmable, or a program with more elements or
-ops than the controller holds.
+JTAG testbench into `out/patterns/test/`. With an APB block on the chip, it also
+writes the C header `<name>_programs.h` for the CPU ({doc}`apb-access`).
+It refuses a test the chip can't run: a controller that isn't programmable, or
+a program with more elements or ops than the controller holds.
 
 The schedule is in the patterns, not in the hardware: the tester starts a
 group, waits for it, then starts the next. Within a group the controllers

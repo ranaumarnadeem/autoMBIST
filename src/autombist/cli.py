@@ -1202,7 +1202,7 @@ def patterns_cmd(
     for n in sorted(groups):
         typer.echo(f"  schedule {n}: {', '.join(groups[n])}")
     for label, path in (("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
-                        ("Testbench", result.files.testbench)):
+                        ("Testbench", result.files.testbench), ("C header", result.apb_programs)):
         if path is not None:
             typer.echo(f"  {label + ':':<11}{path}")
 

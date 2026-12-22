@@ -13,7 +13,7 @@ commands that write them are in {doc}`cli-reference`.
 | `out/controllers/<controller>/spec_config.yml` | The config the spec gave this controller, as the generator read it |
 | `out/faults/<controller>/<module>/` | With `--test`: the same controller built for fault injection |
 | `out/<name>.v` | The MBIST top: one instance `u_<controller>` per controller |
-| `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word (`controller` is null for the power-on result and the repair store) |
+| `out/<name>_apb.v`, `out/<name>_apb.h` | With `apb:` in the spec: the APB register block (instance `u_apb` in the top) and its C header ({doc}`apb-access`). `build.json` then has an `apb` entry: the two files, `module`, `base`, `addr_bits` and `registers`, one `{offset, controller, pin, word, width, access}` per 32-bit word (`controller` is null for the power-on result and the repair store). With a programmable controller it also has `programs`, one `{controller, test, words, pause_cycles, max_cycles}` per test in the header (the last two null when the test's pause does not fit `pause_bits`) |
 | `out/<name>_post.v` | With `power_on:` in the spec: the power-on self-test block (instance `u_post` in the top, {doc}`power-on`). `build.json` then has a `power_on` entry: `verilog`, `module`, `max_cycles`, `groups` (each a list of `{controller, runs, limit}`, `runs` being `bist` or `self_repair`) and `failed_bits`, the controller behind each bit of `post_failed` |
 | `out/<name>_store.v` | With `repair_store:` in the spec: the repair store (instance `u_store` in the top, {doc}`repair-store`). `build.json` then has a `repair_store` entry: `verilog`, `module`, `word_bits`, `words`, `crc_start` and `fields`, one `{controller, pin, lsb, width}` per pin, `lsb` counted from bit 0 of word 0, the CRC's start value in `crc_start` |
 | `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
@@ -60,8 +60,9 @@ inserted netlist `<top>_test_access.v`, its ICL and BSDL, the `run_mbist` PDL,
 vectors, JTAG testbench with `run_tb_jtag.sh`, STIL, and `chip.json` (below).
 It also writes `test.yml` next to `jtag.yml`, unless one exists. `patterns`
 writes the PDL, vectors, testbench, `run_tb_jtag.sh`, STIL and a copy of the
-netlist to `patterns/<test file name>/` next to `test.yml`. The file list is
-in [test access: outputs](test-access.md#outputs).
+netlist to `patterns/<test file name>/` next to `test.yml`, and on a chip with
+an APB block the C header `<name>_programs.h` ({doc}`apb-access`). The file list
+is in [test access: outputs](test-access.md#outputs).
 
 ## Simulation report
 

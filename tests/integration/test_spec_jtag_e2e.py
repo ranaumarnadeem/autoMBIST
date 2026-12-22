@@ -178,6 +178,7 @@ def test_patterns_runs_the_schedule_groups_in_order_with_the_loaded_program(tmp_
     assert "schedule 0: mbist1 (march-ss)" in result.output and "schedule 1: mbist2 (default)" in result.output
     patterns = out / "patterns" / "test"
     pdl = (patterns / "chip_mbist_run_mbist.pdl").read_text()
+    assert not (patterns / "chip_mbist_programs.h").exists()  # no apb: in this spec, no C header
     order = [m.group(1) for m in re.finditer(r"iWrite warptap_instr_(mbist\d)_bist_start\.DR 0b1", pdl)]
     assert order == ["mbist1", "mbist2"] and pdl.count("    iRunLoop ") == 2
     assert "mbist1_prog_en.DR 0b1" in pdl and "mbist2_prog" not in pdl

@@ -351,6 +351,180 @@ def test_the_cpu_loads_march_ss_into_the_programmable_controller(tmp_path):
     assert _results(bad) == {"mbist1": "FAIL"}
 
 
+# --- program words in the header -----------------------------------------------------
+
+
+def _macros(header: str) -> dict[str, str]:
+    return dict(re.findall(r"^#define (\w+) (.+?)(?:  /\*.*)?$", header, re.M))
+
+
+def _words(value: str) -> list[int]:
+    return [int(w, 16) for w in re.findall(r"0x([0-9A-F]{8})u", value)]
+
+
+def _number(value: str) -> int:
+    return int(value.rstrip("u"), 0)
+
+
+def _program(controller="c", test="march-ss", name=None, value=5, width=40, **kwargs) -> apb.ApbProgram:
+    return apb.ApbProgram(controller, test, name or test, value, width, **kwargs)
+
+
+def _generate_data(tmp_path: Path, data: dict):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(yaml.safe_dump(data, sort_keys=False))
+    return runner.invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")]), tmp_path / "out"
+
+
+def test_a_program_is_split_low_word_first_and_padded():
+    assert apb.split_words(0x1_2345_6789, 70) == [0x2345_6789, 1, 0]
+    assert apb.split_words(1, 32) == [1]
+
+
+def test_a_test_listed_twice_is_written_once_and_a_shared_name_is_refused():
+    assert apb.unique_programs("t", [_program(), _program(test="march_ss")]) == [_program()]
+    both = [_program(), _program(controller="d")]
+    assert apb.unique_programs("t", both) == both
+    with pytest.raises(apb.ApbError, match="a.b.alg.*a_b.alg.*T_C_PROGRAM_A_B "):
+        apb.unique_programs("t", [_program(test="a.b.alg", name="a.b"), _program(test="a_b.alg", name="a_b", value=6)])
+    # x_words' own macro is x's word count
+    with pytest.raises(apb.ApbError, match="T_C_PROGRAM_X_WORDS"):
+        apb.unique_programs("t", [_program(test="x"), _program(test="x_words")])
+
+
+def test_a_header_without_programs_does_not_mention_them():
+    amap = apb.plan_map([("c", [apb.ApbPin("c_bist_start", "control"), apb.ApbPin("c_bist_done", "status")])])
+    assert apb.render_header("t", amap, 0, "mbist.yml", []) == apb.render_header("t", amap, 0, "mbist.yml")
+    assert "PROG" not in apb.render_header("t", amap, 0, "mbist.yml")
+
+
+@needs_sim
+def test_the_header_has_the_words_of_the_listed_tests(tmp_path):
+    out, build = _generate(tmp_path)
+    header = (out / f"{TOP}_apb.h").read_text()
+    macros = _macros(header)
+    snapshot = yaml.safe_load((out / build["controllers"][0]["config"]).read_text())
+    for name, test in (("MARCH_C", None), ("MARCH_SS", "march-ss")):
+        load, cycles = program_load(snapshot, test)
+        prefix = f"CHIP_MBIST_MBIST1_PROGRAM_{name}"
+        words = _words(macros[prefix])
+        assert sum(w << 32 * k for k, w in enumerate(words)) == load.word
+        assert _number(macros[f"{prefix}_WORDS"]) == len(words)
+        assert len(words) == (_number(macros["CHIP_MBIST_MBIST1_PROG_DATA_WIDTH"]) + 31) // 32
+        assert _number(macros[f"{prefix}_PAUSE_CYCLES"]) == 0
+        assert _number(macros[f"{prefix}_MAX_CYCLES"]) > cycles
+    assert "MBIST2_PROGRAM" not in header  # mbist2 is not programmable
+    assert [(p["controller"], p["test"]) for p in build["apb"]["programs"]] == [
+        ("mbist1", "march-c"), ("mbist1", "march-ss")]
+    assert build["apb"]["programs"][1]["words"] == _words(macros["CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS"])
+
+
+@needs_sim
+@pytest.mark.skipif(not (shutil.which("cc") or shutil.which("gcc")), reason="needs a C compiler")
+def test_the_load_sequence_in_the_header_compiles_and_writes_the_right_registers(tmp_path):
+    """The comment's own lines, compiled, with the bus replaced by an array."""
+    out, build = _generate(tmp_path)
+    header = (out / f"{TOP}_apb.h").read_text()
+    comment = header.split("#ifndef")[0]
+    recipe = [line[4:] for line in comment.splitlines() if line.startswith(" *   ")]
+    start = next(i for i, line in enumerate(recipe) if "program[]" in line)
+    main = tmp_path / "main.c"
+    main.write_text("\n".join([
+        "#include <stdio.h>", f'#include "{TOP}_apb.h"', "static uint32_t bus[1024];",
+        "#undef CHIP_MBIST_REG", "#define CHIP_MBIST_REG(offset) bus[(offset) / 4]",
+        "int main(void) {", *recipe[start:],
+        '    for (unsigned k = 0; k < 1024; k++) if (bus[k]) printf("%u %u\\n", 4 * k, (unsigned)bus[k]);',
+        "    return 0;", "}", "",
+    ]))
+    cc = shutil.which("cc") or shutil.which("gcc")
+    exe = tmp_path / "main"
+    built = subprocess.run([cc, "-Wall", "-Werror", "-Wno-unused-command-line-argument", f"-I{out}", str(main),
+                            "-o", str(exe)], capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    wrote = {int(a): int(b) for a, b in (line.split() for line in subprocess.run(
+        [str(exe)], capture_output=True, text=True, check=True).stdout.splitlines())}
+    snapshot = yaml.safe_load((out / build["controllers"][0]["config"]).read_text())
+    load, _ = program_load(snapshot, "march-ss")
+    expected = {r["offset"]: (load.word >> 32 * r["word"]) & 0xFFFFFFFF for r in build["apb"]["registers"]
+                if r["pin"] == "mbist1_prog_data"}
+    expected[_offsets(build)["mbist1_prog_en"]] = 1
+    assert wrote == {k: v for k, v in expected.items() if v}
+
+
+@needs_sim
+def test_words_from_the_header_reach_the_controller_and_finish_in_time(tmp_path):
+    """March SS is more than twice as long as March C-: the run's length shows
+    that the load arrived, and that _MAX_CYCLES covers it."""
+    def run(where: Path, model1: str, models: list[Path], load: bool) -> tuple[str, int, int]:
+        out, build = _generate(where, model1=model1)
+        macros = _macros((out / f"{TOP}_apb.h").read_text())
+        off = _offsets(build)
+        writes = []
+        if load:
+            words = _words(macros["CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS"])
+            writes = [(off["mbist1_prog_data"] + 4 * k, w) for k, w in enumerate(words)] + [(off["mbist1_prog_en"], 1)]
+        body = _run_bist(build, ["mbist1"], {"mbist1": writes})
+        at = next(i for i, line in enumerate(body) if "while" in line)
+        body[at + 1:at + 1] = ['$display("END %0d", $time / 10);']
+        body[at:at] = ['$display("START %0d", $time / 10);']
+        stdout = _simulate(where, out, build, models, body)
+        times = {k: int(v) for k, v in re.findall(r"^(START|END) (\d+)$", stdout, re.M)}
+        return (_results(stdout)["mbist1"], times["END"] - times["START"],
+                _number(macros["CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS_MAX_CYCLES"]))
+
+    result, own, _ = run(tmp_path / "own", "sram_1rw.v", GOOD, load=False)
+    assert result == "PASS"
+    result, loaded, limit = run(tmp_path / "loaded", "sram_1rw.v", GOOD, load=True)
+    assert result == "PASS" and 2 * own < loaded <= limit
+    assert run(tmp_path / "stuck", "sram_1rw_stuck_bit.v", STUCK, load=True)[0] == "FAIL"
+
+
+@needs_sim
+def test_a_two_port_controller_and_a_program_file_get_words_too(tmp_path):
+    (tmp_path / "both-ports.alg").write_text("up w1.0 w1.1\nup r1.0 r1.1\n")
+    data = _data()
+    data["controllers"]["mbist2"]["programmable"] = {"fits": ["both-ports.alg"]}
+    result, out = _generate_data(tmp_path, data)
+    assert result.exit_code == 0, result.output
+    build = json.loads((out / "build.json").read_text())
+    snapshot = yaml.safe_load((out / build["controllers"][1]["config"]).read_text())
+    load, _ = program_load(snapshot, str(tmp_path / "both-ports.alg"))
+    words = _words(_macros((out / f"{TOP}_apb.h").read_text())["CHIP_MBIST_MBIST2_PROGRAM_BOTH_PORTS"])
+    assert sum(w << 32 * k for k, w in enumerate(words)) == load.word
+
+
+@needs_sim
+def test_a_pause_too_long_for_the_counter_leaves_out_the_pause_and_the_limit(tmp_path):
+    (tmp_path / "retention.alg").write_text("either w0\neither t300\neither r0\n")
+    data = _data()
+    for bits, fits in ((8, False), (16, True)):
+        data["controllers"]["mbist1"]["programmable"] = {"fits": ["retention.alg"], "pause_bits": bits}
+        result, out = _generate_data(tmp_path, data)
+        assert result.exit_code == 0, result.output
+        header = (out / f"{TOP}_apb.h").read_text()
+        macros = _macros(header)
+        name = "CHIP_MBIST_MBIST1_PROGRAM_RETENTION"
+        assert name in macros and f"{name}_WORDS" in macros
+        assert (macros.get(f"{name}_PAUSE_CYCLES") == "300u") == fits
+        assert (f"{name}_MAX_CYCLES" in macros) == fits
+        assert ("Its pause does not fit" in header) == (not fits)
+
+
+@needs_sim
+def test_two_files_with_one_name_are_refused(tmp_path):
+    for folder, text in (("a", "up w0\nup r0\n"), ("b", "up w1\nup r1\n")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "mine.alg").write_text(text)
+    data = _data()
+    data["controllers"]["mbist1"]["programmable"] = {"fits": ["a/mine.alg", "b/mine.alg"]}
+    result, _ = _generate_data(tmp_path, data)
+    assert result.exit_code != 0 and "rename one of the files" in " ".join(result.output.split())
+    data.pop("apb")  # no header, no clash
+    result, _ = _generate_data(tmp_path, data)
+    assert result.exit_code == 0, result.output
+
+
 def _jtag_ready() -> bool:
     from autombist.testaccess import warptap_version_problem
 
@@ -383,3 +557,64 @@ def test_jtag_still_runs_the_controllers_with_the_apb_block_in_reset(tmp_path):
     replay = replay_stil((out / "jtag" / f"{TOP}_run_mbist.stil").read_text(), [path, *GOOD], TOP, ports,
                          tmp_path / "replay")
     assert replay.passed, replay.output
+
+
+@needs_sim
+@pytest.mark.skipif(not _jtag_ready(), reason="needs warptap")
+def test_patterns_writes_a_c_header_for_a_test_written_after_tape_out(tmp_path):
+    """A test mbist.yml never listed: its words, background and pause, read from
+    the header, run over APB."""
+    out, build = _generate(tmp_path)
+    assert runner.invoke(app, ["add_jtag", str(out / "jtag.yml")]).exit_code == 0
+    chip = (out / "jtag" / "chip.json").read_bytes()
+    (out / "late.alg").write_text("up w0\neither t40\nup r0 w1\ndown r1\n")
+    test = out / "test.yml"
+
+    def patterns(controllers: dict) -> tuple[str, Path]:
+        test.write_text(yaml.safe_dump({"chip": "jtag/chip.json", "controllers": controllers}, sort_keys=False))
+        result = runner.invoke(app, ["patterns", str(test)])
+        assert result.exit_code == 0, result.output
+        return result.output, out / "patterns" / "test" / f"{TOP}_programs.h"
+
+    output, path = patterns({"mbist1": {"test": "late.alg", "background": 0x55}})
+    assert "C header:" in output
+    header = path.read_text()
+    macros = _macros(header)
+    snapshot = yaml.safe_load((out / build["controllers"][0]["config"]).read_text())
+    load, cycles = program_load(snapshot, str(out / "late.alg"), 0x55)
+    name = "CHIP_MBIST_MBIST1_LOAD"
+    words, background = _words(macros[name]), _words(macros[f"{name}_BACKGROUND"])
+    assert sum(w << 32 * k for k, w in enumerate(words)) == load.word and background == [0x55]
+    assert len(words) == _number(macros[f"{name}_WORDS"]) and _number(macros[f"{name}_BACKGROUND_WORDS"]) == 1
+    assert _number(macros[f"{name}_PAUSE_CYCLES"]) == 40 and _number(macros[f"{name}_MAX_CYCLES"]) > cycles
+    assert "late.alg" in header and "MBIST2" not in header
+    # no macro of the first header is defined again
+    assert not set(macros) & set(_macros((out / f"{TOP}_apb.h").read_text()))
+
+    off = _offsets(build)
+    writes = [(off["mbist1_prog_data"] + 4 * k, w) for k, w in enumerate(words)]
+    writes += [(off["mbist1_prog_background"], background[0]),
+               (off["mbist1_prog_pause_cycles"], _number(macros[f"{name}_PAUSE_CYCLES"])), (off["mbist1_prog_en"], 1)]
+    body = _run_bist(build, ["mbist1"], {"mbist1": writes})
+    assert _results(_simulate(tmp_path, out, build, GOOD, body)) == {"mbist1": "PASS"}
+
+    # Only built-in tests: nothing for the CPU to load, and the old header goes.
+    output, path = patterns({"mbist1": {}, "mbist2": {}})
+    assert not path.exists() and "C header:" not in output
+    assert (out / "jtag" / "chip.json").read_bytes() == chip
+    if (cc := shutil.which("cc") or shutil.which("gcc")):
+        _, path = patterns({"mbist1": {"test": "late.alg"}})
+        main = tmp_path / "late.c"
+        recipe = [line[4:] for line in path.read_text().split("#ifndef")[0].splitlines() if line.startswith(" *   ")]
+        main.write_text("\n".join([f'#include "{TOP}_apb.h"', f'#include "{TOP}_programs.h"',
+                                   "extern uint32_t bus[];", "#undef CHIP_MBIST_REG",
+                                   "#define CHIP_MBIST_REG(offset) bus[(offset) / 4]", "void load(void);", "void load(void) {", *recipe, "}", ""]))
+        built = subprocess.run([cc, "-fsyntax-only", "-Wall", "-Werror", "-Wno-unused-command-line-argument",
+                                f"-I{out}", f"-I{path.parent}", str(main)], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr
+
+
+def test_a_background_wider_than_32_bits_takes_several_words():
+    load = apb.ApbLoad("c", "march-ss", 1, 40, 0x55_0000_0001, 64, 0, 100)
+    macros = _macros(apb.render_loads("t", [load], "test.yml"))
+    assert _words(macros["T_C_LOAD_BACKGROUND"]) == [1, 0x55] and macros["T_C_LOAD_BACKGROUND_WORDS"] == "2u"
