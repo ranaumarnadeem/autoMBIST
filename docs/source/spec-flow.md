@@ -197,6 +197,4 @@ start a few TCK cycles apart, one register write each.
 
 - Every controller runs on the one `clk` of the MBIST top.
 - The network has one level of branches.
-- `add_jtag` always inserts an IJTAG network behind the TAP; plain JTAG test
-  data registers without IJTAG are not available yet.
 - Patterns are proven in RTL simulation and STIL replay, not on a tester.

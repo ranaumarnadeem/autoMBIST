@@ -80,8 +80,6 @@ Other limits of the generated RTL:
   reached through the ICL and PDL. With `--access-instruction extest`,
   EXTEST, SAMPLE and PRELOAD default to an undeclared boundary register.
 - `add_jtag` does not insert a boundary-scan register.
-- `add_jtag` always inserts an IJTAG network behind the TAP. Plain JTAG test
-  data registers without IJTAG are not available yet.
 - The STIL pattern is replayed against the wrapped RTL in simulation. It has
   not been run on a tester.
 - The status synchronizers (`capture_sync`) are checked structurally;
