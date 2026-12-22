@@ -114,6 +114,22 @@ class ApbProgram:
         return split_words(self.value, self.width)
 
 
+@dataclass(frozen=True)
+class ApbLoad:
+    """What one run loads into a programmable ``controller``, for the CPU: the
+    ``prog_data`` word ``value``, the background and the pause length, and how long
+    the BIST can take with them, in clk cycles."""
+
+    controller: str
+    test: str
+    value: int
+    width: int
+    background: int
+    background_width: int
+    pause_cycles: int
+    max_cycles: int
+
+
 def split_words(value: int, width: int) -> list[int]:
     """``value`` as the 32-bit words of a ``width``-bit pin's registers, bits 31:0 first."""
     return [(value >> 32 * k) & 0xFFFFFFFF for k in range((width + 31) // 32)]
@@ -314,14 +330,23 @@ def unique_programs(top: str, programs: list[ApbProgram]) -> list[ApbProgram]:
     return kept
 
 
-def _load_recipe(top: str, controller: str, words: str, pause: str) -> list[str]:
-    """Comment lines: how the CPU loads the program whose macros start with ``words``."""
+def _load_recipe(top: str, controller: str, words: str, pause: str, background: str | None = None) -> list[str]:
+    """Comment lines: how the CPU loads the program whose macros start with ``words``,
+    and the data background whose macros start with ``background``."""
     reg = f"{_macro(top)}_REG"
     c = f"{_macro(top)}_{_macro(controller)}"
-    return [
+    lines = [
         f" *   static const uint32_t program[] = {words};",
         f" *   for (unsigned k = 0; k < {words}_WORDS; k++)",
         f" *       {reg}({c}_PROG_DATA + 4 * k) = program[k];",
+    ]
+    if background is not None:
+        lines += [
+            f" *   static const uint32_t background[] = {background};",
+            f" *   for (unsigned k = 0; k < {background}_WORDS; k++)",
+            f" *       {reg}({c}_PROG_BACKGROUND + 4 * k) = background[k];",
+        ]
+    return lines + [
         f" *   {reg}({c}_PROG_PAUSE_CYCLES) = {pause};",
         f" *   {reg}({c}_PROG_EN) = 1;",
     ]
@@ -401,5 +426,40 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
             if program.pause_cycles is None:
                 lines.append("/* Its pause does not fit PROG_PAUSE_CYCLES: write a length of your own, and allow for it. */")
             lines += [f"#define {name} {value}" for name, value in _program_macros(top, program)]
+    lines += ["", f"#endif /* {guard} */"]
+    return "\n".join(lines) + "\n"
+
+
+def render_loads(top: str, loads: list[ApbLoad], test_file: str) -> str:
+    """A second C header, for tests chosen after the chip was built: what the CPU
+    writes for each of ``loads``. The addresses stay in ``<top>_apb.h``."""
+    guard = f"{_macro(top)}_PROGRAMS_H"
+    first = f"{_macro(top)}_{_macro(loads[0].controller)}_LOAD"
+    lines = [
+        f"/* Tests for the CPU to load into {top} over APB, written by",
+        f" * `autombist patterns {test_file}`. Do not edit: change {test_file} and run it again.",
+        " *",
+        f" * With {top}_apb.h, before the controller starts ({loads[0].controller} here):",
+        *_load_recipe(top, loads[0].controller, first, f"{first}_PAUSE_CYCLES", f"{first}_BACKGROUND"),
+        f" * Then run it as {top}_apb.h shows: at most <controller>_LOAD_MAX_CYCLES clk cycles.",
+        " * Set PROG_EN back to 0 for the controller's own test.",
+        " */",
+        f"#ifndef {guard}",
+        f"#define {guard}",
+    ]
+    for load in loads:
+        macro = f"{_macro(top)}_{_macro(load.controller)}_LOAD"
+        words = split_words(load.value, load.width)
+        background = split_words(load.background, load.background_width)
+        lines += [
+            "",
+            f"/* {load.controller}: {load.test} */",
+            f"#define {macro} {_c_words(words)}",
+            f"#define {macro}_WORDS {len(words)}u",
+            f"#define {macro}_BACKGROUND {_c_words(background)}",
+            f"#define {macro}_BACKGROUND_WORDS {len(background)}u",
+            f"#define {macro}_PAUSE_CYCLES {load.pause_cycles}u",
+            f"#define {macro}_MAX_CYCLES {load.max_cycles}u",
+        ]
     lines += ["", f"#endif /* {guard} */"]
     return "\n".join(lines) + "\n"

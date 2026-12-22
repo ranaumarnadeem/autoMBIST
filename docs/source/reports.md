@@ -60,8 +60,9 @@ inserted netlist `<top>_test_access.v`, its ICL and BSDL, the `run_mbist` PDL,
 vectors, JTAG testbench with `run_tb_jtag.sh`, STIL, and `chip.json` (below).
 It also writes `test.yml` next to `jtag.yml`, unless one exists. `patterns`
 writes the PDL, vectors, testbench, `run_tb_jtag.sh`, STIL and a copy of the
-netlist to `patterns/<test file name>/` next to `test.yml`. The file list is
-in [test access: outputs](test-access.md#outputs).
+netlist to `patterns/<test file name>/` next to `test.yml`, and on a chip with
+an APB block the C header `<name>_programs.h` ({doc}`apb-access`). The file list
+is in [test access: outputs](test-access.md#outputs).
 
 ## Simulation report
 

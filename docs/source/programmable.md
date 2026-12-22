@@ -161,7 +161,8 @@ program with more elements or ops than the controller holds, or a background
 or pause that does not fit its registers. See {doc}`spec-flow`.
 
 Over APB, from the chip's own CPU: the C header `generate` writes has the words
-of every test in `fits:`. See {doc}`apb-access`.
+of every test in `fits:`, and `patterns` writes a second one for the tests in
+`test.yml`. See {doc}`apb-access`.
 
 ## Encoding
 

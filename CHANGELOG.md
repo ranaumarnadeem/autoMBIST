@@ -18,6 +18,9 @@ everything that predates the migration.
   controller can load: its own test and every test in `fits:`, with the
   test's pause and a cycle limit for the CPU's timeout. `build.json` lists
   them under `apb.programs`. The RTL is unchanged. See `docs/source/apb-access.md`.
+- On a chip with an APB block, `patterns` also writes `<name>_programs.h`: the
+  words, background, pause and cycle limit of each test `test.yml` loads, so
+  the CPU can run a test written after tape-out.
 
 ### Fixed
 

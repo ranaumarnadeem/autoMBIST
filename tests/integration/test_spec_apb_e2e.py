@@ -557,3 +557,64 @@ def test_jtag_still_runs_the_controllers_with_the_apb_block_in_reset(tmp_path):
     replay = replay_stil((out / "jtag" / f"{TOP}_run_mbist.stil").read_text(), [path, *GOOD], TOP, ports,
                          tmp_path / "replay")
     assert replay.passed, replay.output
+
+
+@needs_sim
+@pytest.mark.skipif(not _jtag_ready(), reason="needs warptap")
+def test_patterns_writes_a_c_header_for_a_test_written_after_tape_out(tmp_path):
+    """A test mbist.yml never listed: its words, background and pause, read from
+    the header, run over APB."""
+    out, build = _generate(tmp_path)
+    assert runner.invoke(app, ["add_jtag", str(out / "jtag.yml")]).exit_code == 0
+    chip = (out / "jtag" / "chip.json").read_bytes()
+    (out / "late.alg").write_text("up w0\neither t40\nup r0 w1\ndown r1\n")
+    test = out / "test.yml"
+
+    def patterns(controllers: dict) -> tuple[str, Path]:
+        test.write_text(yaml.safe_dump({"chip": "jtag/chip.json", "controllers": controllers}, sort_keys=False))
+        result = runner.invoke(app, ["patterns", str(test)])
+        assert result.exit_code == 0, result.output
+        return result.output, out / "patterns" / "test" / f"{TOP}_programs.h"
+
+    output, path = patterns({"mbist1": {"test": "late.alg", "background": 0x55}})
+    assert "C header:" in output
+    header = path.read_text()
+    macros = _macros(header)
+    snapshot = yaml.safe_load((out / build["controllers"][0]["config"]).read_text())
+    load, cycles = program_load(snapshot, str(out / "late.alg"), 0x55)
+    name = "CHIP_MBIST_MBIST1_LOAD"
+    words, background = _words(macros[name]), _words(macros[f"{name}_BACKGROUND"])
+    assert sum(w << 32 * k for k, w in enumerate(words)) == load.word and background == [0x55]
+    assert len(words) == _number(macros[f"{name}_WORDS"]) and _number(macros[f"{name}_BACKGROUND_WORDS"]) == 1
+    assert _number(macros[f"{name}_PAUSE_CYCLES"]) == 40 and _number(macros[f"{name}_MAX_CYCLES"]) > cycles
+    assert "late.alg" in header and "MBIST2" not in header
+    # no macro of the first header is defined again
+    assert not set(macros) & set(_macros((out / f"{TOP}_apb.h").read_text()))
+
+    off = _offsets(build)
+    writes = [(off["mbist1_prog_data"] + 4 * k, w) for k, w in enumerate(words)]
+    writes += [(off["mbist1_prog_background"], background[0]),
+               (off["mbist1_prog_pause_cycles"], _number(macros[f"{name}_PAUSE_CYCLES"])), (off["mbist1_prog_en"], 1)]
+    body = _run_bist(build, ["mbist1"], {"mbist1": writes})
+    assert _results(_simulate(tmp_path, out, build, GOOD, body)) == {"mbist1": "PASS"}
+
+    # Only built-in tests: nothing for the CPU to load, and the old header goes.
+    output, path = patterns({"mbist1": {}, "mbist2": {}})
+    assert not path.exists() and "C header:" not in output
+    assert (out / "jtag" / "chip.json").read_bytes() == chip
+    if (cc := shutil.which("cc") or shutil.which("gcc")):
+        _, path = patterns({"mbist1": {"test": "late.alg"}})
+        main = tmp_path / "late.c"
+        recipe = [line[4:] for line in path.read_text().split("#ifndef")[0].splitlines() if line.startswith(" *   ")]
+        main.write_text("\n".join([f'#include "{TOP}_apb.h"', f'#include "{TOP}_programs.h"',
+                                   "extern uint32_t bus[];", "#undef CHIP_MBIST_REG",
+                                   "#define CHIP_MBIST_REG(offset) bus[(offset) / 4]", "void load(void);", "void load(void) {", *recipe, "}", ""]))
+        built = subprocess.run([cc, "-fsyntax-only", "-Wall", "-Werror", "-Wno-unused-command-line-argument",
+                                f"-I{out}", f"-I{path.parent}", str(main)], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr
+
+
+def test_a_background_wider_than_32_bits_takes_several_words():
+    load = apb.ApbLoad("c", "march-ss", 1, 40, 0x55_0000_0001, 64, 0, 100)
+    macros = _macros(apb.render_loads("t", [load], "test.yml"))
+    assert _words(macros["T_C_LOAD_BACKGROUND"]) == [1, 0x55] and macros["T_C_LOAD_BACKGROUND_WORDS"] == "2u"

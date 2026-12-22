@@ -412,7 +412,9 @@ any other controller runs only its built-in test (`default`).
 
 `patterns` rebuilds the JTAG network from the saved build and refuses if the
 netlist, ICL or BSDL differ from what `chip.json` recorded. It then writes the
-PDL, vectors, JTAG testbench and STIL. The hardware never changes.
+PDL, vectors, JTAG testbench and STIL. With an APB block on the chip, it also
+writes the C header `<name>_programs.h` for the CPU ({doc}`apb-access`).
+The hardware never changes.
 
 ```bash
 autombist patterns TEST_YML [--out PATH]

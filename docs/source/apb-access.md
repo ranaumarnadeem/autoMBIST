@@ -45,6 +45,10 @@ int mbist1_failed(void) {
 }
 ```
 
+The BIST overwrites the memory, so save anything you need first, and keep the
+rest of the chip off the memory while it runs. {doc}`in-field` has a test that
+keeps the contents, with its own registers.
+
 ### Loading another test
 
 A programmable controller ({doc}`programmable`) takes a new test the same way:
@@ -85,9 +89,24 @@ void mbist1_load_march_ss(void) {
 
 `build.json` lists the same words under `apb.programs`.
 
-The BIST overwrites the memory, so save anything you need first, and keep the
-rest of the chip off the memory while it runs. {doc}`in-field` has a test that
-keeps the contents, with its own registers.
+### A test written after tape-out
+
+Name it in `test.yml` and run `patterns`, as for the tester
+({doc}`programmable`). On a chip with an APB block, `patterns` also writes
+`<name>_programs.h` next to the tester files, with what the CPU writes for
+each controller that loads a test:
+
+| Macro | What it is |
+|---|---|
+| `<NAME>_<CONTROLLER>_LOAD`, `_LOAD_WORDS` | the words for `prog_data`, and how many |
+| `_LOAD_BACKGROUND`, `_LOAD_BACKGROUND_WORDS` | the words for `prog_background` |
+| `_LOAD_PAUSE_CYCLES` | for `prog_pause_cycles` |
+| `_LOAD_MAX_CYCLES` | the limit for your timeout, in `clk` cycles |
+
+The addresses stay in `<name>_apb.h`, so include both. The header's comment has
+the load sequence. This works on a chip generated with 0.9.0 too. The
+schedule groups in `test.yml` are for the tester: the CPU starts each
+controller itself.
 
 ## The register map
 
@@ -148,7 +167,8 @@ over JTAG.
 ## Limits
 
 - No interrupt: poll `bist_done`.
-- The header only has the tests `mbist.yml` lists.
+- `<name>_apb.h` only has the tests `mbist.yml` lists. `patterns` needs the
+  build directory and `chip.json` to write words for another one.
 - The CPU starts each controller itself, in whatever order and grouping it
   wants. For a run with no CPU, use {doc}`power-on`.
 - One clock: the bus must be on the MBIST top's `clk`.

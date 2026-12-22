@@ -541,6 +541,32 @@ class PatternsOutput:
     out: Path
     files: Any
     runs: list[TestRun]
+    apb_programs: Path | None = None  # <name>_programs.h, for the CPU
+
+
+def _write_apb_programs(settings: JtagSettings, runs: list[TestRun], out: Path, test_file: str) -> Path | None:
+    """On a chip with an APB block, the programs ``runs`` loads as a C header.
+    Without any there is no header, and one from an earlier run is removed."""
+    from autombist.apb import ApbLoad, render_loads
+
+    name = str(settings.build["name"])  # the APB header's prefix, also inside a larger design
+    header = out / f"{name}_programs.h"
+    loads = []
+    for run in runs if settings.build.get("apb") else []:
+        entry = _runs_for(settings, [run])[0][0]
+        if entry.program is None:
+            continue
+        snapshot = settings.snapshot(run.controller)
+        test = settings.controller(run.controller)["test"] if run.test == "default" else Path(run.test).name
+        loads.append(ApbLoad(
+            run.controller, test, entry.program.word, int(snapshot["programmable_rtl"]["width"]),
+            entry.program.background, int(snapshot["data_width"]), entry.program.pause_cycles, entry.run_cycles,
+        ))
+    if not loads:
+        header.unlink(missing_ok=True)
+        return None
+    header.write_text(render_loads(name, loads, test_file), encoding="utf-8")
+    return header
 
 
 def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
@@ -568,4 +594,4 @@ def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
     # The run script compiles the recorded netlist, copied next to it.
     (out / f"{settings.top}_test_access.v").write_text(inserted.verilog, encoding="utf-8")
     files = write_jtag_bist(rendered)
-    return PatternsOutput(out, files, runs)
+    return PatternsOutput(out, files, runs, _write_apb_programs(settings, runs, out, test_path.name))
