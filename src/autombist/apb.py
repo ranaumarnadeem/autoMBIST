@@ -395,7 +395,7 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
         "#include <stdint.h>",
         "",
         f"#define {p}_BASE 0x{base:08X}u",
-        f"#define {p}_REG(offset) (*(volatile uint32_t *)({p}_BASE + (offset)))",
+        f"#define {p}_REG(offset) (*(volatile uint32_t *)(uintptr_t)({p}_BASE + (offset)))",
         "",
         f"#define {p}_INFO 0x{INFO_OFFSET:03X}u  /* read only: 0x{amap.info_value():08X} */",
         f"#define {p}_INFO_VALUE 0x{amap.info_value():08X}u",

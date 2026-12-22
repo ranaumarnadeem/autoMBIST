@@ -26,6 +26,8 @@ everything that predates the migration.
 
 - The `pause_cycles` example in `docs/source/programmable.md` did not fit the
   default 16-bit pause counter.
+- `<NAME>_REG(offset)` in the APB C header no longer gives an
+  int-to-pointer-cast warning on a 64-bit compiler.
 
 ## [0.9.0] - 2026-12-21
 

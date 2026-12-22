@@ -259,7 +259,10 @@ def test_generate_writes_the_block_the_header_and_the_record(tmp_path):
     cc = shutil.which("cc") or shutil.which("gcc")
     if cc:
         main = tmp_path / "main.c"
-        main.write_text(f'#include "{TOP}_apb.h"\nint main(void) {{ return CHIP_MBIST_MBIST1_BIST_DONE == 0; }}\n')
+        # REG() as is, on a 64-bit compiler. The offset is a variable: gcc says nothing about a constant address.
+        main.write_text(f'#include "{TOP}_apb.h"\nint main(int k, char **argv) {{\n    (void)argv;\n'
+                        "    CHIP_MBIST_REG(CHIP_MBIST_MBIST1_PROG_DATA + 4 * k) = 1;\n"
+                        "    return CHIP_MBIST_REG(CHIP_MBIST_MBIST1_BIST_DONE) & 1;\n}\n")
         # -Wno-unused-...: Nix on macOS adds -L flags that clang, not linking here, warns about.
         compiled = subprocess.run([cc, "-fsyntax-only", "-Wall", "-Werror", "-Wno-unused-command-line-argument",
                                    f"-I{out}", str(main)], capture_output=True, text=True)
