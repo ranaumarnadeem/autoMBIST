@@ -14,9 +14,9 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-23
 
-**Upgrade note:** in a design `add_jtag` generates from now on, TRST takes a controller
+**Upgrading from 0.9.0:** in a design `add_jtag` generates from now on, TRST takes a controller
 out of test mode on its clock's second edge, no longer at once. With that clock
 stopped, use the chip reset. Chips already made are not affected.
 
@@ -26,8 +26,8 @@ stopped, use the chip reset. Chips already made are not affected.
   gets one input per clock and releases `rst_n` on each; the JTAG runs, the STIL,
   the PDL, the ICL and the testbench use every clock. The APB and power-on
   blocks reach a controller on another clock through synchronizers; the repair
-  store needs its controllers on `clk`. A spec without `clocks:`
-  gives the same output as before. See `docs/source/spec-flow.md`.
+  store needs its controllers on `clk`. A spec without `clocks:` gets none of
+  this logic. See `docs/source/spec-flow.md`.
 - The APB C header (`apb:`) has the words of each test a programmable
   controller can load: its own test and every test in `fits:`, with the
   test's pause and a cycle limit for the CPU's timeout. `build.json` lists

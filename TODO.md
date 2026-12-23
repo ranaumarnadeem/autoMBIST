@@ -7,7 +7,7 @@ work it describes; don't let it silently go stale the way
 
 ## Unreleased
 
-Nothing: everything on `main` is in 0.9.0. Open from the spec-file flow
+Nothing: everything on `main` is in 0.9.1. Open from the spec-file flow
 (`CHANGELOG.md` `[0.9.0]`):
 
 - `--bist-cycles` (a longer run loop than the computed one) has no
