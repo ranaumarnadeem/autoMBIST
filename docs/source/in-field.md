@@ -50,7 +50,8 @@ They are also APB registers with `apb:` ({doc}`apb-access`), and `add_jtag` puts
 them on the JTAG network.
 
 The inputs have no synchronizers: drive them from the controller's clock,
-the MBIST top's `clk` unless the spec gives it another (`clock:`).
+the MBIST top's `clk` unless the spec gives it another (`clock:`). The APB
+registers for them do have synchronizers then.
 
 ## Running it
 

@@ -29,7 +29,9 @@ reading or writing an address with no register, answers with ``PSLVERR``.
 ``PREADY`` is always high: every access takes two cycles.
 
 The block is clocked by the MBIST top's ``clk``: the APB bus must run on that
-clock (or reach it through the SoC's own bridge).
+clock (or reach it through the SoC's own bridge). A controller on another clock
+sees a write, and shows its status, a few cycles later; the header says what the CPU
+then waits for.
 
 This module uses only the standard library: data in, text out.
 """
@@ -352,10 +354,30 @@ def _load_recipe(top: str, controller: str, words: str, pause: str, background: 
     ]
 
 
-def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: list[ApbProgram] | None = None) -> str:
+def _own_clock_notes(top: str, clocks: dict[str, str]) -> list[str]:
+    """Comment lines: what the CPU waits for with a controller on a clock of its own."""
+    p = _macro(top)
+    name = next(iter(clocks))
+    c = f"{p}_{_macro(name)}"
+    return [
+        " *",
+        " * On a clock of their own, not the APB block's clk: "
+        + ", ".join(f"{ctrl} ({clock})" for ctrl, clock in clocks.items()) + ".",
+        " * Their status arrives a few cycles late, so an old BIST_DONE can still be there. After",
+        f" * the sequence above, wait for it to clear before anything else ({name} here):",
+        f" *   while ({p}_REG({c}_BIST_DONE) & 1) {{ }}",
+        " * SELF_REPAIR_DONE clears only when a new self-repair starts: wait for it to read 0,",
+        " * then for 1. Write a register wider than one bit only while the controller is stopped.",
+    ]
+
+
+def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: list[ApbProgram] | None = None,
+                  clocks: dict[str, str] | None = None) -> str:
     """A C header: the base address, each register's offset and width, how a run
-    goes, and the words of each of ``programs`` (from :func:`unique_programs`)."""
+    goes, and the words of each of ``programs`` (from :func:`unique_programs`).
+    ``clocks`` has the clock of each controller that is not on ``clk``."""
     programs = programs or []
+    clocks = clocks or {}
     p = _macro(top)
     c = f"{p}_{_macro(amap.controllers[0][0])}"
     guard = f"{p}_APB_H"
@@ -374,6 +396,8 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
         " * A pin wider than 32 bits takes several words: its bit k is in word k / 32,",
         " * bit k % 32, at <PIN> + 4 * (k / 32).",
     ]
+    if clocks:
+        lines += _own_clock_notes(top, clocks)
     if programs:
         # Not a controller's own test (its first program), which runs without a load.
         loaded = [q for k, q in enumerate(programs) if k and programs[k - 1].controller == q.controller]
@@ -384,7 +408,7 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
             f" * To load a test into a programmable controller before it starts ({example.test} into",
             f" * {example.controller} here):",
             *_load_recipe(top, example.controller, macro, f"{macro}_PAUSE_CYCLES"),
-            " * It then takes at most <test>_MAX_CYCLES clk cycles. Set PROG_EN back to 0 for the",
+            f" * It then takes at most <test>_MAX_CYCLES {'cycles of its clock' if clocks else 'clk cycles'}. Set PROG_EN back to 0 for the",
             " * controller's own test. PROG_BACKGROUND, 0 after reset, is XORed into the data.",
         ]
     lines += [
@@ -400,7 +424,9 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
         f"#define {p}_INFO 0x{INFO_OFFSET:03X}u  /* read only: 0x{amap.info_value():08X} */",
         f"#define {p}_INFO_VALUE 0x{amap.info_value():08X}u",
     ]
-    blocks: list[tuple[str | None, str]] = [(name, f"{name}, from 0x{offset:03X}") for name, offset in amap.controllers]
+    blocks: list[tuple[str | None, str]] = [
+        (name, f"{name}, from 0x{offset:03X}" + (f", on {clocks[name]}" if name in clocks else ""))
+        for name, offset in amap.controllers]
     own = [reg.pin.name for reg in amap.registers if reg.controller is None]
     if own:
         titles = [title for prefix, title in (("post_", "the power-on self-test"), ("store_", "the repair store"))
@@ -430,9 +456,10 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
     return "\n".join(lines) + "\n"
 
 
-def render_loads(top: str, loads: list[ApbLoad], test_file: str) -> str:
+def render_loads(top: str, loads: list[ApbLoad], test_file: str, own_clocks: bool = False) -> str:
     """A second C header, for tests chosen after the chip was built: what the CPU
-    writes for each of ``loads``. The addresses stay in ``<top>_apb.h``."""
+    writes for each of ``loads``. The addresses stay in ``<top>_apb.h``. ``own_clocks``:
+    a controller of the chip is not on ``clk``."""
     guard = f"{_macro(top)}_PROGRAMS_H"
     first = f"{_macro(top)}_{_macro(loads[0].controller)}_LOAD"
     lines = [
@@ -441,7 +468,8 @@ def render_loads(top: str, loads: list[ApbLoad], test_file: str) -> str:
         " *",
         f" * With {top}_apb.h, before the controller starts ({loads[0].controller} here):",
         *_load_recipe(top, loads[0].controller, first, f"{first}_PAUSE_CYCLES", f"{first}_BACKGROUND"),
-        f" * Then run it as {top}_apb.h shows: at most <controller>_LOAD_MAX_CYCLES clk cycles.",
+        f" * Then run it as {top}_apb.h shows: at most <controller>_LOAD_MAX_CYCLES "
+        + ("cycles of its clock." if own_clocks else "clk cycles."),
         " * Set PROG_EN back to 0 for the controller's own test.",
         " */",
         f"#ifndef {guard}",

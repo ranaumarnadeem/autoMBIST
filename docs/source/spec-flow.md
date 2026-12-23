@@ -92,7 +92,15 @@ controllers:
   the sum of its clocks' run loops, not the longest.
 - Your timing constraints must treat the clocks as asynchronous to each other,
   and `rst_n` into `<name>_reset_sync` as an asynchronous input.
-- `apb:`, `power_on:` and `repair_store:` need every controller on `clk`.
+- The `apb:`, `power_on:` and `repair_store:` blocks stay on `clk`. With a
+  controller on another clock, the APB and power-on signals to and from it go
+  through synchronizers in the MBIST top (`<name>_sync`): one flop on the
+  signal's own clock, then two on the other. A control wider than one bit, such as a
+  program, goes straight and must stay stable while the controller runs. See
+  {doc}`apb-access` and {doc}`power-on`.
+- `power_on:` with a controller on another clock needs `clk`'s period in
+  `clocks:` too: the block counts its time limits in `clk` cycles.
+- `repair_store:` needs every controller with self-repair on `clk`.
 
 Mistakes are refused with the key to write, for example
 `memories.ram0: the write-enable pin we0 doesn't say whether it is active-low;

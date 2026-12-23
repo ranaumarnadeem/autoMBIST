@@ -41,11 +41,18 @@ import yaml
 from autombist.clocks import (
     MAIN_CLOCK,
     RESET,
+    Crossing,
+    crossing_decls,
+    limit_on_main,
+    render_crossings,
     render_reset_instances,
     render_reset_sync,
+    render_sync,
     reset_instance,
     reset_sync_module,
     reset_wire,
+    settle_on_main,
+    sync_module,
 )
 from autombist.in_field import field_cycles, field_patterns, stop_cycles
 from autombist.macro_reader import MacroReadError, Pin, module_ports
@@ -139,6 +146,35 @@ def _links(build: ControllerBuild, pins: list[Pin]) -> list[PortLink]:
             for p in pins]
 
 
+def _crossings(controllers: list[ControllerOutput], amap: Any, power: Any) -> list[Crossing]:
+    """What goes between the blocks on ``clk`` and the controllers on another clock. A
+    control wider than one bit is not here: it crosses as it is (autombist.clocks)."""
+    from autombist.apb import apb_port
+    from autombist.power_on import post_wire
+
+    controls: dict[str, list[str]] = {}
+    statuses: dict[str, int] = {}
+    for pin in amap.pins if amap is not None else ():
+        if pin.role == "status":
+            statuses[pin.name] = pin.width
+        elif pin.width == 1:
+            controls.setdefault(pin.name, []).append(apb_port(pin))
+    for run in (r for group in power.groups for r in group) if power is not None else ():
+        for pin in run.starts:
+            controls.setdefault(pin, []).append(post_wire(pin))
+        statuses.update({run.done: 1, run.fail: 1})
+    found = []
+    for ctrl in controllers:
+        if ctrl.build.clock == MAIN_CLOCK:
+            continue
+        for link in ctrl.links:
+            if link.top in controls:
+                found.append(Crossing(link.top, " | ".join(controls[link.top]), ctrl.build.clock, to_main=False))
+            elif link.top in statuses:
+                found.append(Crossing(link.top, link.top, ctrl.build.clock, to_main=True, width=statuses[link.top]))
+    return found
+
+
 def _top_clocks(controllers: list[ControllerOutput], blocks: bool) -> list[str]:
     """The MBIST top's clocks, ``clk`` first. ``blocks``: a block of the top runs on it."""
     used = list(dict.fromkeys(c.build.clock for c in controllers))
@@ -180,10 +216,20 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         groups.append((ctrl.build.name, own))
     clocks = _top_clocks(controllers, any(b is not None for b in (amap, power, store)))
     others = [c for c in clocks if c != MAIN_CLOCK]
+    crossings = _crossings(controllers, amap, power)
+    synced = {c.pin: c.net for c in crossings}  # a status as the blocks on clk see it, or a control from them
+    if MAIN_CLOCK in clocks:  # an input also when only the top's own blocks run on it
+        shared.setdefault(MAIN_CLOCK, PortLink(MAIN_CLOCK, MAIN_CLOCK, "input", 1))
     if others:
-        taken = seen & {*clocks, *map(reset_wire, others)}
+        blocks = {n for _, _, n in apb_mod.APB_TOP_PORTS} if amap is not None else set()
+        blocks |= {post_mod.TOP_INPUT, *post_mod.TOP_OUTPUTS} if power is not None else set()
+        blocks |= {n for _, _, n in store_mod.top_ports(store)} if store is not None else set()
+        if blocks & set(others):
+            raise SpecError(f"clocks: {sorted(blocks & set(others))[0]} is another pin of the MBIST top; "
+                            "name the clock something else")
+        taken = seen & {*clocks, *map(reset_wire, others), *synced.values()}
         if taken:
-            raise SpecError(f"clocks: the MBIST top needs the name {sorted(taken)[0]} for a clock or its reset, and a "
+            raise SpecError(f"clocks: the MBIST top needs the name {sorted(taken)[0]} for a clock, its reset or a synchronizer, and a "
                             "controller's or memory's pin has it; rename one of them")
         same = {f"u_{c.build.name}" for c in controllers} & set(map(reset_instance, others))
         if same:
@@ -203,7 +249,11 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             on = [c.build.name for c in controllers if c.build.clock == clock]
             lines.append(f"//   {clock}: {', '.join(on) or 'this top only'}")
         lines += [f"// {reset_sync_module(name)} releases rst_n on each clock"
-                  + (f" but {MAIN_CLOCK}." if MAIN_CLOCK in clocks else "."), "//"]
+                  + (f" but {MAIN_CLOCK}." if MAIN_CLOCK in clocks else ".")]
+        if crossings:
+            lines += [f"// {sync_module(name)} takes the APB and power-on signals between {MAIN_CLOCK} and a controller's",
+                      "// clock. A control wider than one bit goes straight: keep it stable while it is in use."]
+        lines.append("//")
     for ctrl in controllers:
         lines.append(f"//   {ctrl.build.name}: {', '.join(ctrl.build.memories)} ({ctrl.build.algo})")
     controls: set[str] = set()
@@ -260,6 +310,7 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             break
     lines += decls + [");", ""]
     lines += render_reset_instances(name, clocks)
+    lines += crossing_decls(crossings)
     if amap is not None:
         pins = amap.pins
         for pin in pins:
@@ -274,16 +325,20 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             "        .pslverr(apb_pslverr)",
         ]
         conns += [
-            f"        .{apb_mod.apb_port(p)}({apb_mod.apb_port(p)})" if p.role == "control" else f"        .{p.name}({p.name})"
+            f"        .{apb_mod.apb_port(p)}({apb_mod.apb_port(p)})" if p.role == "control" else f"        .{p.name}({synced.get(p.name, p.name)})"
             for p in pins
         ]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
     if power is not None:
-        lines += post_mod.render_instance(name, power, "post_en" if store is None else "post_en && store_ready")
+        lines += post_mod.render_instance(name, power, "post_en" if store is None else "post_en && store_ready",
+                                          synced)
+    lines += render_crossings(name, crossings)
 
     def drive(pin: str) -> str:
         drivers = [pin]
+        if pin in synced:  # what comes from clk, ORed before the synchronizer
+            return f"{pin} | {synced[pin]}"
         if pin in controls:
             drivers.append(f"apb_{pin}")
         if pin in post_controls:
@@ -298,14 +353,20 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     for ctrl in controllers:
         lines.append(f"    {ctrl.build.wrapper} u_{ctrl.build.name} (")
         conns = [
-            f"        .{link.wrapper}({reset_wire(ctrl.build.clock) if link.wrapper == RESET else drive(link.top)})"
+            f"        .{link.wrapper}("
+            + (reset_wire(ctrl.build.clock) if link.wrapper == RESET
+               else drive(link.top) if link.direction == "input" else link.top) + ")"
             for link in ctrl.links
         ]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
     lines.append("endmodule")
     text = "\n".join(lines) + "\n"
-    return text + "\n" + render_reset_sync(name, reset=reset) if others else text
+    if others:
+        text += "\n" + render_reset_sync(name, reset=reset)
+    if crossings:
+        text += "\n" + render_sync(name, reset=reset)
+    return text
 
 
 def render_jtag_yml(spec: Spec, build_file: str) -> str:
@@ -483,12 +544,20 @@ def _write_power_on(result: SpecOutput, spec_file: str) -> None:
     spec = result.spec
     assert spec.power_on is not None
     runs = []
+    settle = 1
+    periods = spec.clocks or {}
     for ctrl in result.controllers:
         snapshot = yaml.safe_load(ctrl.snapshot.read_text(encoding="utf-8"))
         repairs = f"{ctrl.build.name}_self_repair_start" in {link.top for link in ctrl.links}
         limit = self_repair_bound(snapshot) if repairs else bist_cycle_bound(snapshot)
+        if ctrl.build.clock != MAIN_CLOCK:  # the block counts clk
+            own, main = periods[ctrl.build.clock], periods[MAIN_CLOCK]
+            assert own is not None and main is not None  # load_spec asks for them
+            limit = limit_on_main(limit, own, main)
+            if spec.power_on.schedule[ctrl.build.name] is not None:
+                settle = max(settle, settle_on_main(own, main))
         runs.append(post_mod.PowerOnRun(ctrl.build.name, spec.power_on.schedule[ctrl.build.name], limit, repairs))
-    result.power_on_plan = post_mod.plan(runs)
+    result.power_on_plan = post_mod.plan(runs, settle)
     result.power_on = result.out / f"{spec.name}_post.v"
     result.power_on.write_text(
         post_mod.render_power_on(spec.name, result.power_on_plan, spec_file, reset=spec.reset), encoding="utf-8")
@@ -571,7 +640,10 @@ def _write_apb(result: SpecOutput, spec_file: str) -> None:
     result.apb_header = result.out / f"{spec.name}_apb.h"
     result.apb.write_text(apb_mod.render_apb(spec.name, amap, spec_file), encoding="utf-8")
     result.apb_header.write_text(
-        apb_mod.render_header(spec.name, amap, spec.apb.base, spec_file, result.apb_programs), encoding="utf-8")
+        apb_mod.render_header(
+            spec.name, amap, spec.apb.base, spec_file, result.apb_programs,
+            {c.build.name: c.build.clock for c in result.controllers if c.build.clock != MAIN_CLOCK}),
+        encoding="utf-8")
 
 
 def _in_field_numbers(ctrl: ControllerOutput) -> dict[str, int] | None:

@@ -42,7 +42,8 @@ read the repair from the `repaired_*` pins and store it your own way.
 | `nvm_req`, `nvm_we`, `nvm_addr`, `nvm_wdata` | out | a request to your memory |
 | `nvm_rdata`, `nvm_ack` | in | its answer |
 
-All of them are on the MBIST top's `clk`, with no synchronizers.
+All of them are on the MBIST top's `clk`, with no synchronizers. The controllers
+with self-repair must be on `clk` too; others may have a clock of their own.
 
 ## After a reset
 

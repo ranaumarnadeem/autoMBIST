@@ -88,6 +88,18 @@ Other limits of the generated RTL:
 
 Details are in {doc}`test-access`.
 
+## Several clocks
+
+- RTL simulation can't show metastability. The tests run the synchronizers of
+  `clocks:` at unrelated periods and with results that arrive a cycle late; they
+  do not prove the crossings. Run your own clock-domain check on the MBIST top.
+- No timing constraints are written. Treat the clocks as asynchronous to each
+  other, and don't let synthesis or retiming change the flops of `<name>_sync` and
+  `<name>_reset_sync`.
+- The JTAG control registers (`test_mode`, `bist_start` and the others) are on TCK
+  and reach the controllers with no synchronizer, on one clock or several. The
+  STIL stops the functional clocks while TCK shifts, so it is safe there.
+
 ## Physical design
 
 Physical design of the generated RTL belongs to the integrator's flow; these

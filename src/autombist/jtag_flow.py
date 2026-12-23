@@ -612,7 +612,7 @@ def _write_apb_programs(settings: JtagSettings, runs: list[TestRun], out: Path, 
     if not loads:
         header.unlink(missing_ok=True)
         return None
-    header.write_text(render_loads(name, loads, test_file), encoding="utf-8")
+    header.write_text(render_loads(name, loads, test_file, bool(set(settings.clocks or {}) - {"clk"})), encoding="utf-8")
     return header
 
 

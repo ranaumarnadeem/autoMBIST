@@ -283,8 +283,26 @@ def test_a_controller_names_its_clock(tmp_path):
     (_clocked({"tck": {"period_ns": 2}}, "tck"), "another pin of the MBIST top"),
     (_clocked({"rst_n": {"period_ns": 2}}, "rst_n"), "another pin of the MBIST top"),
     (_clocked({"cpu_clk": {"period_ns": 2}}, "cpu clk"), "clock"),
-    (_clocked({"cpu_clk": {"period_ns": 2}}, apb=True), "with apb: every controller must run on clk"),
+    (_clocked({"cpu_clk": {"period_ns": 2}}, power_on=True), "power_on: counts clk cycles.*give clk's period too"),
 ])
 def test_a_wrong_clock_is_refused(tmp_path, data, message):
     with pytest.raises(SpecError, match=message):
+        spec_from_data(data, base=tmp_path)
+
+
+def test_the_blocks_on_clk_keep_it_in_use(tmp_path):
+    data = _clocked({"cpu_clk": {"period_ns": 2}}, apb=True)
+    data["controllers"]["a"]["clock"] = "cpu_clk"
+    assert spec_from_data(data, base=tmp_path).clocks == {"clk": None, "cpu_clk": 2.0}
+    data.pop("apb")
+    assert spec_from_data(data, base=tmp_path).clocks == {"cpu_clk": 2.0}
+
+
+def test_the_repair_store_needs_its_controllers_on_clk(tmp_path):
+    data = _clocked({"cpu_clk": {"period_ns": 2}}, repair_store=True)
+    repair = {"num_spare_rows": 1, "onchip_selfrepair": True}
+    data["controllers"]["a"]["repair"] = dict(repair)
+    assert spec_from_data(data, base=tmp_path).controllers["b"].clock == "cpu_clk"  # it has nothing to store
+    data["controllers"]["b"]["repair"] = dict(repair)
+    with pytest.raises(SpecError, match="controllers.b.clock: repair_store: .* only with self-repair controllers on clk"):
         spec_from_data(data, base=tmp_path)

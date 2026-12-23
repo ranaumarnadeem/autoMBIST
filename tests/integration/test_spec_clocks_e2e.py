@@ -4,7 +4,7 @@ Two controllers of one MBIST top, ``mbist1`` on ``clk`` and ``mbist2`` on
 ``cpu_clk``, at periods with no common multiple nearby (10 ns and 3.7 ns), each
 in turn the faster one. Every run goes through the generated JTAG testbench or
 STIL. The controls that must fail: a stuck bit, a run loop that counts the
-wrong clock."""
+wrong clock, a synchronizer without its extra flop or its wait."""
 from __future__ import annotations
 
 import copy
@@ -34,6 +34,9 @@ HW = REPO_ROOT / "tests" / "hardware"
 TOP = "chip_mbist"
 FAST_CPU = {"clk": {"period_ns": 10}, "cpu_clk": {"period_ns": 3.7}}
 SLOW_CPU = {"clk": {"period_ns": 3.7}, "cpu_clk": {"period_ns": 10}}
+FAR = [FAST_CPU, SLOW_CPU, {"clk": {"period_ns": 50}, "cpu_clk": {"period_ns": 1.3}},
+       {"clk": {"period_ns": 1.3}, "cpu_clk": {"period_ns": 50}}]
+FAR_IDS = ["fast_cpu", "slow_cpu", "far_faster", "far_slower"]
 runner = CliRunner()
 
 
@@ -74,6 +77,16 @@ def _models(data: dict) -> list[Path]:
     return list(dict.fromkeys(Path(m["model"]) for m in data["memories"].values()))
 
 
+def _swapped(clocks=None, *, model1: str = "sram_1rw.v", **top) -> dict:
+    """The programmable controller, mbist1, on cpu_clk and mbist2 on clk."""
+    data = _data(clocks, model1=model1, **top)
+    data["controllers"] = {
+        "mbist1": {"memories": ["ram0"], "clock": "cpu_clk", "programmable": {"fits": ["march-ss"]}},
+        "mbist2": {"memories": ["rf0"]},
+    }
+    return data
+
+
 def _generate(tmp_path: Path, data: dict, jtag_yml: str | None = None) -> tuple[Path, dict]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     spec = tmp_path / "mbist.yml"
@@ -108,7 +121,7 @@ def _sources(out: Path, build: dict) -> list[Path]:
     files = [out / build["top"]] + [out / build[k]["verilog"] for k in ("apb", "power_on") if k in build]
     for ctrl in build["controllers"]:
         files += [out / s for s in ctrl["sources"]]
-    return files
+    return list({f.read_bytes(): f for f in reversed(files)}.values())  # controllers share RTL files
 
 
 # --- generated files -------------------------------------------------------------
@@ -167,15 +180,16 @@ def test_a_clock_named_like_another_pin_is_refused(tmp_path, name, message):
 @needs_sim
 @pytest.mark.skipif(shutil.which("verilator") is None, reason="needs Verilator")
 @pytest.mark.parametrize("reset", ["async", "sync"])
-def test_the_top_lints_and_synthesizes(tmp_path, reset):
-    out, build = _generate(tmp_path, _data(reset=reset))
+@pytest.mark.parametrize("blocks", [{}, {"apb": True, "power_on": True}], ids=["bare", "blocks"])
+def test_the_top_lints_and_synthesizes(tmp_path, reset, blocks):
+    out, build = _generate(tmp_path, _swapped(reset=reset, **blocks))
     files = [*_sources(out, build), *(out / c["blackbox"] for c in build["controllers"])]
     lint = subprocess.run(
         ["verilator", "--lint-only", "--timing", "-Wno-fatal", "-Wno-DECLFILENAME", "-Wno-UNUSEDSIGNAL",
          "-Wno-WIDTHTRUNC", "-Wno-PINCONNECTEMPTY", "-Wno-MULTITOP", "-Wno-TIMESCALEMOD", "--top-module", TOP,
          *map(str, files)], capture_output=True, text=True)
     assert lint.returncode == 0, lint.stdout + lint.stderr
-    assert f"{TOP}.v" not in lint.stderr, lint.stderr
+    assert not re.search(rf"{TOP}(_post)?\.v", lint.stderr), lint.stderr
     script = ("read_verilog -sv " + " ".join(f'"{f}"' for f in files)
               + f"; hierarchy -check -top {TOP}; proc; check -assert; select -assert-count 2 {TOP}_reset_sync/t:$*dff")
     synth = run_yosys("-p", script)
@@ -337,9 +351,30 @@ module tb;
     always #{clk_half} clk = ~clk;
     always #{cpu_half} if (!stop_cpu) cpu_clk = ~cpu_clk;
 {decls}
-    integer start = 0, n = 0;
+    integer start = 0, n = 0, cycles = 0, held = 0;
     always @(posedge cpu_clk) n = n + 1;
+    logic apb_presetn = 0, apb_psel = 0, apb_penable = 0, apb_pwrite = 0, post_en = 0;
+    logic [11:0] apb_paddr = 0;
+    logic [31:0] apb_pwdata = 0, rdata;
+    wire [31:0] apb_prdata;
+    wire apb_pready, apb_pslverr, post_done, post_fail;
+    wire [1:0] post_failed;
     chip_mbist dut (.clk(clk), .cpu_clk(cpu_clk), .rst_n(rst_n){conns});
+    always @(posedge clk) if (rst_n && post_en && !post_done) cycles = cycles + 1;
+
+    task automatic apb_write(input int addr, input logic [31:0] data);
+        @(posedge clk); apb_paddr <= addr; apb_pwdata <= data; apb_pwrite <= 1; apb_psel <= 1;
+        @(posedge clk); apb_penable <= 1;
+        @(posedge clk); apb_psel <= 0; apb_penable <= 0; apb_pwrite <= 0;
+    endtask
+    task automatic apb_read(input int addr);
+        @(posedge clk); apb_paddr <= addr; apb_pwrite <= 0; apb_psel <= 1;
+        @(posedge clk); apb_penable <= 1;
+        @(posedge clk); rdata = apb_prdata; apb_psel <= 0; apb_penable <= 0;
+    endtask
+    task report();
+        $display("RESULT done=%0d fail=%0d failed=%b cycles=%0d", post_done, post_fail, post_failed, cycles);
+    endtask
     initial begin
 {init}
         repeat (4) @(posedge clk);
@@ -367,6 +402,11 @@ def _simulate(tmp_path: Path, out: Path, build: dict, models: list[Path], body: 
             conns.append(f", .{top}({top})")
             if pin["direction"] == "input":
                 init.append(f"        {top} = {chr(39)}{'1' if top.endswith('_csb') else '0'};")
+    if "apb" in build:
+        conns += [f", .{p}({p})" for p in ("apb_presetn", "apb_psel", "apb_penable", "apb_pwrite", "apb_paddr", "apb_pwdata",
+                                           "apb_prdata", "apb_pready", "apb_pslverr")]
+    if "power_on" in build:
+        conns += [f", .{p}({p})" for p in ("post_en", "post_done", "post_fail", "post_failed")]
     tb = tmp_path / "tb_pins.sv"
     halves = {f"{'cpu' if c == 'cpu_clk' else c}_half": f"{build['clocks'][c]['period_ns'] / 2:.3f}"
               for c in ("clk", "cpu_clk")}
@@ -400,6 +440,207 @@ def test_a_reset_in_the_middle_of_a_run_leaves_the_next_one_clean(tmp_path, rese
     first, reset_line, second = stdout.splitlines()[:3]
     assert first == second and first.split()[2] == fail and int(first.split()[1]) > 100
     assert reset_line == "RESET 00"
+
+
+# --- the APB and power-on blocks across clocks -------------------------------------------
+
+
+def _bist_over_apb(off: dict[str, int], name: str, wait_for_clear: bool = True) -> list[str]:
+    """What <name>_apb.h says: run, read, stop, and wait for done to clear."""
+    body = [f"apb_write({off[f'{name}_test_mode']}, 1);", f"apb_write({off[f'{name}_bist_start']}, 1);",
+            f"rdata = 0; while (!rdata[0]) apb_read({off[f'{name}_bist_done']});",
+            f"apb_read({off[f'{name}_bist_fail']});",
+            f'$display("{name} %s %0d", rdata[0] ? "FAIL" : "PASS", held); held = 0;',
+            f"apb_write({off[f'{name}_bist_start']}, 0);", f"apb_write({off[f'{name}_test_mode']}, 0);"]
+    if wait_for_clear:
+        body.append(f"rdata = 1; while (rdata[0]) apb_read({off[f'{name}_bist_done']});")
+    return body
+
+
+RELEASE = ["fork forever @(posedge cpu_clk) if (dut.u_mbist1.bist_start && !dut.u_mbist1.bist_done) held = held + 1; join_none",
+           "rst_n = 1; apb_presetn = 1; repeat (4) @(posedge clk);"]
+
+
+@needs_sim
+@pytest.mark.parametrize("clocks", FAR, ids=FAR_IDS)
+@pytest.mark.parametrize("model1, verdict", [("sram_1rw.v", "PASS"), ("sram_1rw_stuck_bit.v", "FAIL")])
+def test_the_cpu_loads_and_runs_a_test_on_the_other_clock(tmp_path, clocks, model1, verdict):
+    """Its own test, March SS loaded, its own again, then the controller on clk."""
+    data = _swapped(clocks, model1=model1, apb=True)
+    out, build = _generate(tmp_path, data)
+    off = {r["pin"]: r["offset"] for r in build["apb"]["registers"] if r["word"] == 0}
+    program = next(p for p in build["apb"]["programs"] if p["test"] == "march-ss")
+    load = [f"apb_write({off['mbist1_prog_data'] + 4 * k}, 32'h{w:08X});" for k, w in enumerate(program["words"])]
+    stdout = _simulate(tmp_path, out, build, _models(data), [
+        *RELEASE, *_bist_over_apb(off, "mbist1"),
+        *load, f"apb_write({off['mbist1_prog_en']}, 1);", *_bist_over_apb(off, "mbist1"),
+        f"apb_write({off['mbist1_prog_en']}, 0);", *_bist_over_apb(off, "mbist1"), *_bist_over_apb(off, "mbist2")])
+    own, loaded, again, other = (line.split() for line in stdout.splitlines()[:4])
+    assert [r[1] for r in (own, loaded, again, other)] == [verdict] * 3 + ["PASS"]
+    assert own == again
+    assert 2 * int(own[2]) < int(loaded[2]) <= program["max_cycles"]  # cycles of cpu_clk
+
+    header = (out / f"{TOP}_apb.h").read_text()
+    assert "On a clock of their own, not the APB block's clk: mbist1 (cpu_clk)." in header
+    assert "/* mbist1, from 0x100, on cpu_clk */" in header and "/* mbist2, from 0x200 */" in header
+    assert "_MAX_CYCLES cycles of its clock" in header
+
+
+@needs_sim
+def test_without_the_headers_wait_the_cpu_reads_the_old_done(tmp_path):
+    """The control for the wait: with a slow controller clock the second run seems
+    to take no time, because the first one's done is still there."""
+    data = _swapped(SLOW_CPU, apb=True)
+    out, build = _generate(tmp_path, data)
+    off = {r["pin"]: r["offset"] for r in build["apb"]["registers"] if r["word"] == 0}
+    seen = {}
+    for wait in (True, False):
+        stdout = _simulate(tmp_path, out, build, _models(data),
+                           [*RELEASE, *_bist_over_apb(off, "mbist1", wait), *_bist_over_apb(off, "mbist1", wait)])
+        seen[wait] = [int(line.split()[2]) for line in stdout.splitlines()[:2]]
+    assert seen[True][0] == seen[True][1]
+    assert seen[False][1] < seen[False][0] // 10
+
+
+POST = ["@(negedge clk); post_en = 1; rst_n = 1;", "wait (post_done); #0.01;",  # past the edge it rose on
+        '$display("LET GO %b", !(dut.u_mbist1.test_mode | dut.u_mbist2.test_mode));', "@(negedge clk);", "report();"]
+
+
+def _post(stdout: str) -> list[dict[str, str]]:
+    return [dict(f.split("=") for f in line.split()[1:]) for line in stdout.splitlines() if line.startswith("RESULT")]
+
+
+@needs_sim
+@pytest.mark.parametrize("clocks", FAR, ids=FAR_IDS)
+@pytest.mark.parametrize("schedule", [{}, {"mbist2": 1}], ids=["together", "split"])
+def test_the_power_on_self_test_across_clocks(tmp_path, clocks, schedule):
+    for name, changes, failed in (("good", {}, "00"), ("one", {"model1": "sram_1rw_stuck_bit.v"}, "01"),
+                                  ("two", {"model2": "sram_2rw_dut_stuck_bit.v"}, "10")):
+        data = _data(clocks, power_on={"schedule": schedule}, **changes)
+        out, build = _generate(tmp_path / name, data)
+        # and once more with post_en low for a single clk cycle
+        stdout = _simulate(tmp_path / name, out, build, _models(data),
+                           [*POST, "post_en = 0; @(negedge clk); cycles = 0;", *POST])
+        first, second = _post(stdout)
+        assert (first["done"], first["failed"]) == ("1", failed) and first["fail"] == str(int(failed != "00"))
+        assert (second["done"], second["failed"]) == ("1", failed)
+        for run in (first, second):
+            assert 100 < int(run["cycles"]) <= build["power_on"]["max_cycles"]
+        assert stdout.count("LET GO 1") == 2
+
+
+@needs_sim
+def test_post_done_waits_until_the_memory_is_free(tmp_path):
+    """The control for the wait: cut to one cycle, post_done rises while the slow
+    controller still holds its memory."""
+    data = _data(SLOW_CPU, power_on=True)
+    out, build = _generate(tmp_path, data)
+    assert "LET GO 1" in _simulate(tmp_path, out, build, _models(data), POST)
+    post = out / f"{TOP}_post.v"
+    text = post.read_text()
+    waits = re.findall(r"count != \d+'d(\d+)", text)
+    assert len(waits) == 2 and int(waits[0]) >= 4
+    post.write_text(re.sub(r"count != (\d+)'d\d+", r"count != \1'd0", text))
+    assert "LET GO 0" in _simulate(tmp_path, out, build, _models(data), POST)
+
+
+@needs_sim
+@pytest.mark.parametrize("clocks", FAR, ids=FAR_IDS)
+def test_a_controller_whose_clock_stops_fails_at_the_limit(tmp_path, clocks):
+    data = _data(clocks, power_on=True)
+    out, build = _generate(tmp_path, data)
+    stop = POST[:1] + ["fork begin wait (dut.u_mbist2.bist_start); repeat (20) @(posedge cpu_clk); stop_cpu = 1; end join_none"] + POST[1:2] + POST[3:]
+    (result,) = _post(_simulate(tmp_path, out, build, _models(data), stop))
+    assert result["failed"] == "10" and int(result["cycles"]) == build["power_on"]["max_cycles"]
+
+
+@needs_sim
+def test_a_fail_that_arrives_late_is_still_seen(tmp_path):
+    """The worst case: fail rises on done's own edge, and its synchronizer passes it
+    a cycle late. done's extra flop covers it. The control takes that flop away: the
+    block then calls the memory good."""
+    body = ["force dut.u_mbist2.bist_fail = dut.u_mbist2.bist_done;", *POST]
+    data = _data(power_on=True)
+    out, build = _generate(tmp_path, data)
+    top = out / f"{TOP}.v"
+    text = top.read_text()
+    plain, extra = f"{TOP}_sync u_sync_mbist2_bist_fail", f"{TOP}_sync #(.EXTRA(1)) u_sync_mbist2_bist_done"
+    assert text.count(plain) == 1 and text.count(extra) == 1
+    late = text.replace(plain, plain.replace("_sync u_", "_sync #(.EXTRA(1)) u_"))
+    top.write_text(late)
+    assert _post(_simulate(tmp_path, out, build, _models(data), body))[0]["failed"] == "10"
+    top.write_text(late.replace(extra, extra.replace("#(.EXTRA(1)) ", "")))
+    assert _post(_simulate(tmp_path, out, build, _models(data), body))[0]["failed"] == "00"
+
+
+@needs_sim
+@pytest.mark.parametrize("clocks", FAR, ids=FAR_IDS)
+def test_self_repair_at_power_on_on_the_other_clock(tmp_path, clocks):
+    """A stuck cell and two spare rows: repaired, on the second run too, although
+    self_repair_done is still high from the first."""
+    data = _data(clocks, power_on=True)
+    data["memories"]["fix0"] = {"model": str(HW / "sram_spares_tiny.v"), "addr_width": 2, "data_width": 4}
+    data["memories"].pop("rf0")
+    data["controllers"]["mbist2"] = {"memories": ["fix0"], "clock": "cpu_clk",
+                                     "repair": {"num_spare_rows": 2, "onchip_selfrepair": True}}
+    out, build = _generate(tmp_path, data)
+    assert build["power_on"]["groups"][0][1]["runs"] == "self_repair"
+    runs = POST[:2] + POST[3:]
+    results = _post(_simulate(tmp_path, out, build, _models(data), [*runs, "post_en = 0; @(negedge clk); cycles = 0;", *runs]))
+    assert [(r["done"], r["failed"]) for r in results] == [("1", "00")] * 2
+    assert all(int(r["cycles"]) <= build["power_on"]["max_cycles"] for r in results)
+
+    data["memories"]["fix0"]["model"] = str(HW / "sram_spares_tiny_2defect.v")
+    data["controllers"]["mbist2"]["repair"]["num_spare_rows"] = 1
+    out, build = _generate(tmp_path / "bad", data)
+    assert _post(_simulate(tmp_path / "bad", out, build, _models(data), runs))[0]["failed"] == "10"
+
+
+@needs_jtag
+def test_jtag_runs_a_top_with_the_blocks_and_every_controller_off_clk(tmp_path):
+    """clk then clocks only the blocks: no run loop counts it, and it still runs in the reset."""
+    data = _data(apb=True, power_on=True)
+    data["controllers"]["mbist1"]["clock"] = "cpu_clk"
+    out, build = _generate(tmp_path, data)
+    assert list(build["clocks"]) == ["clk", "cpu_clk"]
+    assert "//   clk: this top only" in (out / f"{TOP}.v").read_text()
+    jtag = _add_jtag(out)
+    run = _run(jtag, _models(data))
+    assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
+    assert re.findall(r"-sck (\w+)", (jtag / f"{TOP}_run_mbist.pdl").read_text()) == ["cpu_clk"]
+    assert _replay(jtag, _models(data), tmp_path / "replay").passed
+
+
+@needs_jtag
+@pytest.mark.skipif(shutil.which("verilator") is None, reason="needs Verilator")
+def test_a_repair_store_beside_a_controller_on_another_clock(tmp_path):
+    """The store and its self-repair controller on clk, mbist2 on cpu_clk."""
+    data = _data(repair_store=True, power_on=True, apb=True)
+    data["memories"]["fix0"] = {"model": str(HW / "sram_spares_tiny_1r1w.v"), "addr_width": 2, "data_width": 4}
+    data["controllers"]["mbist3"] = {"memories": ["fix0"], "repair": {"num_spare_rows": 2, "onchip_selfrepair": True}}
+    out, build = _generate(tmp_path, data)
+    top = (out / f"{TOP}.v").read_text()
+    store = top[top.index("u_store ("):].split(");")[0]
+    assert ".clk(clk)" in store and "sync_" not in store and "cpu_clk" not in store
+    files = [*_sources(out, build), out / build["repair_store"]["verilog"], *(out / c["blackbox"] for c in build["controllers"])]
+    lint = subprocess.run(["verilator", "--lint-only", "--timing", "-Wno-fatal", "-Wno-DECLFILENAME", "-Wno-UNUSEDSIGNAL",
+                           "-Wno-WIDTHTRUNC", "-Wno-PINCONNECTEMPTY", "-Wno-MULTITOP", "-Wno-TIMESCALEMOD",
+                           "--top-module", TOP, *map(str, files)], capture_output=True, text=True)
+    assert lint.returncode == 0 and not re.search(rf"{TOP}(_post|_store)?\.v", lint.stderr), lint.stderr
+    jtag = _add_jtag(out)
+    run = _run(jtag, _models(data))  # the plain BIST: fix0 has a stuck bit, the other two pass
+    assert "TDO did not read back mbist3_bist_fail = 0 (1 bit(s) differ)" in run.stdout + run.stderr
+
+
+@needs_sim
+@pytest.mark.parametrize("name", ["apb_psel", "post_done"])
+def test_a_clock_named_like_a_blocks_pin_is_refused(tmp_path, name):
+    data = _data({"clk": {"period_ns": 10}, name: {"period_ns": 2}}, apb=True, power_on=True)
+    data["controllers"]["mbist2"]["clock"] = name
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(yaml.safe_dump(data, sort_keys=False))
+    result = runner.invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")])
+    assert result.exit_code != 0 and f"{name} is another pin" in result.output, result.output
 
 
 # --- the reset synchronizer ----------------------------------------------------------
