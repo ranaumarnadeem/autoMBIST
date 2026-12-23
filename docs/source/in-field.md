@@ -49,7 +49,8 @@ On the MBIST top, with the controller's name in front (`mbist1_field_start`):
 They are also APB registers with `apb:` ({doc}`apb-access`), and `add_jtag` puts
 them on the JTAG network.
 
-The inputs have no synchronizers: drive them from the MBIST top's `clk`.
+The inputs have no synchronizers: drive them from the controller's clock,
+the MBIST top's `clk` unless the spec gives it another (`clock:`).
 
 ## Running it
 

@@ -677,12 +677,14 @@ def describe_test_access_tap(
     idcode_value: int | None = None,
     access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
     has_idcode: bool = True,
+    clocks: Sequence[str] = (SYSTEM_CLOCK,),
 ) -> TapDescription:
     """Render the ICL (with its AccessLink) and BSDL for the network ``wrap_test_access``
     inserted. Pass the same ``idcode_value`` and ``access_instruction`` given to
     ``wrap_test_access``: the BSDL states what the hardware was built with, and with
     IJTAG_ACCESS it declares that instruction and gives EXTEST, SAMPLE and PRELOAD the
-    BYPASS register, while the AccessLink names IJTAG_ACCESS. Raises ValueError for an
+    BYPASS register, while the AccessLink names IJTAG_ACCESS. ``clocks`` are the clocks
+    the run_mbist PDL's run loops count, each a ClockPort of the ICL's top. Raises ValueError for an
     unusable frequency, IDCODE or entity name, and TestAccessUnavailable for a warptap
     without BSDL support."""
     _require_warptap()
@@ -721,7 +723,8 @@ def describe_test_access_tap(
             icl = to_icl(graph, root, include_access_link=True, bsdl_entity_name=entity, **icl_extra)
         except TypeError as exc:
             raise (_missing_feature(exc, icl_extra) or TestAccessUnavailable(_NO_BSDL_SUPPORT)) from exc
-        icl = declare_system_clock(icl, root.name)
+        for clock in reversed(clocks):  # each is declared first
+            icl = declare_system_clock(icl, root.name, clock)
         return TapDescription(icl=icl, bsdl=bsdl, entity=entity, tck_max_freq_hz=float(tck_max_freq_hz))
     raise ValueError(f"no BSDL entity name works for module {root.name!r}: {failure}")
 

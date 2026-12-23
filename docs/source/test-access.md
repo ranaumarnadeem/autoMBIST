@@ -294,7 +294,8 @@ controller's test and size, plus a margin.
 
 With several controllers, the procedure runs `test.yml`'s schedule groups in
 order: it starts every controller of a group, one register write each, runs
-the clock for the longest of them, reads each one's result, then moves to the
+the clock for the longest of them (each clock in turn, when they are on
+several), reads each one's result, then moves to the
 next group. `add_jtag` runs every controller in one group with its built-in
 test.
 
@@ -316,7 +317,8 @@ every write is applied on its own. See {doc}`programmable`.
 interpreter over the inserted network, from the same steps the PDL is rendered
 from. Each line is either one TCK cycle, `0 tms tdi tdo read` (TDO is checked when
 `read` is nonzero), or a run of the functional clock with TCK stopped in
-Run-Test/Idle, `1 n 0 0 0`.
+Run-Test/Idle, `1 n k 0 0`: `n` cycles of clock `k`. `k` is 0 for the first clock,
+`clk` in a spec without `clocks:`; the testbench's header lists them.
 
 `run_tb_jtag.sh` plays the vectors against the inserted netlist and checks the
 result only at TDO, as a tester would. The JTAG-only control pins are tied
@@ -339,7 +341,8 @@ operations as the vectors, behind a reset lead-in:
 
 1. `trst_n` and `rst_n` are held low while TCK clocks five times with TMS high
    and `clk` pulses twice, so the TAP, the network and the MBIST controllers
-   reset even where the reset pin starts low.
+   reset even where the reset pin starts low. A clock from `clocks:` pulses three
+   times here, and three more after the release, for its reset synchronizer.
 2. Both resets are released and TCK takes the TAP to Run-Test/Idle.
 3. The network instruction is loaded and the `run_mbist` writes, run loops and
    reads follow, with TDO compared on the read bits.
@@ -356,7 +359,8 @@ its own period.
 | Period | Set by (`jtag.yml`) | Default |
 |---|---|---|
 | TCK | 1 / `tck_max_freq_mhz` | 100 ns (10 MHz) |
-| `clk` | `clk_period_ns` | 100 ns |
+| `clk` | `clk_period_ns`, else `clocks:` in `mbist.yml` | 100 ns |
+| another clock | `clocks:` in `mbist.yml` | none, it must be given |
 
 Both defaults are assumptions. The STIL's TCK period is derived from the
 BSDL's TCK limit, so the two cannot disagree.
@@ -412,6 +416,5 @@ tools:
 - The STIL has not been run on a tester. The replay simulates what a tester
   would apply.
 - The IDCODE and the TCK limit are placeholders until you set them.
-- The network has one level of branches, and every controller runs on the one
-  `clk` of the MBIST top.
+- The network has one level of branches.
 - `access: jtag` has 12 instructions free, so 12 branches at most.

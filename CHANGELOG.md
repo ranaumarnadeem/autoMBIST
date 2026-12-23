@@ -14,6 +14,10 @@ everything that predates the migration.
 
 ### Added
 
+- A clock per controller: `clocks:` and `clock:` in `mbist.yml`. The MBIST top
+  gets one input per clock and releases `rst_n` on each; the JTAG runs, the STIL,
+  the PDL, the ICL and the testbench use every clock. A spec without `clocks:`
+  gives the same output as before. See `docs/source/spec-flow.md`.
 - The APB C header (`apb:`) has the words of each test a programmable
   controller can load: its own test and every test in `fits:`, with the
   test's pause and a cycle limit for the CPU's timeout. `build.json` lists

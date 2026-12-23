@@ -17,6 +17,10 @@ engine below is unchanged::
       mbist2: { memories: [fb0] }
 
 ``controllers`` may be left out: each memory then gets a controller of its own.
+A controller runs on ``clk`` unless it names another clock from ``clocks``::
+
+    clocks: { cpu_clk: { period_ns: 2 } }
+    controllers: { mbist2: { memories: [fb0], clock: cpu_clk } }
 
 Plain data in, plain data out: :func:`load_spec` returns a :class:`Spec`, and
 :func:`controller_builds` the config dicts. Nothing here writes files.
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import difflib
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -34,6 +39,7 @@ from typing import Any
 
 import yaml
 
+from autombist.clocks import MAIN_CLOCK, RESET
 from autombist.macro_reader import MacroReadError, MemoryShape, read_model
 from autombist.word_oriented import parse_backgrounds
 
@@ -42,15 +48,18 @@ class SpecError(ValueError):
     """The spec is wrong; the message says where and what to write instead."""
 
 
-_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on", "repair_store", "reset")
+_TOP_KEYS = ("name", "memories", "controllers", "apb", "power_on", "repair_store", "reset", "clocks")
 _APB_KEYS = ("base",)
 _POWER_ON_KEYS = ("schedule",)
 _REPAIR_STORE_KEYS = ("word_bits",)
+_CLOCK_KEYS = ("period_ns",)
+_NOT_A_CLOCK = (RESET, "tck", "tms", "tdi", "tdo", "trst_n")  # the MBIST top's and the TAP's other pins
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds", "in_field")
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds", "in_field",
+                    "clock")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -83,6 +92,7 @@ class ControllerSpec:
     data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
     in_field: bool = False                       # a contents-preserving test beside the controller
     programs: tuple[tuple[str, str | None], ...] = ()  # programmable: (test, name or file to load), own test first
+    clock: str = MAIN_CLOCK                      # the MBIST top's clock it runs on
 
 
 @dataclass(frozen=True)
@@ -95,6 +105,9 @@ class Spec:
     power_on: PowerOnSpec | None = None   # power_on: in the spec, or None
     repair_store: RepairStoreSpec | None = None   # repair_store: in the spec, or None
     reset: str = "async"         # how every controller's flops reset: async or sync
+    clocks: dict[str, float | None] | None = None
+    """``clocks:``: each clock of the MBIST top and its period in ns (None: ``clk``,
+    in use but not listed), ``clk`` first. None without ``clocks:``: all on ``clk``."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +144,7 @@ class ControllerBuild:
     algo: str
     memories: tuple[str, ...]
     config: dict[str, Any]
+    clock: str = MAIN_CLOCK
 
 
 def _check_keys(block: dict[str, Any], allowed: tuple[str, ...], where: str) -> None:
@@ -421,7 +435,7 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
         fail_ports=fail_ports, data_backgrounds=backgrounds, in_field=in_field,
-        programs=programs,
+        programs=programs, clock=_clock_name(block.get("clock", MAIN_CLOCK), f"{where}.clock"),
     )
 
 
@@ -474,9 +488,52 @@ def spec_from_data(data: Any, *, base: Path, read: Callable[..., MemoryShape] = 
     store = _load_repair_store(data.get("repair_store"))
     if store is not None:
         controllers = _with_stored_repair(controllers)
-    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=_load_apb(data.get("apb")),
-                power_on=_load_power_on(data.get("power_on"), tuple(controllers)), repair_store=store,
-                reset=_load_reset(data.get("reset")))
+    apb = _load_apb(data.get("apb"))
+    power_on = _load_power_on(data.get("power_on"), tuple(controllers))
+    blocks = [key for key, block in (("apb", apb), ("power_on", power_on), ("repair_store", store)) if block is not None]
+    return Spec(name=name, memories=memories, controllers=controllers, path=path, apb=apb,
+                power_on=power_on, repair_store=store, reset=_load_reset(data.get("reset")),
+                clocks=_load_clocks(data.get("clocks"), controllers, blocks))
+
+
+def _clock_name(value: Any, where: str) -> str:
+    name = _ident(value, where)
+    if name in _NOT_A_CLOCK:
+        raise SpecError(f"{where}: {name} is another pin of the MBIST top; name the clock something else")
+    return name
+
+
+def _load_clocks(value: Any, controllers: dict[str, ControllerSpec], blocks: list[str]) -> dict[str, float | None] | None:
+    """``clocks: { cpu_clk: { period_ns: 2 } }``. ``blocks`` are the spec's keys that put
+    a block on ``clk`` in the MBIST top."""
+    listed: dict[str, float | None] = {}
+    for name, block in _mapping({} if value is None else value, "clocks").items():
+        where = f"clocks.{name}"
+        _clock_name(name, where)
+        block = _mapping(block, where)
+        _check_keys(block, _CLOCK_KEYS, where)
+        period = block.get("period_ns")
+        # 0.002: half a period is the testbench's smallest step, 1 ps
+        if isinstance(period, bool) or not isinstance(period, (int, float)) or not math.isfinite(period) or period < 0.002:
+            raise SpecError(f"{where}.period_ns must be the clock's period in ns, a number of at least 0.002, got {period!r}")
+        listed[name] = float(period)
+    for ctrl in controllers.values():
+        if ctrl.clock != MAIN_CLOCK and ctrl.clock not in listed:
+            guess = difflib.get_close_matches(ctrl.clock, listed, n=1)
+            hint = (f"did you mean {guess[0]!r}?" if guess else
+                    f"add it to the spec, e.g. clocks: {{ {ctrl.clock}: {{ period_ns: 2 }} }}")
+            raise SpecError(f"controllers.{ctrl.name}.clock: no clock {ctrl.clock!r} in clocks: -- {hint}")
+        if ctrl.clock != MAIN_CLOCK and blocks:
+            raise SpecError(f"controllers.{ctrl.name}.clock: with {blocks[0]}: every controller must run on {MAIN_CLOCK}")
+    if value is None:
+        return None
+    used = {ctrl.clock for ctrl in controllers.values()} | ({MAIN_CLOCK} if blocks else set())
+    unused = [name for name in listed if name not in used]
+    if unused:
+        raise SpecError(f"clocks.{unused[0]}: nothing runs on it; give a controller clock: {unused[0]}, or remove it")
+    if MAIN_CLOCK in used:
+        listed = {MAIN_CLOCK: listed.get(MAIN_CLOCK), **listed}
+    return listed or None
 
 
 def _load_reset(value: Any) -> str:
@@ -748,5 +805,6 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["data_backgrounds"] = ctrl.data_backgrounds
         builds.append(ControllerBuild(
             name=ctrl.name, wrapper=wrapper, algo=ctrl.test, memories=ctrl.memories, config=config,
+            clock=ctrl.clock,
         ))
     return builds
