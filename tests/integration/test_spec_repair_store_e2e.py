@@ -372,7 +372,7 @@ def test_generate_records_the_block_and_removes_a_stale_one(tmp_path):
     assert [f["pin"] for f in record["fields"]][-2:] == ["mbist2_repaired_row_en", "mbist2_repaired_row_addr"]
     top = (out / f"{TOP}.v").read_text()
     assert ".post_en(post_en && store_ready)" in top
-    assert ".repair_load(mbist1_repair_load | apb_mbist1_repair_load | store_mbist1_repair_load)" in top
+    assert ".repair_load(mbist1_repair_load_from_pin | apb_mbist1_repair_load | store_mbist1_repair_load)" in top
     own = [(r["pin"], r["access"]) for r in build["apb"]["registers"] if r["controller"] is None]
     assert own == [("post_done", "ro"), ("post_fail", "ro"), ("post_failed", "ro"), ("store_save", "rw"),
                    ("store_ready", "ro"), ("store_busy", "ro"), ("store_changed", "ro"), ("store_error", "ro")]

@@ -136,13 +136,26 @@ parallel, so reading them functionally is unchanged.
 
 ## Network hardening
 
-Three properties are always on.
+Four properties are always on.
 
 Status capture is synchronized to TCK
 : The statuses come from the `clk` domain. Each status bit is captured through a
   two-flop TCK synchronizer (`bc1_shift_only_sync`), so Capture-DR never samples a
   bit mid-transition. A capture shows the status as it was two TCK edges earlier;
   `run_mbist` reads only after the run loop.
+
+The controls are synchronized to the controller's clock
+: Each one-bit control (`test_mode`, `bist_start`, `self_repair_start` and the
+  others) goes through two flops on its controller's clock in the MBIST top
+  (`<name>_jtag_sync`), so JTAG can drive a chip whose clocks are running. A control
+  wider than one bit, such as a program, goes straight: write it before the
+  one-bit control that uses it, and leave it while the controller runs. This costs
+  about 3 cells per control. The synchronizers are in `<name>.v` under
+  `` `ifdef AUTOMBIST_JTAG ``, which `add_jtag` defines; without JTAG the
+  pins are plain wires.
+: TRST therefore takes a controller out of test mode on its clock's second
+  edge. If that clock is stopped, use the chip reset, which needs no clock with
+  `reset: async`.
 
 A chip reset clears the controls
 : Every control TDR (`instrument_write_clr`) clears on the top's `rst_n` as
@@ -165,7 +178,7 @@ The network has its own instruction
 
 Use `extest` only for a flow that requires the network behind EXTEST. The PDL,
 vectors, STIL, BSDL and ICL `AccessLink` all name the chosen instruction, and
-`chip.json` records it, so `patterns` keeps it. The synchronizer and the
+`chip.json` records it, so `patterns` keeps it. The synchronizers and the
 chip-reset clear stay on with either choice.
 
 ## Plain JTAG for small chips
@@ -400,7 +413,9 @@ tools:
 - The hardening is replayed on the inserted RTL: a chip reset after
   `bist_start = 1` leaves `bist_done` at 0, and EXTEST scans that write
   `test_mode = 1` and `bist_start = 1` leave the network in reset. The
-  synchronizer is checked structurally; RTL simulation cannot show metastability.
+  synchronizers are checked structurally; RTL simulation cannot show metastability.
+- The JTAG testbench keeps the functional clocks running while TCK shifts. The
+  runs pass with clocks faster and slower than TCK.
 
 ## Limits
 

@@ -16,6 +16,10 @@ An entry that needs a change on your side says so at its top, whatever its numbe
 
 ## [Unreleased]
 
+**Upgrade note:** in a design `add_jtag` generates from now on, TRST takes a controller
+out of test mode on its clock's second edge, no longer at once. With that clock
+stopped, use the chip reset. Chips already made are not affected.
+
 ### Added
 
 - A clock per controller: `clocks:` and `clock:` in `mbist.yml`. The MBIST top
@@ -34,6 +38,11 @@ An entry that needs a change on your side says so at its top, whatever its numbe
 
 ### Fixed
 
+- The one-bit JTAG controls (`test_mode`, `bist_start` and the others) went from TCK
+  into the controllers with no synchronizer, which was safe only with the
+  functional clocks stopped, as in the STIL. Each now has two flops on its
+  controller's clock, about 3 cells. Without `add_jtag` the hardware is unchanged, and
+  the patterns are the same. `patterns` still takes the `chip.json` of earlier versions.
 - `add_jtag` refused a design in which two controllers test the same memory
   model, with "duplicate Verilog source filename".
 - The `pause_cycles` example in `docs/source/programmable.md` did not fit the
