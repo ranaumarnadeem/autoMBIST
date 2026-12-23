@@ -252,7 +252,7 @@ def test_generate_writes_the_block_the_header_and_the_record(tmp_path):
                      header)
     assert "#define CHIP_MBIST_MBIST2_BIST_FAIL" in header and "read only" in header
     top = (out / f"{TOP}.v").read_text()
-    assert ".bist_start(mbist1_bist_start | apb_mbist1_bist_start)" in top
+    assert ".bist_start(mbist1_bist_start_from_pin | apb_mbist1_bist_start)" in top
     assert "input  logic [11:0] apb_paddr" in top
 
     # the header compiles, if a C compiler is around

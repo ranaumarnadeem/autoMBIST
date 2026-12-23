@@ -245,9 +245,9 @@ def test_generate_records_the_block_and_removes_a_stale_one(tmp_path):
         [("mbist1", "bist")], [("mbist3", "self_repair")]]
     assert record["failed_bits"] == ["mbist1", "mbist2", "mbist3"]
     top = (out / f"{TOP}.v").read_text()
-    assert ".bist_start(mbist1_bist_start | post_mbist1_bist_start)" in top
-    assert ".self_repair_start(mbist3_self_repair_start | post_mbist3_self_repair_start)" in top
-    assert ".bist_start(mbist2_bist_start)" in top
+    assert ".bist_start(mbist1_bist_start_from_pin | post_mbist1_bist_start)" in top
+    assert ".self_repair_start(mbist3_self_repair_start_from_pin | post_mbist3_self_repair_start)" in top
+    assert ".bist_start(mbist2_bist_start_from_pin)" in top
     report = (out / "report.txt").read_text()
     assert "group 1: mbist3 (self-repair)" in report and "not run: mbist2" in report
 

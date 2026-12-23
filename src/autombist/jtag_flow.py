@@ -29,6 +29,8 @@ from typing import Any
 
 import yaml
 
+from .clocks import JTAG_MACRO
+
 CHIP_FORMAT = "autombist-chip"
 CHIP_SCHEMA = 1
 _JTAG_KEYS = ("build", "top", "sources", "access", "idcode", "tck_max_freq_mhz", "clk_period_ns",
@@ -263,6 +265,21 @@ def _one_name_each(sources: list[Path], tmp: Path) -> list[Path]:
     return unique
 
 
+def _with_control_syncs(sources: list[Path], tmp: Path) -> list[Path]:
+    """``sources`` with the control pins' synchronizers on: the macro is defined on
+    top of a copy of the MBIST top. A top written before 0.9.1 has none, and
+    stays as it is, so ``patterns`` rebuilds its chip unchanged."""
+    out = []
+    for path in sources:
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
+        if f"`ifdef {JTAG_MACRO}\n" in text:
+            path = tmp / "jtag" / path.name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f"`define {JTAG_MACRO}\n{text}", encoding="utf-8", errors="surrogateescape")
+        out.append(path)
+    return out
+
+
 @dataclass
 class Inserted:
     settings: JtagSettings
@@ -281,7 +298,8 @@ class Inserted:
 
 def insert(settings: JtagSettings) -> Inserted:
     with tempfile.TemporaryDirectory(prefix="autombist-jtag-") as tmp:
-        return _insert(settings, _one_name_each(_sources(settings), Path(tmp)))
+        sources = _one_name_each(_sources(settings), Path(tmp))
+        return _insert(settings, _with_control_syncs(sources, Path(tmp)))
 
 
 def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:

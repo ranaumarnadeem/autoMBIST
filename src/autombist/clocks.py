@@ -13,6 +13,11 @@ synchronizer (module ``<top>_sync``). A control wider than one bit (a program, a
 data background) does not: it is written before the one-bit control that makes the
 controller use it, and that one arrives two flops later.
 
+The control pins are the same once ``add_jtag`` drives them, from flops on TCK. The
+top has a two-flop synchronizer (module ``<top>_jtag_sync``) for each one-bit control
+pin of every controller, on the controller's own clock, inside ``ifdef
+AUTOMBIST_JTAG``. ``add_jtag`` defines that; without JTAG the pins are plain wires.
+
 This module uses only the standard library: data in, text out.
 """
 
@@ -26,6 +31,10 @@ RESET = "rst_n"
 #: Cycles of a clock that surely reset its controllers, or surely release them,
 #: through the reset synchronizer: two flops, and one more for the controller.
 RESET_CYCLES = 3
+
+
+#: The Verilog macro that turns the control pins' synchronizers on.
+JTAG_MACRO = "AUTOMBIST_JTAG"
 
 
 def reset_wire(clock: str) -> str:
@@ -109,6 +118,65 @@ def render_crossings(top: str, crossings: list[Crossing]) -> list[str]:
             "    );",
         ]
     return [*lines, ""] if lines else []
+
+
+def pin_net(pin: str) -> str:
+    """A one-bit control pin as its controller sees it."""
+    return f"{pin}_from_pin"
+
+
+def jtag_sync_module(top: str) -> str:
+    return f"{top}_jtag_sync"
+
+
+def render_pin_syncs(top: str, pins: list[tuple[str, str]]) -> list[str]:
+    """The nets of :func:`pin_net` for ``pins`` (each a pin and its controller's
+    clock): synchronized with :data:`JTAG_MACRO` defined, else the pin itself."""
+    if not pins:
+        return []
+    return [
+        f"    // One-bit control pins. add_jtag defines {JTAG_MACRO}: it drives them from TCK, so each",
+        "    // is synchronized to its controller's clock.",
+        *(f"    logic {pin_net(pin)};" for pin, _ in pins),
+        f"`ifdef {JTAG_MACRO}",
+        *(f"    {jtag_sync_module(top)} u_{pin_net(pin)} (.clk({clock}), .rst_n({reset_wire(clock)}), "
+          f".d({pin}), .q({pin_net(pin)}));" for pin, clock in pins),
+        "`else",
+        *(f"    assign {pin_net(pin)} = {pin};" for pin, _ in pins),
+        "`endif",
+        "",
+    ]
+
+
+def render_jtag_sync(top: str, *, reset: str = "async") -> str:
+    """The synchronizer of :func:`render_pin_syncs`: two flops, as a JTAG control
+    comes straight from a flop on TCK."""
+    edge = "" if reset == "sync" else " or negedge rst_n"
+    return "\n".join([
+        f"`ifdef {JTAG_MACRO}",
+        "// A one-bit JTAG control, from a flop on TCK, to its controller's clock.",
+        f"module {jtag_sync_module(top)} (",
+        "    input  logic clk,",
+        "    input  logic rst_n,",
+        "    input  logic d,",
+        "    output logic q",
+        ");",
+        "",
+        "    logic first;",
+        "",
+        f"    always_ff @(posedge clk{edge}) begin",
+        "        if (!rst_n) begin",
+        "            first <= 1'b0;",
+        "            q     <= 1'b0;",
+        "        end else begin",
+        "            first <= d;",
+        "            q     <= first;",
+        "        end",
+        "    end",
+        "",
+        "endmodule",
+        "`endif",
+    ]) + "\n"
 
 
 def render_sync(top: str, *, reset: str = "async") -> str:

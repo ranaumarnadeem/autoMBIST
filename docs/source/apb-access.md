@@ -167,7 +167,8 @@ in reset:
 - **In the field**, keep TRST low (most boards pull it down) and release
   `apb_presetn` with the rest of the SoC.
 
-The status pins go to both sides.
+The status pins go to both sides. The JTAG side is synchronized to each
+controller's clock ({doc}`test-access`).
 
 ## Area
 

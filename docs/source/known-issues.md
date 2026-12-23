@@ -94,11 +94,12 @@ Details are in {doc}`test-access`.
   `clocks:` at unrelated periods and with results that arrive a cycle late; they
   do not prove the crossings. Run your own clock-domain check on the MBIST top.
 - No timing constraints are written. Treat the clocks as asynchronous to each
-  other, and don't let synthesis or retiming change the flops of `<name>_sync` and
-  `<name>_reset_sync`.
-- The JTAG control registers (`test_mode`, `bist_start` and the others) are on TCK
-  and reach the controllers with no synchronizer, on one clock or several. The
-  STIL stops the functional clocks while TCK shifts, so it is safe there.
+  other, and don't let synthesis or retiming change the flops of `<name>_sync`,
+  `<name>_jtag_sync` and `<name>_reset_sync`. TCK is asynchronous to them too.
+- Chips made with 0.9.0 or earlier have no synchronizer on the JTAG controls
+  (`test_mode`, `bist_start` and the others). Their STIL stops the functional
+  clocks while TCK shifts, so it is safe there; stop those clocks as well when
+  you drive such a chip over JTAG another way.
 
 ## Physical design
 

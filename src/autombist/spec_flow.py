@@ -44,7 +44,10 @@ from autombist.clocks import (
     Crossing,
     crossing_decls,
     limit_on_main,
+    pin_net,
     render_crossings,
+    render_jtag_sync,
+    render_pin_syncs,
     render_reset_instances,
     render_reset_sync,
     render_sync,
@@ -175,6 +178,13 @@ def _crossings(controllers: list[ControllerOutput], amap: Any, power: Any) -> li
     return found
 
 
+def _one_bit_controls(ctrl: ControllerOutput) -> list[str]:
+    """The MBIST top's one-bit control pins of a controller: all of its inputs but
+    the clock, the reset and the memories' functional pins."""
+    return [link.top for link in ctrl.links if link.direction == "input" and link.width == 1
+            and link.wrapper not in SHARED_PINS and not link.wrapper.startswith("func_")]
+
+
 def _top_clocks(controllers: list[ControllerOutput], blocks: bool) -> list[str]:
     """The MBIST top's clocks, ``clk`` first. ``blocks``: a block of the top runs on it."""
     used = list(dict.fromkeys(c.build.clock for c in controllers))
@@ -234,6 +244,12 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         same = {f"u_{c.build.name}" for c in controllers} & set(map(reset_instance, others))
         if same:
             raise SpecError(f"rename the controller {sorted(same)[0][2:]}: a clock's reset synchronizer has that name")
+    pins = [(pin, c.build.clock) for c in controllers for pin in _one_bit_controls(c)]
+    one_bit = {pin for pin, _ in pins}
+    clash = seen & set(map(pin_net, one_bit))
+    if clash:
+        raise SpecError(f"the MBIST top needs the name {sorted(clash)[0]} for itself; rename the memory or "
+                        "controller whose pin has it")
     groups.insert(0, ("", [shared[p] for p in (*clocks, RESET) if p in shared]))
     lines = [
         f"// MBIST top for {name}, written by `autombist generate {spec_file}`. Do not edit:",
@@ -312,8 +328,7 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     lines += render_reset_instances(name, clocks)
     lines += crossing_decls(crossings)
     if amap is not None:
-        pins = amap.pins
-        for pin in pins:
+        for pin in amap.pins:
             if pin.role == "control":
                 width = f"[{pin.width - 1}:0] " if pin.width > 1 else ""
                 lines.append(f"    logic {width}{apb_mod.apb_port(pin)};")
@@ -326,7 +341,7 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         ]
         conns += [
             f"        .{apb_mod.apb_port(p)}({apb_mod.apb_port(p)})" if p.role == "control" else f"        .{p.name}({synced.get(p.name, p.name)})"
-            for p in pins
+            for p in amap.pins
         ]
         lines += [c + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
         lines += ["    );", ""]
@@ -334,11 +349,12 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         lines += post_mod.render_instance(name, power, "post_en" if store is None else "post_en && store_ready",
                                           synced)
     lines += render_crossings(name, crossings)
+    lines += render_pin_syncs(name, pins)
 
     def drive(pin: str) -> str:
-        drivers = [pin]
+        drivers = [pin_net(pin) if pin in one_bit else pin]
         if pin in synced:  # what comes from clk, ORed before the synchronizer
-            return f"{pin} | {synced[pin]}"
+            return f"{drivers[0]} | {synced[pin]}"
         if pin in controls:
             drivers.append(f"apb_{pin}")
         if pin in post_controls:
@@ -366,6 +382,8 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
         text += "\n" + render_reset_sync(name, reset=reset)
     if crossings:
         text += "\n" + render_sync(name, reset=reset)
+    if pins:
+        text += "\n" + render_jtag_sync(name, reset=reset)
     return text
 
 
