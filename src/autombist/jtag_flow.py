@@ -21,6 +21,8 @@ import hashlib
 import json
 import math
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -233,6 +235,25 @@ def _sources(settings: JtagSettings) -> list[Path]:
     return [*seen.values(), *extra, settings.out / settings.build["top"]]
 
 
+def _one_name_each(sources: list[Path], tmp: Path) -> list[Path]:
+    """``sources`` with no file name twice, as warptap needs: a later file with a
+    name already taken (two controllers on one memory model both have an
+    ``<memory>_mbist.v``) is copied into ``tmp`` as ``<stem>_2.v``, and so on."""
+    names = {p.name for p in sources}
+    used: set[str] = set()
+    unique = []
+    for path in sources:
+        if path.name in used:
+            n = 2
+            while (name := f"{path.stem}_{n}{path.suffix}") in names:
+                n += 1
+            names.add(name)
+            path = Path(shutil.copyfile(path, tmp / name))
+        used.add(path.name)
+        unique.append(path)
+    return unique
+
+
 @dataclass
 class Inserted:
     settings: JtagSettings
@@ -250,6 +271,11 @@ class Inserted:
 
 
 def insert(settings: JtagSettings) -> Inserted:
+    with tempfile.TemporaryDirectory(prefix="autombist-jtag-") as tmp:
+        return _insert(settings, _one_name_each(_sources(settings), Path(tmp)))
+
+
+def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     from autombist.testaccess import (
         DEFAULT_TCK_MAX_FREQ_HZ,
         controller_ports,
@@ -268,9 +294,9 @@ def insert(settings: JtagSettings) -> Inserted:
         branches.append((branch, ports))
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     if settings.access == "jtag":
-        return _insert_plain_jtag(settings, branches, tck_hz)
+        return _insert_plain_jtag(settings, sources, branches, tck_hz)
     verilog, graph, root = insert_test_access_network(
-        _sources(settings), settings.top, branches, idcode_value=settings.idcode,
+        sources, settings.top, branches, idcode_value=settings.idcode,
         access_instruction=settings.access_instruction, has_idcode=settings.has_idcode,
     )
     description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=settings.idcode,
@@ -282,12 +308,13 @@ def insert(settings: JtagSettings) -> Inserted:
     return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
 
 
-def _insert_plain_jtag(settings: JtagSettings, branches: list[tuple[str, list[Any]]], tck_hz: float) -> Inserted:
+def _insert_plain_jtag(settings: JtagSettings, sources: list[Path], branches: list[tuple[str, list[Any]]],
+                       tck_hz: float) -> Inserted:
     """access: jtag: one data register per branch, each behind its own instruction."""
     from autombist.testaccess import describe_tdr_tap, insert_tdr_network_access
 
     verilog, access = insert_tdr_network_access(
-        _sources(settings), settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
+        sources, settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
     )
     bsdl, entity = describe_tdr_tap(access, settings.top, tck_max_freq_hz=tck_hz)
     tap = {

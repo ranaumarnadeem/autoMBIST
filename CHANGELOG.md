@@ -24,6 +24,8 @@ everything that predates the migration.
 
 ### Fixed
 
+- `add_jtag` refused a design in which two controllers test the same memory
+  model, with "duplicate Verilog source filename".
 - The `pause_cycles` example in `docs/source/programmable.md` did not fit the
   default 16-bit pause counter.
 - `<NAME>_REG(offset)` in the APB C header no longer gives an
