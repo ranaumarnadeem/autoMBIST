@@ -28,6 +28,7 @@ controllers:
 | `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
 | `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
 | `reset` | string | `async` | `async` or `sync`: how every controller's flops reset on `rst_n` ([Reset](configuring.md#reset)) |
+| `clocks` | mapping | none | clocks for controllers that are not on `clk`, each `{ period_ns: <number> }`; something must run on each. A name must not be another pin of the MBIST top. `clk` may be listed to give its period, and must be with `power_on` ({doc}`spec-flow`) |
 | `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
 | `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
 
@@ -122,6 +123,7 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `data_backgrounds` | `auto` or list | none (solid words) | the whole test runs once per word. `auto` derives the words from `data_width`; a list has at least one non-negative number, each within `data_width` bits and none twice. Refused with `programmable` | [Data backgrounds](configuring.md#data-backgrounds) |
 | `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds | [Failing reads](configuring.md#failing-reads-on-the-ports) |
 | `in_field` | boolean | `false` | adds a March SS test that keeps the memory's contents, on the `field_*` pins. One memory with one read/write port, and one such controller per design | {doc}`in-field` |
+| `clock` | string | `clk` | the clock the controller and its memories run on, a key of `clocks` | {doc}`spec-flow` |
 
 A controller's memories are instantiated in its wrapper as `u_sram` (one
 memory) or `u_mem_<memory>` (several).

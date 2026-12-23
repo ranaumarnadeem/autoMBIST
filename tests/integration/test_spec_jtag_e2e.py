@@ -129,6 +129,28 @@ def test_both_controllers_pass_over_jtag_and_a_stuck_bit_fails_its_own(tmp_path)
     assert "TDO did not read back mbist1_bist_fail = 0" in bad.stdout + bad.stderr
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
+def test_two_controllers_on_the_same_memory_model(tmp_path, access):
+    """Each has a <memory>_mbist.v of its own under one file name, with different contents."""
+    ram = {"model": str(HW / "sram_1rw.v"), "we_active_low": True, "addr_width": 4, "data_width": 8}
+    data = {"name": "chip_mbist", "memories": {"ram0": ram, "ram1": ram},
+            "controllers": {"mbist1": {"memories": ["ram0"]}, "mbist2": {"memories": ["ram1"], "test": "march-ss"}}}
+    spec = tmp_path / "mbist.yml"
+    spec.write_text(yaml.safe_dump(data, sort_keys=False))
+    out = tmp_path / "out"
+    assert runner.invoke(app, ["generate", str(spec), "--out", str(out)]).exit_code == 0
+    (out / "jtag.yml").write_text(f"build: build.json\naccess: {access}\n")
+    _add_jtag(out)
+    netlist = (out / "jtag" / "chip_mbist_test_access.v").read_text()
+    assert all(f"module chip_mbist_mbist{n}(" in netlist for n in (1, 2))
+    good = _run(out / "jtag", GOOD[:1])
+    assert good.returncode == 0 and "MBIST RESULT: PASS" in good.stdout, good.stdout + good.stderr
+    assert _run(out / "jtag", STUCK[:1]).returncode != 0
+    # patterns rebuilds the same netlist, so the recorded hash holds
+    result = _patterns(_test_yml(out, {"mbist2": {"schedule": 1}}))
+    assert result.exit_code == 0, result.output
+
+
 def test_the_stil_replays_against_the_rtl(tmp_path):
     out = _build(tmp_path)
     _add_jtag(out)

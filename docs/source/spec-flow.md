@@ -68,6 +68,40 @@ controller of its own.
 | `programmable` | Load other tests after tape-out ({doc}`programmable`). `fits:` lists the tests it must hold, and the controller is sized to the largest. `true` means sized to its own test only |
 | `repair` | Spare rows and columns, and on-chip repair: the keys in {doc}`configuration`. For repair driven by a tester, the repair pins are worked out for you |
 
+**Clocks.** Everything runs on one clock, `clk`, unless you give a controller
+another one:
+
+```yaml
+clocks:
+  cpu_clk: { period_ns: 2 }
+controllers:
+  mbist1: { memories: [ram0] }                      # on clk
+  mbist2: { memories: [ram1], clock: cpu_clk }
+```
+
+- The MBIST top gets an input `cpu_clk`. That controller, its test pins and its
+  memories' functional pins are all on it. The memories of one controller share
+  one clock.
+- There is still one `rst_n`. For each clock other than `clk`, a two-flop block
+  in the MBIST top (`<name>_reset_sync`) releases the reset on that clock.
+  `rst_n` must stay low for a few cycles of the slowest clock with `reset: sync`.
+- `period_ns` goes into the STIL and the JTAG testbench. It changes no hardware.
+  `clk` may be listed too, to give its period.
+- Over JTAG, controllers of one schedule group still run together in the
+  testbench. In the STIL, one clock runs after the other, so such a group takes
+  the sum of its clocks' run loops, not the longest.
+- Your timing constraints must treat the clocks as asynchronous to each other,
+  and `rst_n` into `<name>_reset_sync` as an asynchronous input.
+- The `apb:`, `power_on:` and `repair_store:` blocks stay on `clk`. With a
+  controller on another clock, the APB and power-on signals to and from it go
+  through synchronizers in the MBIST top (`<name>_sync`): one flop on the
+  signal's own clock, then two on the other. A control wider than one bit, such as a
+  program, goes straight and must stay stable while the controller runs. See
+  {doc}`apb-access` and {doc}`power-on`.
+- `power_on:` with a controller on another clock needs `clk`'s period in
+  `clocks:` too: the block counts its time limits in `clk` cycles.
+- `repair_store:` needs every controller with self-repair on `clk`.
+
 Mistakes are refused with the key to write, for example
 `memories.ram0: the write-enable pin we0 doesn't say whether it is active-low;
 add we_active_low: true or false`.
@@ -86,7 +120,7 @@ It builds each controller under `out/controllers/<controller>/` (see
 {doc}`reports`), then writes:
 
 - **`out/<name>.v`, the MBIST top.** One instance of each controller. `clk`
-  and `rst_n` are shared. Each controller's test pins are named
+  and `rst_n` are shared, and `clocks:` adds an input per clock. Each controller's test pins are named
   `<controller>_<pin>` (`mbist1_bist_start`, `mbist1_bist_done`) and each
   memory's functional pins `<memory>_<pin>` (`ram0_addr`). This is the block
   your SoC instantiates.
@@ -196,6 +230,7 @@ start a few TCK cycles apart, one register write each.
 
 ## Limits
 
-- Every controller runs on the one `clk` of the MBIST top.
+- A controller has one clock, for all its memories and both ports of a
+  two-port memory.
 - The network has one level of branches.
 - Patterns are proven in RTL simulation and STIL replay, not on a tester.

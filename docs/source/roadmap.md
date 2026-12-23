@@ -104,8 +104,8 @@ All of it is described in {doc}`redundancy`.
   and read-disturb tests), address windows, 2^i and address-complement
   counting, and the adjacent-row and adjacent-column two-port relations. See
   {doc}`programmable`.
-- The spec flow, beyond the first version: a clock per controller and deeper
-  network trees. See {doc}`spec-flow`.
+- The spec flow, beyond the first version: the repair store with
+  self-repair controllers on several clocks, and deeper network trees. See {doc}`spec-flow`.
 - A hierarchical controller of controllers on top of the shared bus.
 - A fuse or NVM model behind the persisted repair signature.
 - Test access: a BSDL register entry for `IJTAG_ACCESS` (needs warptap),

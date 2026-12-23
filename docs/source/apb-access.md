@@ -76,7 +76,7 @@ void mbist1_load_march_ss(void) {
 
 - Load while the controller is stopped, then run it as above. Set `prog_en`
   back to 0 to return to the controller's own test.
-- `_MAX_CYCLES` is a limit for your timeout: the most `clk` cycles the run can
+- `_MAX_CYCLES` is a limit for your timeout: the most cycles of the controller's clock the run can
   take, with some margin.
 - `_PAUSE_CYCLES` is the test's own `t<N>`, 0 if it has none. With a longer
   pause, raise the timeout by the difference for every pause in the test.
@@ -101,7 +101,7 @@ each controller that loads a test:
 | `<NAME>_<CONTROLLER>_LOAD`, `_LOAD_WORDS` | the words for `prog_data`, and how many |
 | `_LOAD_BACKGROUND`, `_LOAD_BACKGROUND_WORDS` | the words for `prog_background` |
 | `_LOAD_PAUSE_CYCLES` | for `prog_pause_cycles` |
-| `_LOAD_MAX_CYCLES` | the limit for your timeout, in `clk` cycles |
+| `_LOAD_MAX_CYCLES` | the limit for your timeout, in cycles of the controller's clock |
 
 The addresses stay in `<name>_apb.h`, so include both. The header's comment has
 the load sequence. This works on a chip generated with 0.9.0 too. The
@@ -129,12 +129,30 @@ The block is an APB3 slave on the MBIST top's pins `apb_presetn`, `apb_psel`,
 `apb_pready` and `apb_pslverr`.
 
 - It runs on the MBIST top's `clk`. Connect it to an APB bus on that clock, or
-  through your SoC's own clock-domain bridge.
+  through your SoC's own clock-domain bridge. A controller may be on another
+  clock, see [below](#a-controller-on-another-clock).
 - Every access takes two cycles: `apb_pready` is always high.
 - `apb_pslverr` answers an address with no register and a write to a read-only
   one.
 - Control registers read back what was written; bits above a pin's width read
   0.
+
+## A controller on another clock
+
+With `clock:` in the spec ({doc}`spec-flow`) the controller is not on the APB
+block's `clk`, and the signals between them take a few cycles of both clocks.
+The run is the same, with two rules more. `<name>_apb.h` has them too:
+
+- After you stop a controller (`bist_start` and `test_mode` to 0), wait until
+  `bist_done` reads 0 before you start it again, load a test or use its
+  memories. Without the wait, the next poll can still read the old
+  `bist_done`. `self_repair_done` stays 1 until a new self-repair starts: wait
+  for 0 after the start, then for 1.
+- Write `prog_data`, `prog_background`, `prog_pause_cycles` and the other registers
+  wider than one bit only while the controller is stopped. They have no
+  synchronizer.
+
+`_MAX_CYCLES` counts the controller's own clock.
 
 ## JTAG and APB together
 

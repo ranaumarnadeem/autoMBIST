@@ -14,6 +14,12 @@ everything that predates the migration.
 
 ### Added
 
+- A clock per controller: `clocks:` and `clock:` in `mbist.yml`. The MBIST top
+  gets one input per clock and releases `rst_n` on each; the JTAG runs, the STIL,
+  the PDL, the ICL and the testbench use every clock. The APB and power-on
+  blocks reach a controller on another clock through synchronizers; the repair
+  store needs its controllers on `clk`. A spec without `clocks:`
+  gives the same output as before. See `docs/source/spec-flow.md`.
 - The APB C header (`apb:`) has the words of each test a programmable
   controller can load: its own test and every test in `fits:`, with the
   test's pause and a cycle limit for the CPU's timeout. `build.json` lists
@@ -24,8 +30,12 @@ everything that predates the migration.
 
 ### Fixed
 
+- `add_jtag` refused a design in which two controllers test the same memory
+  model, with "duplicate Verilog source filename".
 - The `pause_cycles` example in `docs/source/programmable.md` did not fit the
   default 16-bit pause counter.
+- `<NAME>_REG(offset)` in the APB C header no longer gives an
+  int-to-pointer-cast warning on a 64-bit compiler.
 
 ## [0.9.0] - 2026-12-21
 

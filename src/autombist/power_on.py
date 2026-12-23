@@ -14,6 +14,12 @@ It drives 0 while ``post_en`` is low and once it is done.
 Each group has a limit in clock cycles. A controller that has not finished by
 then counts as failed, so ``post_done`` always rises.
 
+A controller on another clock than the block's sees the block's signals later. The
+caller gives its limit in the block's cycles and, as the plan's ``settle``, how long
+such a signal takes: the block then waits that long before it starts a group, so
+that the controller saw its start low, and after it stopped one, so that the
+controller let go of its memory before ``post_done``.
+
 This module uses only the standard library: data in, text out.
 """
 
@@ -60,6 +66,7 @@ class PowerOnRun:
 class PowerOnPlan:
     runs: tuple[PowerOnRun, ...]                 # every controller, in spec order
     groups: tuple[tuple[PowerOnRun, ...], ...]   # the ones that run, in run order
+    settle: int = 1                              # cycles in S_SETUP and in S_CLEAR
 
     @property
     def controls(self) -> set[str]:
@@ -69,16 +76,19 @@ class PowerOnPlan:
     @property
     def max_cycles(self) -> int:
         """The most clock cycles from ``post_en`` (and reset released) to
-        ``post_done``: each group's limit and three more, and one to start."""
-        return sum(group_limit(g) + 3 for g in self.groups) + 1
+        ``post_done``: each group's limit and one more, the waits before and after
+        it, and one to start."""
+        return sum(group_limit(g) + 1 + 2 * self.settle for g in self.groups) + 1
 
 
 def group_limit(group: tuple[PowerOnRun, ...]) -> int:
     return max(run.limit for run in group)
 
 
-def plan(runs: list[PowerOnRun]) -> PowerOnPlan:
+def plan(runs: list[PowerOnRun], settle: int = 1) -> PowerOnPlan:
     """Group ``runs`` by schedule number, lowest first; equal numbers run together."""
+    if settle < 1:
+        raise PowerOnError("the wait around a group must be at least 1 cycle")
     for run in runs:
         if run.limit < 1:
             raise PowerOnError(f"{run.controller}: the cycle limit must be at least 1")
@@ -86,7 +96,7 @@ def plan(runs: list[PowerOnRun]) -> PowerOnPlan:
     if not numbers:
         raise PowerOnError("no controller runs at power-on")
     groups = tuple(tuple(run for run in runs if run.group == n) for n in numbers)
-    return PowerOnPlan(tuple(runs), groups)
+    return PowerOnPlan(tuple(runs), groups, settle)
 
 
 def module_name(top: str) -> str:
@@ -111,14 +121,17 @@ def top_port_decls(power: PowerOnPlan) -> list[str]:
     ]
 
 
-def render_instance(top: str, power: PowerOnPlan, enable: str = TOP_INPUT) -> list[str]:
+def render_instance(top: str, power: PowerOnPlan, enable: str = TOP_INPUT,
+                    nets: dict[str, str] | None = None) -> list[str]:
     """The MBIST top's wires for the block's control pins, and its instance.
-    ``enable`` is what drives ``post_en``."""
+    ``enable`` is what drives ``post_en``; ``nets`` has the net to read instead of a
+    controller's done or fail pin, where it is not the pin itself."""
+    nets = nets or {}
     pins = [pin for group in power.groups for run in group for pin in run.starts]
     lines = [f"    logic {post_wire(pin)};" for pin in pins]
     conns = [f".{p}({enable if p == TOP_INPUT else p})" for p in ("clk", "rst_n", TOP_INPUT, *TOP_OUTPUTS)]
     conns += [f".{post_wire(pin)}({post_wire(pin)})" for pin in pins]
-    conns += [f".{pin}({pin})" for group in power.groups for run in group for pin in (run.done, run.fail)]
+    conns += [f".{pin}({nets.get(pin, pin)})" for group in power.groups for run in group for pin in (run.done, run.fail)]
     lines += ["", f"    {module_name(top)} u_post ("]
     lines += [f"        {c}" + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
     return lines + ["    );", ""]
@@ -132,7 +145,8 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
     n = len(active)
     last = len(power.groups) - 1
     gw = max(1, last.bit_length())
-    cw = max(group_limit(g) for g in power.groups).bit_length()
+    settle = power.settle
+    cw = max(settle, *(group_limit(g) for g in power.groups)).bit_length()
     lines = [
         f"// Power-on self-test for the MBIST top {top}, written by `autombist generate {spec_file}`.",
         "// Do not edit: change the spec and generate again.",
@@ -147,6 +161,8 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
     skipped = [r.controller for r in power.runs if r.group is None]
     if skipped:
         lines.append(f"//   not run: {', '.join(skipped)}")
+    if settle > 1:
+        lines.append(f"// Waits {settle} cycles before and after each group, for the controllers on another clock.")
     lines.append("// post_failed, one bit per controller: "
                  + ", ".join(f"{i} {r.controller}" for i, r in enumerate(power.runs)))
 
@@ -203,13 +219,17 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
         "                S_IDLE: begin",
         "                    group  <= '0;",
         "                    failed <= '0;",
+        *(["                    count  <= '0;"] if settle > 1 else []),
         "                    state  <= S_SETUP;",
         "                end",
         "                S_SETUP: begin  // test mode on, not started",
         "                    count    <= '0;",
         "                    finished <= '0;",
         "                    armed    <= '0;",
-        "                    state    <= S_RUN;",
+        *([
+            f"                    if (count != {cw}'d{settle - 1}) count <= count + 1'b1;",
+            "                    else state <= S_RUN;",
+        ] if settle > 1 else ["                    state    <= S_RUN;"]),
         "                end",
         "                S_RUN: begin",
         "                    // A done counts only once it was seen low in this run: a",
@@ -219,16 +239,20 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
         "                    failed   <= failed | (member & armed & done & ~finished & fail);",
         "                    count    <= count + 1'b1;",
         "                    if ((member & ~finished) == '0) begin",
+        *(["                        count <= '0;"] if settle > 1 else []),
         "                        state <= S_CLEAR;",
         "                    end else if (count == limit) begin",
+        *(["                        count  <= '0;"] if settle > 1 else []),
         "                        failed <= failed | (member & ~finished);",
         "                        state  <= S_CLEAR;",
         "                    end",
         "                end",
-        "                S_CLEAR: begin  // starts low again, still in test mode",
+        "                S_CLEAR: begin  // starts low again, "
+        + ("then test mode off, and wait" if settle > 1 else "still in test mode"),
     ]
+    leave = ["                    state <= S_DONE;"]
     if last:
-        lines += [
+        leave = [
             f"                    if (group == {gw}'d{last}) begin",
             "                        state <= S_DONE;",
             "                    end else begin",
@@ -236,8 +260,13 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
             "                        state <= S_SETUP;",
             "                    end",
         ]
-    else:
-        lines.append("                    state <= S_DONE;")
+    if settle > 1:
+        leave = [f"                    if (count != {cw}'d{settle - 1}) count <= count + 1'b1;",
+                 "                    else begin",
+                 "                        count <= '0;",
+                 *("    " + line for line in leave),
+                 "                    end"]
+    lines += leave
     lines += [
         "                end",
         "                default: ;  // S_DONE: hold the result",
@@ -257,12 +286,14 @@ def render_power_on(top: str, power: PowerOnPlan, spec_file: str, *, reset: str 
     bits = [f"post_done && {b}" if b != "1'b0" else b for b in bits]
     failed_out = bits[0] if len(bits) == 1 else "{" + ", ".join(reversed(bits)) + "}"
     lines += [f"    assign post_failed = {failed_out};", ""]
+    # With a wait, test mode ends one cycle into it: the wait is for the memory to be free.
+    clear = "(state == S_CLEAR && count == '0)" if settle > 1 else "state == S_CLEAR"
     for i, run in enumerate(active):
         bit = "" if n == 1 else f"[{i}]"
         if not run.self_repair:
             lines.append(
                 f"    assign {post_wire(run.starts[0])} = member{bit}"
-                " && (state == S_SETUP || state == S_RUN || state == S_CLEAR);"
+                f" && (state == S_SETUP || state == S_RUN || {clear});"
             )
         lines.append(f"    assign {post_wire(run.starts[-1])} = member{bit} && (state == S_RUN);")
     return "\n".join(lines + ["", "endmodule"]) + "\n"

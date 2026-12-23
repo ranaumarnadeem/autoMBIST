@@ -20,6 +20,7 @@ from autombist.spec import (  # noqa: E402
     controller_builds,
     load_spec,
     memory_name_from_file,
+    spec_from_data,
     starter_spec_text,
 )
 
@@ -242,3 +243,66 @@ def test_bad_yaml_and_a_missing_file(tmp_path):
     bad.write_text("memories: [unclosed\n")
     with pytest.raises(SpecError, match="not valid YAML"):
         load_spec(bad, read=fake_read)
+
+
+# --- clocks ----------------------------------------------------------------------------
+
+
+def _clocked(clocks, clock="cpu_clk", **top) -> dict:
+    ports = {"clk": "clk", "addr": "addr", "din": "din", "dout": "dout", "we": "we"}
+    mem = {"ports": ports, "addr_width": 4, "data_width": 8, "we_active_low": False}
+    data = {"memories": {"m": mem, "n": mem}, "controllers": {"a": {"memories": ["m"]}, "b": {"memories": ["n"]}}, **top}
+    if clocks is not None:
+        data["clocks"] = clocks
+    if clock is not None:
+        data["controllers"]["b"]["clock"] = clock
+    return data
+
+
+def test_a_controller_names_its_clock(tmp_path):
+    spec = spec_from_data(_clocked({"cpu_clk": {"period_ns": 2}}), base=tmp_path)
+    assert spec.clocks == {"clk": None, "cpu_clk": 2.0}  # clk first, in use without a period
+    assert [b.clock for b in controller_builds(spec)] == ["clk", "cpu_clk"]
+    assert all("clock" not in b.config for b in controller_builds(spec))
+    spec = spec_from_data(_clocked({"cpu_clk": {"period_ns": 2}, "clk": {"period_ns": 10}}), base=tmp_path)
+    assert list(spec.clocks.items()) == [("clk", 10.0), ("cpu_clk", 2.0)]
+    assert spec_from_data(_clocked(None, None), base=tmp_path).clocks is None
+    assert spec_from_data(_clocked(None, "clk"), base=tmp_path).clocks is None
+
+
+@pytest.mark.parametrize("data, message", [
+    (_clocked(None), "no clock 'cpu_clk'.*add it to the spec"),
+    (_clocked({"cpu_clock": {"period_ns": 2}}), "did you mean 'cpu_clock'"),
+    (_clocked({"cpu_clk": {"period_ns": 2}, "io_clk": {"period_ns": 2}}), "clocks.io_clk: nothing runs on it"),
+    (_clocked({"cpu_clk": {}}), "period_ns must be"),
+    (_clocked({"cpu_clk": {"period_ns": 0}}), "period_ns must be"),
+    (_clocked({"cpu_clk": {"period_ns": float("inf")}}), "period_ns must be"),
+    (_clocked({"cpu_clk": {"period_ns": True}}), "period_ns must be"),
+    (_clocked({"cpu_clk": {"period": 2}}), "unknown key 'period'"),
+    (_clocked({"cpu_clk": 2}), "clocks.cpu_clk must be a mapping"),
+    (_clocked({"tck": {"period_ns": 2}}, "tck"), "another pin of the MBIST top"),
+    (_clocked({"rst_n": {"period_ns": 2}}, "rst_n"), "another pin of the MBIST top"),
+    (_clocked({"cpu_clk": {"period_ns": 2}}, "cpu clk"), "clock"),
+    (_clocked({"cpu_clk": {"period_ns": 2}}, power_on=True), "power_on: counts clk cycles.*give clk's period too"),
+])
+def test_a_wrong_clock_is_refused(tmp_path, data, message):
+    with pytest.raises(SpecError, match=message):
+        spec_from_data(data, base=tmp_path)
+
+
+def test_the_blocks_on_clk_keep_it_in_use(tmp_path):
+    data = _clocked({"cpu_clk": {"period_ns": 2}}, apb=True)
+    data["controllers"]["a"]["clock"] = "cpu_clk"
+    assert spec_from_data(data, base=tmp_path).clocks == {"clk": None, "cpu_clk": 2.0}
+    data.pop("apb")
+    assert spec_from_data(data, base=tmp_path).clocks == {"cpu_clk": 2.0}
+
+
+def test_the_repair_store_needs_its_controllers_on_clk(tmp_path):
+    data = _clocked({"cpu_clk": {"period_ns": 2}}, repair_store=True)
+    repair = {"num_spare_rows": 1, "onchip_selfrepair": True}
+    data["controllers"]["a"]["repair"] = dict(repair)
+    assert spec_from_data(data, base=tmp_path).controllers["b"].clock == "cpu_clk"  # it has nothing to store
+    data["controllers"]["b"]["repair"] = dict(repair)
+    with pytest.raises(SpecError, match="controllers.b.clock: repair_store: .* only with self-repair controllers on clk"):
+        spec_from_data(data, base=tmp_path)

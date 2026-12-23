@@ -80,6 +80,14 @@ self-repair with a margin. A controller that has not finished by then is
 reported as failed and the next group starts, so `post_done` always rises as
 long as `clk` runs.
 
+A controller on another clock ([`clocks:`](spec-flow.md)) has its limit converted
+to `clk` cycles with the two periods, so the periods in the spec must be right: a
+`clk` faster, or a controller clock slower, than written there can end a good
+run too early. If the controller's clock stops, it is reported as failed.
+Around each group the block then also waits until such a controller has seen its
+start low, and has let go of its memory, so the memories are free when `post_done`
+rises.
+
 `report.txt` gives the most cycles the whole self-test can take:
 
 ```text

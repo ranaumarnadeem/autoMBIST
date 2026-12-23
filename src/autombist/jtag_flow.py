@@ -21,6 +21,8 @@ import hashlib
 import json
 import math
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,12 @@ class JtagSettings:
     @property
     def top(self) -> str:
         return self.design_top or str(self.build["name"])
+
+    @property
+    def clocks(self) -> dict[str, float | None] | None:
+        """The build's functional clocks and their periods, None when there is only ``clk``."""
+        recorded = self.build.get("clocks")
+        return {name: c["period_ns"] for name, c in recorded.items()} if recorded else None
 
     def controller(self, name: str) -> dict[str, Any]:
         return next(c for c in self.build["controllers"] if c["name"] == name)
@@ -198,6 +206,9 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
             raise JtagFlowError(f"{where}: {key} must be a positive {'integer' if kind is int else 'finite number'}"
                                 + (", or off for no IDCODE register" if key == "idcode" else ""))
         setattr(settings, key, value)
+    if settings.clk_period_ns is not None and settings.clocks and "clk" not in settings.clocks:
+        raise JtagFlowError(f"{where}: clk_period_ns: this MBIST top has no clk, only {', '.join(settings.clocks)}; "
+                            "their periods are in mbist.yml's clocks:")
     return settings
 
 
@@ -233,6 +244,25 @@ def _sources(settings: JtagSettings) -> list[Path]:
     return [*seen.values(), *extra, settings.out / settings.build["top"]]
 
 
+def _one_name_each(sources: list[Path], tmp: Path) -> list[Path]:
+    """``sources`` with no file name twice, as warptap needs: a later file with a
+    name already taken (two controllers on one memory model both have an
+    ``<memory>_mbist.v``) is copied into ``tmp`` as ``<stem>_2.v``, and so on."""
+    names = {p.name for p in sources}
+    used: set[str] = set()
+    unique = []
+    for path in sources:
+        if path.name in used:
+            n = 2
+            while (name := f"{path.stem}_{n}{path.suffix}") in names:
+                n += 1
+            names.add(name)
+            path = Path(shutil.copyfile(path, tmp / name))
+        used.add(path.name)
+        unique.append(path)
+    return unique
+
+
 @dataclass
 class Inserted:
     settings: JtagSettings
@@ -250,6 +280,11 @@ class Inserted:
 
 
 def insert(settings: JtagSettings) -> Inserted:
+    with tempfile.TemporaryDirectory(prefix="autombist-jtag-") as tmp:
+        return _insert(settings, _one_name_each(_sources(settings), Path(tmp)))
+
+
+def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     from autombist.testaccess import (
         DEFAULT_TCK_MAX_FREQ_HZ,
         controller_ports,
@@ -268,26 +303,28 @@ def insert(settings: JtagSettings) -> Inserted:
         branches.append((branch, ports))
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     if settings.access == "jtag":
-        return _insert_plain_jtag(settings, branches, tck_hz)
+        return _insert_plain_jtag(settings, sources, branches, tck_hz)
     verilog, graph, root = insert_test_access_network(
-        _sources(settings), settings.top, branches, idcode_value=settings.idcode,
+        sources, settings.top, branches, idcode_value=settings.idcode,
         access_instruction=settings.access_instruction, has_idcode=settings.has_idcode,
     )
     description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=settings.idcode,
                                            access_instruction=settings.access_instruction,
-                                           has_idcode=settings.has_idcode)
+                                           has_idcode=settings.has_idcode,
+                                           clocks=tuple(settings.clocks or ("clk",)))
     tap = tap_facts(idcode_value=settings.idcode, description=description,
                     access_instruction=settings.access_instruction, has_idcode=settings.has_idcode)
     tap["access"] = "ijtag"
     return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
 
 
-def _insert_plain_jtag(settings: JtagSettings, branches: list[tuple[str, list[Any]]], tck_hz: float) -> Inserted:
+def _insert_plain_jtag(settings: JtagSettings, sources: list[Path], branches: list[tuple[str, list[Any]]],
+                       tck_hz: float) -> Inserted:
     """access: jtag: one data register per branch, each behind its own instruction."""
     from autombist.testaccess import describe_tdr_tap, insert_tdr_network_access
 
     verilog, access = insert_tdr_network_access(
-        _sources(settings), settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
+        sources, settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
     )
     bsdl, entity = describe_tdr_tap(access, settings.top, tck_max_freq_hz=tck_hz)
     tap = {
@@ -324,9 +361,10 @@ def _runs_for(settings: JtagSettings, runs: list[TestRun]) -> list[list[Any]]:
     for run in runs:
         snapshot = settings.snapshot(run.controller)
         built_in = settings.controller(run.controller)["test"]
+        clock = settings.controller(run.controller).get("clock", "clk")
         same = run.test in ("default", built_in) and run.background == 0 and not run.pause_cycles
         if same:
-            entry = ControllerRun(f"{run.controller}_", cycle_bound(bist_cycles(snapshot)))
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(bist_cycles(snapshot)), clock=clock)
         elif not snapshot.get("programmable_rtl"):
             raise JtagFlowError(
                 f"{run.controller} is not programmable: it runs only {built_in}. Make it programmable in "
@@ -338,7 +376,7 @@ def _runs_for(settings: JtagSettings, runs: list[TestRun]) -> list[list[Any]]:
                 load, cycles = program_load(snapshot, program, run.background, run.pause_cycles)
             except ProgramLoadError as exc:
                 raise JtagFlowError(f"{run.controller}: {exc}") from None
-            entry = ControllerRun(f"{run.controller}_", cycle_bound(cycles), load)
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(cycles), load, clock)
         groups.setdefault(run.schedule, []).append(entry)
     return [groups[k] for k in sorted(groups)]
 
@@ -367,6 +405,15 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     top = settings.top
     steps = schedule_steps(_runs_for(settings, runs))
+    # The STIL's and the testbench's period of clk when nothing gives one.
+    clocks = stil_clocks = None
+    if settings.clocks:
+        clocks = tuple((c, p or 10.0) for c, p in settings.clocks.items())
+        stil_clocks = tuple(
+            (c, (settings.clk_period_ns if c == "clk" else None) or p or DEFAULT_STIL_CLK_PERIOD_NS)
+            for c, p in settings.clocks.items())
+    stil = StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS,
+                      clocks=stil_clocks or ())
     if inserted.tdr is not None:
         from autombist.testaccess import fresh_tdr_access
 
@@ -374,7 +421,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
             out, top=top, graph=None, root=None, wrapped_verilog=inserted.verilog,
             wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
             icl_file=None, access=None, bsdl_file=f"{top}_test_access.bsd",
-            stil=StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS),
+            stil=stil, clocks=clocks,
             steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
             tdr=fresh_tdr_access(inserted.tdr), register_of=inserted.register_of(),
         )
@@ -383,7 +430,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
         wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
         icl_file=f"{top}_test_access.icl", access=network_access(settings.access_instruction),
         bsdl_file=f"{top}_test_access.bsd",
-        stil=StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS),
+        stil=stil, clocks=clocks,
         steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
     )
 
@@ -565,7 +612,7 @@ def _write_apb_programs(settings: JtagSettings, runs: list[TestRun], out: Path, 
     if not loads:
         header.unlink(missing_ok=True)
         return None
-    header.write_text(render_loads(name, loads, test_file), encoding="utf-8")
+    header.write_text(render_loads(name, loads, test_file, bool(set(settings.clocks or {}) - {"clk"})), encoding="utf-8")
     return header
 
 

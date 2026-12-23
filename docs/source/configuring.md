@@ -382,6 +382,8 @@ the same `rst_n`.
 - Hold `rst_n` low over at least one rising edge of `clk`. The testbenches,
   the STIL and the JTAG testbench that autoMBIST writes already do.
 - A pulse on `rst_n` between two clock edges does nothing.
+- A controller on a clock of its own (`clocks:`, {doc}`spec-flow`)
+  needs three edges of that clock with `rst_n` low, because `rst_n` goes through two flops first.
 - The APB block (`apb:`) resets synchronously with either setting. The JTAG
   logic `add_jtag` inserts resets asynchronously with either.
 

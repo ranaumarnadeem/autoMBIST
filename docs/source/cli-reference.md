@@ -386,8 +386,8 @@ controller in exactly one branch), and optionally `access` (`ijtag`, the
 default, or `jtag`: plain JTAG, one instruction and data register per branch,
 no ICL or PDL; see [test access](test-access.md#plain-jtag-for-small-chips)),
 `idcode` (a 32-bit value, or `off` for no IDCODE register),
-`tck_max_freq_mhz` (default 10), `clk_period_ns` (the STIL's clock period,
-default 100) and `access_instruction` (`ijtag-access` or `extest`; `access:
+`tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL,
+default 100, or the one in the spec's `clocks:`) and `access_instruction` (`ijtag-access` or `extest`; `access:
 ijtag` only).
 
 To insert into your own design instead of the generated MBIST top, for
