@@ -221,6 +221,16 @@ python -m sphinx -b html -W --keep-going docs/source docs/_build/html
 
 ## Releasing
 
+### Version numbers
+
+- **The last number** (0.9.1, 0.9.2) goes up for fixes, small features and
+  limits removed from something already released. 0.9.10 comes after 0.9.9.
+- **The middle number** goes up only for a very big new feature.
+- A release that needs a change on the user's side, such as a renamed port or
+  key, says so at the top of its changelog section, whatever its number.
+
+### Steps
+
 1. Set the version in all five places:
    - `pyproject.toml` (`version`)
    - `src/autombist/__init__.py` (`__version__`)

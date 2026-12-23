@@ -10,6 +10,10 @@ behind `dev`. This release merges `dev` into `main` and formally tags
 `0.1.0` as the first Nix-era release — see "Legacy releases" below for
 everything that predates the migration.
 
+From 0.9.0 on, fixes, small features and lifted limits raise the last number
+(0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
+An entry that needs a change on your side says so at its top, whatever its number.
+
 ## [Unreleased]
 
 ### Added
