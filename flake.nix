@@ -3,9 +3,7 @@
 
   inputs = {
     # Pin to a channel that ships the tool versions autombist actually needs:
-    #   iverilog 13.0   (the march-1r1w/march-2rw RTL passes unpacked arrays
-    #                    through module ports -- a feature only in iverilog 13.x;
-    #                    the 12.0 release the CI runners' apt ships cannot compile it)
+    #   iverilog 13.0
     #   verilator 5.048 (>= 5.020 for --binary/--timing + queues/foreach/final;
     #                    STRUCTSEL-safe)
     #   yosys 0.62
@@ -19,7 +17,8 @@
     # flake output: pinned to a release tag (0.0.9; plain JTAG and `idcode: off` need
     # it, IJTAG needs 0.0.7 or later), and flake.lock fixes the exact commit, so the
     # devShell (and so CI) runs the add_jtag, BSDL and IDCODE code instead of skipping
-    # it. Move it with `nix flake lock --update-input warptap`.
+    # it. Move it by changing the tag here and `warptapPkg`'s version, then
+    # `nix flake update warptap`.
     warptap = {
       url = "github:ranaumarnadeem/warptap/v0.0.9";
       flake = false;

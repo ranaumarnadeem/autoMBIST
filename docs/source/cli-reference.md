@@ -124,9 +124,9 @@ autombist simulate [OPTIONS]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out PATH` | `out` | A controller's directory, `<out>/controllers/<controller>` (or `<out>/faults/<controller>` for a `--test` build), or the module directory inside it |
+| `--out PATH` | `out` | A controller's directory, `<out>/controllers/<controller>` (or `<out>/faults/<controller>` for a `--test` build), or the module directory inside it. After `generate`, always give it: the default `out` is not a controller's directory |
 | `--verbose` | off | Print the full simulator output |
-| `--min-coverage FLOAT` | none | Exit 1 if array fault coverage is below this percent |
+| `--min-coverage FLOAT` | none | Exit 1 if array fault coverage is below this percent. For a `--test` build: a clean build reports no coverage and exits 1 |
 | `--json` | off | Print the report as one JSON document on stdout; status and `--verbose` output go to stderr |
 | `--model PATH` | `./<memory_name>.v` if present, else `tb/<memory_name>_model.v` | The memory's simulation model; repeat for a model in several files |
 
@@ -194,13 +194,13 @@ autombist grade-controller [OPTIONS]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out PATH` | `out` | A generated module directory, or a parent holding exactly one |
+| `--out PATH` | `out` | A controller's directory, as for [`simulate`](#simulate). After `generate`, always give it |
 | `--faultflow-repo PATH` | `$FAULTFLOW_HOME` | FaultFlow checkout |
 | `--cell-lib TEXT` | `sky130` | `sky130` or `osu035` |
 | `--scan-chains INTEGER` | `1` | Number of scan chains |
 | `--threshold FLOAT` | `90.0` | Target coverage percent for ATPG |
 | `--max-rounds INTEGER` | `20` | Maximum progressive ATPG rounds |
-| `--run` / `--no-run` | `--run` | Run the bundle (needs Yosys and FaultFlow); `--no-run` only writes it |
+| `--run` / `--no-run` | `--run` | Run the bundle (needs Yosys and FaultFlow); `--no-run` only writes it. Both need the FaultFlow checkout |
 
 Writes a re-runnable bundle to `<module>/faultflow/` (`manifest.json`,
 `options.ofs`, `run_faultflow.sh`). FaultFlow synthesizes each test instrument
@@ -211,8 +211,8 @@ against coverage. The result is merged into `reports/latest.json` as
 clean wrapper, regenerated into `faultflow/clean/`. Linux or WSL only.
 
 ```bash
-autombist grade-controller --out out --faultflow-repo ~/faultflow
-autombist grade-controller --out out --no-run
+autombist grade-controller --out out/controllers/mbist1 --faultflow-repo ~/faultflow
+autombist grade-controller --out out/controllers/mbist1 --faultflow-repo ~/faultflow --no-run
 ```
 
 ## yield-sim
@@ -369,7 +369,7 @@ Insert an IEEE 1149.1 TAP and IEEE 1687 network into the MBIST top that
 `--out`: the inserted netlist, ICL, BSDL, the run procedure as PDL, its
 vectors, a self-checking JTAG testbench with `run_tb_jtag.sh`, and STIL. Also
 writes `chip.json`, the record of what was built (keep it with the tape-out
-data), and, next to `jtag.yml`, a `test.yml` that `patterns` reads. An
+data), and, next to `build.json`, a `test.yml` that `patterns` reads. An
 existing `test.yml` is never overwritten.
 
 ```bash
@@ -378,7 +378,7 @@ autombist add_jtag JTAG_YML [--out PATH]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out PATH` | `jtag/` next to `jtag.yml` | Output directory |
+| `--out PATH` | `jtag/` next to `build.json` | Output directory |
 
 `jtag.yml` keys: `build` (the `build.json` it was written for), `network`
 (a list of `branch:` entries, each with an optional `controllers:` list; every
@@ -387,14 +387,15 @@ default, or `jtag`: plain JTAG, one instruction and data register per branch,
 no ICL or PDL; see [test access](test-access.md#plain-jtag-for-small-chips)),
 `idcode` (a 32-bit value, or `off` for no IDCODE register),
 `tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL,
-default 100, or the one in the spec's `clocks:`) and `access_instruction` (`ijtag-access` or `extest`; `access:
-ijtag` only).
+default 100, or the one in the spec's `clocks:`) and `access_instruction`
+(`ijtag-access` or `extest`; `access: ijtag` only).
 
 To insert into your own design instead of the generated MBIST top, for
 example your chip top or a synthesized netlist, give `top` (its module name)
 and `sources` (every file it needs, including the memories' blackbox stubs
-from `controllers/`). That top must have the MBIST top's test pins as ports,
-with the same names (`mbist1_bist_start`, ...).
+from `controllers/`). That top must have these ports, with the MBIST top's names:
+the test pins (`mbist1_bist_start`, ...), `clk`, `rst_n` and each clock from
+`clocks:`. See [test access](test-access.md#the-network) for a synthesized netlist.
 
 ```bash
 autombist generate mbist.yml
@@ -412,8 +413,11 @@ any other controller runs only its built-in test (`default`).
 
 `patterns` rebuilds the JTAG network from the saved build and refuses if the
 netlist, ICL or BSDL differ from what `chip.json` recorded. It then writes the
-PDL, vectors, JTAG testbench and STIL. With an APB block on the chip, it also
-writes the C header `<name>_programs.h` for the CPU ({doc}`apb-access`).
+PDL, vectors, JTAG testbench and STIL.
+
+When a programmable controller loads a test, a `background` or `pause_cycles` on a chip
+with an APB block, it also writes the C header `<name>_programs.h` for the CPU
+({doc}`apb-access`). Otherwise it deletes one left by an earlier run.
 The hardware never changes.
 
 ```bash
@@ -527,8 +531,8 @@ autombist harden --config flow/newalgo/harden_mp_col.yml --run
 
 ## fix-lef-units
 
-Set an OpenRAM LEF's `DATABASE MICRONS` to 1000, the sky130A grid. The GDS is
-not changed. See {doc}`librelane`.
+Set an OpenRAM LEF's `DATABASE MICRONS` to 1000, the sky130A grid, and round
+coordinates finer than that grid to it. The GDS is not changed. See {doc}`librelane`.
 
 ```bash
 autombist fix-lef-units LEF [OPTIONS]
@@ -582,9 +586,10 @@ autombist doctor
 
 Start the Tcl shell. Twelve commands are registered: `generate`, `simulate`,
 `run`, `add_jtag`, `patterns`, `test`, `harden`, `fix_lef_units`,
-`macro_signoff`, `grade_controller`, `ram_synth` and `doctor` — same options and defaults as
-the CLI commands, written `-flag value`, except `--json`: a shell command
-returns its result as a Tcl value. A command's file argument comes first
+`macro_signoff`, `grade_controller`, `ram_synth` and `doctor`. They take the CLI
+commands' long options, written `-flag value`, with the same defaults. There are no
+short forms, `-model` and `-controller` can be given once, and there is no `-json`: a
+command returns its result as a Tcl value. A command's file argument comes first
 (`generate mbist.yml -out out`). `help` lists the commands.
 
 ```bash
@@ -602,9 +607,13 @@ Windows paths with braces, `{C:\Users\me\mbist.yml}`, since double quotes
 apply backslash substitution.
 
 ```tcl
-set cov [simulate -out out]
+generate mbist.yml -test
+set cov [simulate -out out/faults/mbist1]
 if {$cov < 90} { error "coverage too low" }
 ```
+
+Only a `-test` build reports coverage. For a clean build `simulate` returns an empty
+string.
 
 ```bash
 autombist shell --file session.tcl

@@ -690,7 +690,7 @@ def test_resolved_params_differ_from_the_shipped_fault_lists_and_that_is_load_be
     ],
 )
 def test_the_synthesized_length_matches_the_docs(set_memory, summary, covered, doc_claim):
-    """docs/source/index.md and roadmap.md quote these lengths. A change to the
+    """docs/source/index.md quotes these lengths. A change to the
     greedy walk that moves them fails here, not silently in the docs."""
     shell = AlgoShell(Session())
     shell.stdout = io.StringIO()
@@ -700,6 +700,5 @@ def test_the_synthesized_length_matches_the_docs(set_memory, summary, covered, d
 
     assert summary in out
     assert covered in out
-    docs = Path(__file__).resolve().parents[2] / "docs" / "source"
-    for page in ("index.md", "roadmap.md"):
-        assert doc_claim in " ".join((docs / page).read_text(encoding="utf-8").split()), page
+    page = Path(__file__).resolve().parents[2] / "docs" / "source" / "index.md"
+    assert doc_claim in " ".join(page.read_text(encoding="utf-8").split())

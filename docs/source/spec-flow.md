@@ -1,8 +1,8 @@
 # The spec flow
 
-One file describes every memory and controller of a design. Four commands
-take it from your memory models to tester patterns, and a fifth makes new
-patterns after tape-out without touching the hardware:
+One file, `mbist.yml`, describes every memory and controller of a design. Four
+commands take it from your memory models to tester patterns. Run the last one again
+after tape-out to make new patterns for the same chip:
 
 ```bash
 autombist init --memory macros/sky130_sram_32b256w.v --memory macros/rf_2p.v
@@ -41,7 +41,9 @@ controllers:
     memories: [fb0]
 ```
 
-**Memories.** Each memory points to its Verilog model. autoMBIST reads the
+### Memories
+
+Each memory points to its Verilog model. autoMBIST reads the
 model with yosys and finds the pins by name: `clk0`, `csb0`, `web0`, `addr0`,
 `din0`, `dout0`, `spare_wen0`, and the same with `1` for a second port. An
 OpenRAM model's header gives the memory's size even when its pins are wider
@@ -56,7 +58,9 @@ for spare rows. Anything written next to `model:` wins over the model:
 | `addr_width`, `data_width` | Test fewer words or bits than the model has; the model is then resized through its parameters |
 | `read_latency` | The memory's read latency is not 1 |
 
-**Controllers.** Each controller lists the memories it tests. Several memories
+### Controllers
+
+Each controller lists the memories it tests. Several memories
 on one controller are tested one after another, and must be the same type
 (see {doc}`shared-bus`). Leave `controllers:` out and every memory gets a
 controller of its own.
@@ -66,9 +70,27 @@ controller of its own.
 | `memories` | The memories it tests |
 | `test` | The built-in test: `march-c` (default for one read/write port), `march-ss`, `march-1r1w`, `march-2rw`, ... |
 | `programmable` | Load other tests after tape-out ({doc}`programmable`). `fits:` lists the tests it must hold, and the controller is sized to the largest. `true` means sized to its own test only |
-| `repair` | Spare rows and columns, and on-chip repair: the keys in {doc}`configuration`. For repair driven by a tester, the repair pins are worked out for you |
+| `repair` | Spare rows and columns, and on-chip repair ({doc}`redundancy`). For repair driven by a tester, the repair pins are worked out for you |
+| `data_backgrounds` | Repeat the test with several data words, to find shorts between the bits of a word ({doc}`configuring`) |
+| `fail_ports` | Pins that show each failing read's address and wrong bits ({doc}`configuring`) |
+| `in_field` | A second test that keeps the memory's contents, for use while the chip runs. One controller per design ({doc}`in-field`) |
+| `clock` | The clock it runs on, if not `clk` ([Clocks](#clocks)) |
 
-**Clocks.** Everything runs on one clock, `clk`, unless you give a controller
+### Keys for the whole top
+
+| Key | Meaning |
+|---|---|
+| `reset` | `async` (default) or `sync`: how the flops reset on `rst_n` ({doc}`configuring`) |
+| `clocks` | Clocks other than `clk` ([Clocks](#clocks)) |
+| `apb` | An APB register block, so the chip's CPU can run the tests ({doc}`apb-access`) |
+| `power_on` | Run every controller by itself after reset ({doc}`power-on`) |
+| `repair_store` | Keep the on-chip repair through a reset ({doc}`repair-store`) |
+
+Every key, with its type, default and rule, is in {doc}`configuration`.
+
+### Clocks
+
+Everything runs on one clock, `clk`, unless you give a controller
 another one:
 
 ```yaml
@@ -102,6 +124,8 @@ controllers:
   `clocks:` too: the block counts its time limits in `clk` cycles.
 - `repair_store:` needs every controller with self-repair on `clk`.
 
+### Errors and starter file
+
 Mistakes are refused with the key to write, for example
 `memories.ram0: the write-enable pin we0 doesn't say whether it is active-low;
 add we_active_low: true or false`.
@@ -119,11 +143,11 @@ autombist generate mbist.yml [--out out]
 It builds each controller under `out/controllers/<controller>/` (see
 {doc}`reports`), then writes:
 
-- **`out/<name>.v`, the MBIST top.** One instance of each controller. `clk`
-  and `rst_n` are shared, and `clocks:` adds an input per clock. Each controller's test pins are named
+- **`out/<name>.v`, the MBIST top.** This is the block your chip instantiates.
+  It holds one instance of each controller. `clk` and `rst_n` are shared, and
+  `clocks:` adds an input per clock. Each controller's test pins are named
   `<controller>_<pin>` (`mbist1_bist_start`, `mbist1_bist_done`) and each
-  memory's functional pins `<memory>_<pin>` (`ram0_addr`). This is the block
-  your SoC instantiates.
+  memory's functional pins `<memory>_<pin>` (`ram0_addr`).
 - **`out/report.txt`.** Which memory each controller tests and with which
   test. For a programmable controller, its area next to the same controller
   fixed, so you see what flexibility costs before tape-out:
@@ -219,8 +243,9 @@ autombist patterns out/test.yml
 `patterns` rebuilds the JTAG network from the saved build and compares it with
 `chip.json`. If the netlist, ICL or BSDL differ, it stops: patterns are only
 made for the chip that was recorded. It then writes the PDL, vectors, STIL and
-JTAG testbench into `out/patterns/test/`. With an APB block on the chip, it also
-writes the C header `<name>_programs.h` for the CPU ({doc}`apb-access`).
+JTAG testbench into `out/patterns/test/`. On a chip
+with an APB block, it also writes the C header `<name>_programs.h` when a controller
+loads a test ({doc}`apb-access`).
 It refuses a test the chip can't run: a controller that isn't programmable, or
 a program with more elements or ops than the controller holds.
 

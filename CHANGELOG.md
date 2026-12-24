@@ -2,17 +2,28 @@
 
 All notable changes to autoMBIST are documented here, in roughly [Keep a
 Changelog](https://keepachangelog.com/) style, grouped by theme rather than
-by individual commit (there are 200+ of those).
-
-**A note on versioning:** `0.1.0` was set in `pyproject.toml` during the
-PyPI-to-Nix migration but sat untagged for some time while `main` fell
-behind `dev`. This release merges `dev` into `main` and formally tags
-`0.1.0` as the first Nix-era release — see "Legacy releases" below for
-everything that predates the migration.
+by individual commit.
 
 From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
+
+## [Unreleased]
+
+### Changed
+
+- The documentation was checked against the code and rewritten where it was wrong,
+  repeated or hard to follow. The README is shorter, and `TODO.md` is gone: open work
+  is in the roadmap.
+
+### Fixed
+
+- `simulate` and `run` finish on a controller with several memories and on-chip repair.
+  They used to wait forever, because the simulation left `self_repair_start` undriven.
+  The hardware was not affected.
+- The Tcl shell's `help` lists `add_jtag` and `patterns`.
+- The examples in `simulate --help` and `grade-controller --help` use the directories
+  `generate` writes.
 
 ## [0.9.1] - 2026-12-23
 

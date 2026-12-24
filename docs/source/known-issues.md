@@ -7,9 +7,9 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 
 ## Toolchain
 
-- **Icarus Verilog 13 is required for the two-port controllers.** The dev
-  shell pins 13.0. The `march-1r1w` and `march-2rw` RTL does not compile with
-  Icarus 12.0, the release Ubuntu's `apt` installs.
+- **Icarus Verilog 13.0 is the tested version.** The dev shell pins it. On 12.0,
+  which Ubuntu's `apt` installs, the generated testbenches of one-port and
+  two-port controllers pass, but the test suite does not run there.
 - **Verilator 5.020 or later** is needed by the algo engine (`--binary`,
   `--timing`, queues, `foreach`, `final`). The dev shell pins 5.048. Icarus
   cannot run the algo engine.
@@ -33,10 +33,10 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 - **External tools by command:** `generate` needs Yosys; `simulate` and `run`
   need make, Icarus and cocotb; `test` needs Verilator; `grade-controller`
   needs Yosys and a FaultFlow checkout (`FAULTFLOW_HOME`); `add_jtag` and
-  `patterns` need warptap 0.0.7 or later, Yosys and Icarus; `harden --run`
-  needs Nix; `macro-signoff`
-  needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks all
-  of them.
+  `patterns` need warptap 0.0.7 or later (0.0.9 for `access: jtag` and
+  `idcode: off`), Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
+  needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks the
+  tools, not the PDK.
 - **Paths with whitespace:** `simulate` refuses a memory model or output
   directory whose path contains whitespace, because make splits source lists
   on it.
@@ -53,6 +53,13 @@ These combinations are refused by `generate` with a message naming them:
 - `onchip_analyzer: deferred` without `onchip_col_repair`.
 - `num_spare_rows * words_per_row` greater than `2**addr_width`.
 - `--fault-type port-coupling` on a controller whose test is not `march-1r1w`.
+- `in_field` on more than one controller, on a controller with several memories,
+  or on a two-port memory.
+- `data_backgrounds` on a programmable controller, which takes its background
+  with each test.
+- `repair_store` with a self-repair controller on another clock than `clk`.
+- `power_on` with a controller on another clock, when `clocks:` doesn't give
+  `clk`'s period.
 
 Other limits of the generated RTL:
 
@@ -66,8 +73,8 @@ Other limits of the generated RTL:
   a chip that is not repaired, since the verify pass re-runs the BIST. The
   deferred analyzer (`onchip_analyzer: deferred`) repairs most of the maps
   the greedy one gives up on. See {doc}`redundancy`.
-- Repair persistence is register-level: the wrapper loads a saved signature,
-  but the fuse or NVM that stores it is outside autoMBIST.
+- The memory that keeps a repair through power-off is yours. `repair_store:` writes
+  the block that loads and saves it ({doc}`repair-store`).
 - In the generated two-port `tb/` memory model, a spare lane reads X when the
   other port writes that row's spare cell in the same cycle.
 
@@ -77,22 +84,20 @@ Other limits of the generated RTL:
   checked against the grammar and published examples only.
 - The BSDL describes a TAP with no boundary register. `IJTAG_ACCESS` has no
   `REGISTER_ACCESS` entry, so UrJTAG drops that instruction; the network is
-  reached through the ICL and PDL. With `--access-instruction extest`,
+  reached through the ICL and PDL. With `access_instruction: extest` in `jtag.yml`,
   EXTEST, SAMPLE and PRELOAD default to an undeclared boundary register.
 - `add_jtag` does not insert a boundary-scan register.
 - The STIL pattern is replayed against the wrapped RTL in simulation. It has
   not been run on a tester.
-- The status synchronizers (`capture_sync`) are checked structurally;
-  metastability cannot be shown in RTL simulation.
 - `grade-controller` grades the MBIST collar, not the JTAG-wrapped netlist.
 
 Details are in {doc}`test-access`.
 
 ## Several clocks
 
-- RTL simulation can't show metastability. The tests run the synchronizers of
-  `clocks:` at unrelated periods and with results that arrive a cycle late; they
-  do not prove the crossings. Run your own clock-domain check on the MBIST top.
+- RTL simulation can't show metastability, in these synchronizers or in those on the
+  JTAG status reads. The tests run them at unrelated periods and with results that
+  arrive a cycle late; they do not prove the crossings. Run your own clock-domain check on the MBIST top.
 - No timing constraints are written. Treat the clocks as asynchronous to each
   other, and don't let synthesis or retiming change the flops of `<name>_sync`,
   `<name>_jtag_sync` and `<name>_reset_sync`. TCK is asynchronous to them too.
@@ -103,32 +108,19 @@ Details are in {doc}`test-access`.
 
 ## Physical design
 
-Physical design of the generated RTL belongs to the integrator's flow; these
-items concern the example hardening in this repository. See {doc}`librelane`.
+Physical design of the generated RTL belongs to your flow. These concern the examples
+in this repository and OpenRAM macros. {doc}`librelane` has the details.
 
-- **Macro-internal DRC is the macro owner's.** OpenRAM's bitcell and
-  periphery cells use sky130 layer/datatype pairs (such as `CFOMDROP`,
-  `CNTMADD`) that the Magic and KLayout decks report as unknown
-  ([librelane#519](https://github.com/librelane/librelane/issues/519)). When a
-  harden config declares `macros:`, `harden` sets `ERROR_ON_MAGIC_DRC` and
-  `ERROR_ON_KLAYOUT_DRC` to `false`, `MAGIC_DRC_USE_GDS` to `false` and
-  `RUN_KLAYOUT_XOR` to `false`, so these counts are reported and do not stop
-  the run. LVS and antenna checks still gate.
-- **`sky130_sram_8b1024w` fails OpenRAM's own DRC and LVS.** It is the only
-  example macro with 16 words per row; the errors are in OpenRAM's layout of
-  that shape. `sky130_sram_32b256w` and `sky130_sram_32b512w` pass, with the
-  vendored OpenRAM 1.2.50 and `scripts/openram-local.patch`.
+- **DRC errors inside OpenRAM macros** are reported and don't stop a `harden` run:
+  the checking decks don't know some layers OpenRAM's cells use. LVS and antenna
+  errors still stop it.
+- **`sky130_sram_8b1024w` fails OpenRAM's own DRC and LVS.** Use another shape for
+  silicon.
 - **OpenRAM exits 0 when its DRC or LVS fails.** `ram-synth` with
-  `run_drc_lvs: true` reads OpenRAM's log and fails on any DRC error or LVS
-  mismatch. `macro-signoff`'s raw-GDS check is indicative; use `ram-synth`
-  for a verdict.
-- **OpenRAM LEF units:** OpenRAM declares `DATABASE MICRONS 2000`, while
-  LibreLane's sky130A technology needs 1000; the coordinates are already on
-  the 1 nm grid. Run `autombist fix-lef-units` on each macro LEF before
-  hardening; `harden` does not do it.
-- `scripts/openram-local.patch` makes OpenRAM's timing characterization and
-  datasheet non-fatal, so a crash there cannot stop the GDS, LEF and Verilog
-  from being written.
+  `run_drc_lvs: true` reads OpenRAM's log and fails instead.
+- **OpenRAM's LEF may need `autombist fix-lef-units`** before hardening. `harden` does
+  not do it.
+- `macro-signoff` gives an indication only. Use `ram-synth` for a verdict.
 
 ## Repair yield
 
@@ -139,15 +131,10 @@ items concern the example hardening in this repository. See {doc}`librelane`.
 
 ## Tests
 
-- **A `defparam` override needs `EXTRA_TOPLEVELS`.** See the hardware Makefile
-  variables in {doc}`development`: without it the override is silently ignored
-  and every memory keeps the fixture's default defect.
 - **Shared fixtures couple unrelated tests.** `engine/faults.example.txt`,
   `BUILTIN_FAULT_TYPES` and the fault-primitive registry are read by many test
   files. A change to one can fail tests that a targeted run does not select;
   run the full software and integration suites before committing.
-- **A golden update run rewrites `tests/golden/tool_versions.yml`** to the one
-  version it ran on. Restore it with `git checkout` afterwards.
 - **The cocotb modules in `tests/hardware/` are not collected by pytest.**
   They run when an integration test drives the Makefile or a `run_*_tb.py`
   script; a cocotb test that no integration test drives is not run in CI.

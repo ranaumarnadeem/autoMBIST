@@ -56,7 +56,7 @@ tester-driven and on-chip repair, diagnosis, and `--test` fault injection.
 | `prog_en` | in | 1 | 0: run the built-in test. 1: run `prog_data` |
 | `prog_data` | in | program width | The encoded program (see [Encoding](#encoding)) |
 | `prog_background` | in | `data_width` | XORed into every written and expected word while `prog_en` is 1 |
-| `prog_pause_cycles` | in | `pause_bits` | Length of every pause, in clk cycles |
+| `prog_pause_cycles` | in | `pause_bits` | Length of every pause, in cycles of the controller's clock |
 | `bist_pausing` | out | 1 | High while the controller pauses |
 
 The controller has no program storage of its own. Hold all four inputs steady
@@ -70,7 +70,12 @@ from `prog_pause_cycles`; nothing on the chip changes it.
 ## Writing a program
 
 A program is a `.alg` file (see {doc}`algo-shell-guide`) with two additions.
-Every built-in algorithm name also works as a program.
+
+On a single-port memory these names also work as programs: `checkerboard`, `march-b`,
+`march-c`, `march-c-plus`, `march-raw1`, `march-ss`, `march-x`, `march-y` and
+`mats-plus`. `march-raw` does not. On a two-port memory the only name is the
+controller's own test, `march-1r1w` or `march-2rw`; for anything else, write a program
+file.
 
 ```text
 # Retention test on a column-muxed memory: a physical checkerboard,
@@ -149,9 +154,9 @@ autombist patterns out/test.yml
 
 | `test.yml` key | Meaning |
 |---|---|
-| `test` | `default` (the built-in test), a built-in name such as `march-ss`, or a program file, relative to `test.yml` |
+| `test` | `default` (the built-in test), a [program name](#writing-a-program) such as `march-ss`, or a program file, relative to `test.yml` |
 | `background` | The data background, a number such as `0x55`; default 0. One per program; a fixed controller can run several in one BIST ([Data backgrounds](configuring.md#data-backgrounds)) |
-| `pause_cycles` | The pause length in clk cycles; default the program's own `t<N>`, else 0 |
+| `pause_cycles` | The pause length in cycles of the controller's clock; default the program's own `t<N>`, else 0 |
 
 The `run_mbist` PDL, the vectors, the JTAG testbench and the STIL all write
 the program registers and set `prog_en` before starting the BIST, clear
@@ -203,7 +208,10 @@ stops at the last slot.
 
 A loaded program takes:
 
-- 2 clk cycles per op, plus `read_latency` per read, at every address;
+- on a single-port memory, 2 cycles of the controller's clock per op, plus
+  `read_latency` per read, at every address;
+- on a two-port memory, 2 cycles per element, plus `read_latency` if either port
+  reads, at every address;
 - 3 cycles per memory outside the address loop;
 - each pause's length;
 - on a two-port memory, 2 more cycles per element where port 0 reads while
@@ -217,7 +225,7 @@ with it.
 
 The programmable controller replaces the fixed table with field decoding, a
 pattern generator and a pause counter. Measured with Yosys generic cells
-(`synth`, no technology mapping) for a 1024 × 32 memory:
+(`synth`, not flattened, no technology mapping) for a 1024 × 32 memory:
 
 | Controller | Cells | Flip-flops |
 |---|---|---|
@@ -236,31 +244,11 @@ registers, one flip-flop per bit of `prog_data`, `prog_background` and
 small as the listed tests allow. `out/report.txt` gives the cell count of
 each programmable controller you generate.
 
-## Verification
-
-- `tests/integration/test_pmbist_rtl.py` runs each programmable controller
-  next to the fixed one. With `prog_en` low, it compares every memory access
-  and its clock cycle for all nine algorithms, at read latencies 0, 1 and 2.
-  With programs loaded, it compares the trace with the reference model in
-  `pmbist.py`, and it covers patterns, row-fast order, backgrounds and pauses.
-  Each check has a control that must fail:
-  - a retention fault is caught with a pause and missed without one;
-  - a coupling fault is caught by March C- and missed by MATS+ on the same
-    chip;
-  - each two-port mask is shown acting on a word the encoder refuses.
-- `tests/integration/test_pmbist_e2e.py` runs generate and the cocotb
-  simulation for every algorithm, fault injection, self-repair and shared bus.
-- `tests/integration/test_pmbist_jtag_e2e.py` loads a program through the TAP.
-  A run loop sized for March C- fails when March SS is loaded and passes when
-  nothing is loaded, which shows the load reaches the controller.
-
-None of this has run on silicon or on a tester.
-
 ## Limits
 
 - No per-op repeat count, nested loops, address windows, 2^i or
-  address-complement counting. These are on the roadmap; GALPAT-style tests
-  are left out because they measured no coverage gain here.
+  address-complement counting. These are on the roadmap.
+- Not run on silicon or on a tester.
 - One pause length per run.
 - One program per controller. On a shared bus every memory runs the same
   program.

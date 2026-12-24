@@ -1442,7 +1442,7 @@ def test_generate_defaults_the_spec_to_mbist_yml(shell: TclShell, tmp_path: Path
 
 def test_help_lists_the_commands(shell: TclShell) -> None:
     listing = shell.eval("help")
-    for name in ("generate", "simulate", "run", "test", "grade_controller", "help"):
+    for name in ("generate", "simulate", "run", "add_jtag", "patterns", "test", "grade_controller", "help"):
         assert f"  {name}" in listing
     assert "autombist grade-controller --help" in shell.eval("help grade_controller")
 

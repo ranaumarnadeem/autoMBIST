@@ -28,9 +28,9 @@ controllers:
 | `controllers` | mapping | one controller `mbist_<memory>` per memory | see [controllers](#controllers) |
 | `apb` | `true` or mapping | none | an APB register block in the MBIST top ({doc}`apb-access`). The mapping's one key, `base`, is a 32-bit address, a multiple of 4, that goes into the C header; `true` means base 0 |
 | `reset` | string | `async` | `async` or `sync`: how every controller's flops reset on `rst_n` ([Reset](configuring.md#reset)) |
-| `clocks` | mapping | none | clocks for controllers that are not on `clk`, each `{ period_ns: <number> }`; something must run on each. A name must not be another pin of the MBIST top. `clk` may be listed to give its period, and must be with `power_on` ({doc}`spec-flow`) |
+| `clocks` | mapping | none | clocks for controllers that are not on `clk`, each `{ period_ns: <number> }`, at least 0.002; something must run on each. A name must not be another pin of the MBIST top, `rst_n` or a JTAG pin (`tck`, `tms`, `tdi`, `tdo`, `trst_n`). `clk` may be listed to give its period, and must be with `power_on` ({doc}`spec-flow`) |
 | `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
-| `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
+| `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`, and every such controller on `clk`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
 
 Rules for the whole file:
 
@@ -59,9 +59,22 @@ Anything written next to `model:` wins over what the model says.
 | `memory_has_fixed_geometry` | boolean | `true` with a model, unless `addr_width` or `data_width` is written over it; `false` without a model | `true`: instantiate the memory without a parameter block | {doc}`configuring` |
 | `tie` | mapping | none | pin name to `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`. Every model pin with no MBIST role (a write mask) must be tied; only such pins can be | {doc}`spec-flow` |
 
-The model's pins are found by name: `clk0`, `csb0`, `web0` (or `we0`),
-`addr0`, `din0`, `dout0`, `spare_wen0`, and the same with `1` for a second
-port. An OpenRAM model's header gives the memory's logical size even when its
+The model's pins are found by name, in upper or lower case, with `0` or `1` at the end
+for the port. A pin without a number belongs to every port.
+
+| Role | Names |
+|---|---|
+| clock | `clk`, `clock`, `ck` |
+| chip select, active low | `csb`, `cs_n`, `csn`, `ceb`, `cen`, `cs_b` |
+| write enable, active low | `web`, `we_n`, `wen`, `web_n`, `we_b`, `wb` |
+| write enable, give `we_active_low` | `we`, `wr`, `wren`, `write_en` |
+| address | `addr`, `address`, `adr`, `a` |
+| write data | `din`, `di`, `d`, `wdata`, `data_in` |
+| read data | `dout`, `do`, `q`, `rdata`, `data_out` |
+| spare-column write enable | `spare_wen` |
+
+Power pins are ignored. An active-high chip select (`cs`, `ce`, `me`, `en`) is refused:
+the wrapper drives an active-low one. An OpenRAM model's header gives the memory's logical size even when its
 pins are wider for spare rows and columns.
 
 ## ports
@@ -121,7 +134,7 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `programmable` | boolean or mapping | none | see [programmable](#programmable) | {doc}`programmable` |
 | `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
 | `data_backgrounds` | `auto` or list | none (solid words) | the whole test runs once per word. `auto` derives the words from `data_width`; a list has at least one non-negative number, each within `data_width` bits and none twice. Refused with `programmable` | [Data backgrounds](configuring.md#data-backgrounds) |
-| `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds | [Failing reads](configuring.md#failing-reads-on-the-ports) |
+| `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds. With several memories, `bist_fail_valid_<memory>` for each | [Failing reads](configuring.md#failing-reads-on-the-ports) |
 | `in_field` | boolean | `false` | adds a March SS test that keeps the memory's contents, on the `field_*` pins. One memory with one read/write port, and one such controller per design | {doc}`in-field` |
 | `clock` | string | `clk` | the clock the controller and its memories run on, a key of `clocks` | {doc}`spec-flow` |
 
@@ -132,7 +145,7 @@ memory) or `u_mem_<memory>` (several).
 
 | Key | Type | Default | Rule | Guide section |
 |---|---|---|---|---|
-| `num_spare_rows` | integer | `0` | at least 1 when the block is present | [The redundancy block](redundancy.md#the-redundancy-block) |
+| `num_spare_rows` | integer | required | at least 1; spare columns alone are not supported | [The redundancy block](redundancy.md#the-redundancy-block) |
 | `num_spare_cols` | integer | `0` | 0 to `data_width` | [Tester-driven column repair](redundancy.md#tester-driven-column-repair) |
 | `words_per_row` | integer | `1` | a power of two; `num_spare_rows * words_per_row` at most `2**addr_width` | [Column-muxed memories](redundancy.md#column-muxed-memories-words_per_row) |
 | `onchip_selfrepair` | boolean | `false` | without it, the repair is driven by the tester through repair pins | [On-chip self-repair](redundancy.md#on-chip-self-repair) |
@@ -144,8 +157,7 @@ memory) or `u_mem_<memory>` (several).
 | `onchip_repair_persistence` | boolean | `false` | needs `onchip_selfrepair` | [Persisting the repair](redundancy.md#persisting-the-repair-onchip_repair_persistence) |
 | `onchip_repair_output` | boolean | `false` | needs `onchip_selfrepair` | [Reading the repair out](redundancy.md#reading-the-repair-out-onchip_repair_output) |
 
-These are the keys of the generator's `redundancy:` block; the generated
-`config.yml` snapshot shows them under that name. Rules across keys:
+The generated `config.yml` snapshot shows these keys under `redundancy:`. Rules across keys:
 
 - `num_spare_cols` above 0 needs the `spare_wen` role on the memory's port.
   On a `march-2rw` memory it is needed on both `rw` ports; on `march-1r1w`,
@@ -178,7 +190,7 @@ builds the fixed controller.
 
 | Key | Type | Default | Rule |
 |---|---|---|---|
-| `fits` | list | none | tests the controller must hold: built-in names or `.alg` files (relative to `mbist.yml`). The controller is sized to the largest of them and its own `test` |
+| `fits` | list | none | tests the controller must hold: [program names](programmable.md#writing-a-program) or `.alg` files (relative to `mbist.yml`). The controller is sized to the largest of them and its own `test` |
 | `max_elements` | integer | the smallest that holds `fits` and `test`, at least 2 | 2 to 16; march elements a program can have. A value below what `fits` needs is refused |
 | `max_ops` | integer | the smallest that holds `fits` and `test`, at least 2 | 2 to 8; ops per element. Single-port only: refused for `march-1r1w` and `march-2rw` |
 | `pause_bits` | integer | `16` | 1 to 32; width of `prog_pause_cycles` |

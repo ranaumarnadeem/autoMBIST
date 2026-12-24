@@ -18,7 +18,7 @@ commands that write them are in {doc}`cli-reference`.
 | `out/<name>_store.v` | With `repair_store:` in the spec: the repair store (instance `u_store` in the top, {doc}`repair-store`). `build.json` then has a `repair_store` entry: `verilog`, `module`, `word_bits`, `words`, `crc_start` and `fields`, one `{controller, pin, lsb, width}` per pin, `lsb` counted from bit 0 of word 0, the CRC's start value in `crc_start` |
 | `out/jtag.yml` | The proposed JTAG network, for `add_jtag`; never overwritten once it exists |
 | `out/build.json` | The record of what was built, which `add_jtag` reads. With `clocks:` in the spec it has a `clocks` entry, each clock's `period_ns`, and each controller its `clock`. A controller with `in_field: true` has an `in_field` entry: `patterns`, `cycles` (one run) and `max_stop_cycles` ({doc}`in-field`) |
-| `out/report.txt` | Which memory each controller tests and with which test; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit; the size of the repair store's record; the length of each in-field test |
+| `out/report.txt` | Which memory each controller tests and with which test; with `clocks:`, each clock's period and its controllers; each programmable controller's cell count next to the fixed controller's; the power-on groups and their cycle limit; the size of the repair store's record; the length of each in-field test |
 
 `add_jtag` then writes `out/jtag/` and `out/test.yml`, and `patterns` writes
 `out/patterns/<test file name>/` (see [jtag/](#jtag)).
@@ -47,6 +47,8 @@ Later commands add to the same directory:
 | `simulate.log` | `simulate`, `run` | Full simulator output |
 | `reports/latest.json`, `reports/results.json` | `simulate`, `run` | The simulation report (below); the two files are identical |
 | `reports/report.txt` | `simulate`, `run` | Plain-text rendering of the same report |
+| `results.xml` | `simulate`, `run` | The test results as JUnit XML |
+| `sim_build/` | `simulate`, `run` | The compiled simulation; safe to delete |
 | `faultflow/` | `grade-controller`, `run --faultflow` | FaultFlow bundle: `manifest.json`, `options.ofs`, `run_faultflow.sh`; after a run also `synth/`, `run/`, `run.log`; `clean/` for a `--test` build |
 
 `simulate` and `grade-controller` accept either the module directory or
@@ -55,14 +57,9 @@ exactly one generated directory.
 
 ### jtag/
 
-`add_jtag` writes to `--out` (default `jtag/` next to `jtag.yml`): the
-inserted netlist `<top>_test_access.v`, its ICL and BSDL, the `run_mbist` PDL,
-vectors, JTAG testbench with `run_tb_jtag.sh`, STIL, and `chip.json` (below).
-It also writes `test.yml` next to `jtag.yml`, unless one exists. `patterns`
-writes the PDL, vectors, testbench, `run_tb_jtag.sh`, STIL and a copy of the
-netlist to `patterns/<test file name>/` next to `test.yml`, and on a chip with
-an APB block the C header `<name>_programs.h` ({doc}`apb-access`). The file list
-is in [test access: outputs](test-access.md#outputs).
+`add_jtag` writes the inserted netlist and its tester files to `jtag/`, and
+`patterns` writes new tester files to `patterns/<test file name>/`. Every file is
+listed in [test access: outputs](test-access.md#outputs).
 
 ## Simulation report
 

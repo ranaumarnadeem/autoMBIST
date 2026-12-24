@@ -54,9 +54,8 @@ below are for a single-port algorithm; a two-port one is at the end.
    ```
 
 3. **Register the name.** Add `"<name>": "<dir>"` to `RTL_ALGORITHMS` in
-   `src/autombist/generator.py`. That one dict feeds the spec's `test:` check,
-   the `--algo` help text of `yield-sweep` and `convert`, the self-repair gates
-   and `copy_mbist_rtl`.
+   `src/autombist/generator.py`. That one dict feeds the spec's `test:` check
+   and its error message, the self-repair gates and `copy_mbist_rtl`.
 
 4. **Model its length.** Add `"<name>": (fixed, reads)` to
    `_CYCLES_PER_ADDRESS` in `src/autombist/testbench.py`: the clock cycles the
@@ -91,8 +90,8 @@ below are for a single-port algorithm; a two-port one is at the end.
 
 7. **Document it.** Add it to the test lists in {doc}`configuration` and
    {doc}`configuring`, to the list of tests under `generate` in
-   {doc}`cli-reference`, and to {doc}`roadmap`. The CLI's own `--algo` help is
-   built from `RTL_ALGORITHMS` and needs no edit.
+   {doc}`cli-reference`, and to the tables in `index.md` and `README.md`. The
+   CLI needs no edit.
 
 Write every flop that resets as `always_ff @(posedge clk or negedge rst_n)`
 with the reset as its first branch. `reset: sync` rewrites exactly that event
@@ -160,7 +159,7 @@ A user-defined fault type needs no code change: define it with the shell's
 6. **Check the synthesizer.** `synth_engine.py` targets the registry's types,
    so a new static type can change the synthesized test's length.
    `tests/software/test_synth_engine.py` compares the length with the text in
-   `index.md` and `roadmap.md`; update all three together.
+   `index.md`; update both together.
 7. **Document it.** Add the primitive's semantics to
    `src/autombist/engine/README.md` and its name to {doc}`algo-shell-guide`.
 
@@ -203,6 +202,21 @@ Behavioral tests run the generated RTL in `tests/integration/` through
 lines of Verilog can drive the wrapper's pins, through `tests/wrapper_bench.py`. To give
 shared-bus memories different defects, write a `defparam` override module and
 pass it in `EXTRA_SOURCES` and `EXTRA_TOPLEVELS` ({doc}`development`).
+
+## Adding a key to mbist.yml
+
+1. **Read and check it** in `src/autombist/spec.py`: add it to `_TOP_KEYS`,
+   `_MEMORY_KEYS` or `_CONTROLLER_KEYS`, check its value, and refuse the
+   combinations that can't work with a message that names the key to change.
+2. **Use it** in `src/autombist/spec_flow.py`: `render_top` writes the MBIST top and
+   `build_record` what `add_jtag` needs to know. A signal between blocks on
+   different clocks goes through `clocks.py`.
+3. **Tell `add_jtag`** about a new source file in `src/autombist/jtag_flow.py`
+   (`_sources`).
+4. **Test it** in `tests/software/test_spec.py`, and in a
+   `tests/integration/test_spec_*_e2e.py` that simulates the top.
+5. **Document it** in {doc}`configuration` and {doc}`spec-flow`, and new output files
+   in {doc}`reports`.
 
 ## Adding a CLI command
 

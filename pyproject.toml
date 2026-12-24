@@ -39,15 +39,14 @@ dev = [
   "pytest-cov>=4.0",
 ]
 test-access = [
-  # `autombist wrap-test-access` (src/autombist/testaccess.py): wraps a generated
-  # wrapper's control/status ports with a JTAG/IJTAG (IEEE 1149.1/1687) test-access
+  # `autombist add_jtag` and `patterns` (src/autombist/testaccess.py): put the MBIST
+  # top's control/status ports behind a JTAG/IJTAG (IEEE 1149.1/1687) test-access
   # network. Optional, not core -- testaccess.py is import-guarded exactly like
   # tcl_shell.py's tkinter dependency, so its absence never breaks the rest of the CLI.
   # Also needs a real Yosys and Icarus Verilog on PATH at runtime (warptap shells out
   # to both; this extra covers only the Python side).
-  # 0.0.4: the hardened network (status synchronizers, chip-reset clear, IJTAG_ACCESS), the
-  # BSDL, --idcode and --emit-stil. The Nix devShell (so CI) pins it in flake.lock, and an
-  # older warptap is refused with the version it needs.
+  # `access: jtag` and `idcode: off` need 0.0.9. The Nix devShell (so CI) pins the version
+  # in flake.lock, and an older warptap is refused with the version it needs.
   "warptap>=0.0.7",
 ]
 

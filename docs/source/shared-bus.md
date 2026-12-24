@@ -98,6 +98,8 @@ results are named after the memory:
 | `onchip_repair_persistence` | `fuse_row_repair_en_<name>`, `fuse_faulty_row_addr_<name>`, and with column repair `fuse_col_repair_en_<name>`, `fuse_faulty_bit_<name>` | `repair_load` (one pulse loads every memory), `repair_load_done` (once every memory has loaded) |
 | `onchip_repair_output` | `repaired_row_en_<name>`, `repaired_row_addr_<name>`, and with column repair `repaired_col_en_<name>`, `repaired_bit_<name>` | |
 
+On the MBIST top the controller's name comes first: `mbist1_diag_valid_bank0`.
+
 Each diagnosis log records only its own memory's failures. A faulty spare
 retired by `onchip_spare_retry` is retired in its own memory only.
 
@@ -153,4 +155,6 @@ the per-memory instances. See {doc}`test-access` and {doc}`reports`.
 - All memories of one controller share one module, one geometry and one read
   latency.
 - `bist_fail` and `self_repair_fail` are combined over all memories; the
-  wrapper has no per-memory pass/fail output.
+  there is no pass or fail
+  result per memory. With `fail_ports: true`, `bist_fail_valid_<name>` shows each
+  failing read.

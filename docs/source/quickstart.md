@@ -159,7 +159,8 @@ saboteur between the wrapper and the memory that forces 50 random stuck-at
 cells; `--seed` makes the set reproducible. `--fault-type` selects
 `transition-up` or `transition-down` instead. `reports/latest.json` holds the
 per-fault detail (address, bit, type, detected or not), and
-`reports/report.txt` the same as text. {doc}`reports` documents both.
+`reports/report.txt` the same as text. {doc}`reports` documents both. To compare
+algorithms against more kinds of fault, use the research engine in Part 2.
 
 `autombist run` does `generate` and `simulate` for every controller in one
 command:
@@ -185,8 +186,9 @@ writes, under `out/jtag/`, the inserted netlist, its ICL and BSDL, the
 BIST through the TAP and checks the result at TDO. {doc}`test-access`
 describes each file.
 
-The `--test` injector models stuck-at and transition faults only. To compare
-algorithms against the full functional fault model, use the research engine.
+It also writes `out/test.yml`, which says what test each controller runs.
+`autombist patterns out/test.yml` makes new patterns from it later, for the same
+chip ({doc}`spec-flow`).
 
 ## Part 2: grade march algorithms
 

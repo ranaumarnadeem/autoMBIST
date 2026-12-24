@@ -48,7 +48,7 @@ and `NUM_SPARE_COLS` parameters. The behavioral model `generate` writes to
 
 ## The redundancy block
 
-A controller's `repair:` block (the generator's `redundancy:` block):
+A controller's `repair:` block:
 
 ```yaml
 controllers:
@@ -83,7 +83,8 @@ gives the wrapper two row-repair pins:
 | `faulty_row_addr` | `num_spare_rows * addr_width` | slice `i` (bits `i*addr_width` up) is an address in the row spare `i` replaces |
 
 On the MBIST top they are `<controller>_row_repair_en` and
-`<controller>_faulty_row_addr`.
+`<controller>_faulty_row_addr`. After `add_jtag`, only JTAG and, with `apb:`, the APB
+registers drive them.
 
 The pins feed combinational logic. To apply a repair:
 
@@ -295,8 +296,8 @@ of the analyzer, `march-ss` repairs the same stuck-at fail maps as `march-c`,
 while `march-raw` and `march-c-plus` repair somewhat fewer in `greedy` mode when
 spares are tight.
 
-Share of repairable fail maps each mode repairs, from the Python model of
-the analyzer (`autombist.yieldsim.onchip_model`), march-c, defects drawn from
+`deferred` repairs more chips. Share of repairable fail maps each mode repairs, from
+the Python model of the analyzer (`autombist.yieldsim.onchip_model`), march-c, defects drawn from
 Ohler et al.'s mix d2:
 
 | Array, spares | Defects | `greedy` | `deferred` |
@@ -306,7 +307,7 @@ Ohler et al.'s mix d2:
 | 64 x 16, 3 rows + 3 columns | 8 | .10 | .76 |
 | 256 x 32, 5 rows + 5 columns | 8 | .31 | .84 |
 
-`deferred` costs `data_width * (addr_width + 1)` flops (whether and at which
+`deferred` costs `data_width * words_per_row * (addr_width + 1)` flops (whether and at which
 row each bit first failed) and one more analyze pass. The model follows
 march-c's read order; for other algorithms measure with
 `autombist yield-sweep --self-repair` ({doc}`yield-analysis`).
@@ -406,6 +407,10 @@ The fuse inputs use the same packing as the tester-driven pins. To use it:
 2. Wait for `repair_load_done`. The restored repair is active at once.
 3. Optionally run self-repair: the analyzer treats the restored rows and
    columns as already repaired and allocates only for new failures.
+
+After `add_jtag`, only JTAG and, with `apb:`, the APB registers drive these inputs. To
+restore a repair at power-on without a tester, use `apb:` or `repair_store:`
+({doc}`repair-store`).
 
 The values to store come from the chip itself with `onchip_repair_output`,
 below, or from a tester fail map with `autombist.repair`, as in

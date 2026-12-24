@@ -103,7 +103,8 @@ The block drives the same control pins as JTAG and the APB registers, and the
 MBIST top ORs them.
 
 - **On a tester**, hold `post_en` low. The JTAG testbench and the STIL already
-  do: every input they don't use is held at 0.
+  do: every input they don't use is held at 0, except the
+  memories' chip selects, which are held at 1 (not selected).
 - **In the field**, leave the JTAG and APB control registers at 0 until
   `post_done`. After that the block drives nothing, and the CPU can start tests
   over APB.

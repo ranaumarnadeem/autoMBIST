@@ -50,6 +50,10 @@ Inserted a JTAG TAP and IJTAG network into mbist_top:
   Chip record: /home/you/project/out/jtag/chip.json
   Tests:       /home/you/project/out/test.yml
   IDCODE:      0x1A5A5003 (warptap placeholder: set idcode: in jtag.yml)
+  TCK max:     10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)
+
+Simulate: bash /home/you/project/out/jtag/run_tb_jtag.sh <memory models .v>
+After tape-out: edit test.yml, then run: autombist patterns /home/you/project/out/test.yml
 ```
 
 The testbench takes the memories' simulation models as arguments, since the
@@ -74,9 +78,14 @@ The ports are named as on the MBIST top, `<controller>_<port>`
 To insert into your own design instead of the MBIST top, for example your chip
 top or a synthesized netlist, give `top` and `sources` in `jtag.yml` (see
 [`add_jtag`](cli-reference.md#add_jtag)). That top must have the MBIST top's
-test pins as ports, with the same names. Give the memories' blackbox stubs
+test pins, `clk`, `rst_n` and each clock from `clocks:` as ports, with the same
+names. Give the memories' blackbox stubs
 (`<memory>_bbox.v` in each controller's directory) as sources in place of their
 models, so the inserted netlist keeps each memory a test boundary.
+
+If you synthesize the MBIST top before `add_jtag`, define the macro `AUTOMBIST_JTAG` in
+synthesis. Without it the netlist has no synchronizers on the JTAG controls
+([Network hardening](#network-hardening)), and `add_jtag` can't add them.
 
 ## What is wrapped
 
@@ -96,6 +105,7 @@ own port order:
 | `repaired_col_en`, `repaired_bit` | status | `onchip_repair_output` with `onchip_col_repair` |
 | `diag_valid`, `diag_addr`, `diag_overflow` | status | `onchip_diagnosis` |
 | `prog_en`, `prog_data`, `prog_background`, `prog_pause_cycles` / `bist_pausing` | control / status | `programmable:` |
+| `field_start`, `field_stop`, `field_pattern` / `field_busy`, `field_done`, `field_fail`, `field_stopped` | control / status | `in_field:` |
 
 Wide ports are wrapped at their full width, which comes from the controller's
 `config.yml` snapshot (`num_spare_rows`, `num_diagnosis_entries`,
@@ -150,7 +160,7 @@ The controls are synchronized to the controller's clock
   (`<name>_jtag_sync`), so JTAG can drive a chip whose clocks are running. A control
   wider than one bit, such as a program, goes straight: write it before the
   one-bit control that uses it, and leave it while the controller runs. This costs
-  about 3 cells per control. The synchronizers are in `<name>.v` under
+  two flip-flops per control. The synchronizers are in `<name>.v` under
   `` `ifdef AUTOMBIST_JTAG ``, which `add_jtag` defines; without JTAG the
   pins are plain wires.
 : TRST therefore takes a controller out of test mode on its clock's second
@@ -211,17 +221,14 @@ data), in Yosys `synth` cells for the whole design:
 | | Cells | Flip-flops |
 |---|---|---|
 | No JTAG | 206 | 20 |
-| IJTAG with IDCODE (the default) | 479 | 88 |
-| IJTAG, `idcode: off` | 393 | 54 |
-| `access: jtag` with IDCODE | 435 | 79 |
-| `access: jtag`, `idcode: off` | 355 | 47 |
+| IJTAG with IDCODE (the default) | 483 | 92 |
+| IJTAG, `idcode: off` | 397 | 58 |
+| `access: jtag` with IDCODE | 439 | 83 |
+| `access: jtag`, `idcode: off` | 359 | 51 |
 
-So plain JTAG without IDCODE adds 149 cells where the default adds 273. A
+So plain JTAG without IDCODE adds 153 cells where the default adds 277. A
 programmable controller adds a control bit for every bit of its program
-registers, and those bits outweigh what either choice saves. On the
-two-controller design the tests use (a controller with `fits: [march-ss]` on
-three memories, 127 control bits, and a two-port memory on its own), JTAG added
-1,830 cells by default and 1,618 with `access: jtag` and `idcode: off`.
+registers, and those bits outweigh what either choice saves.
 
 `add_jtag` writes no ICL or PDL with `access: jtag`: IEEE 1687 reaches
 instruments through one network instruction, not one per register. It writes
@@ -233,7 +240,7 @@ vectors shift each control bit's last value back in, reads included.
 
 ## Outputs
 
-`add_jtag` writes every file, by default to `jtag/` next to `jtag.yml`:
+`add_jtag` writes every file, by default to `jtag/` next to `build.json`:
 
 | File | Contents |
 |---|---|
@@ -242,11 +249,11 @@ vectors shift each control bit's last value back in, reads included.
 | `<top>_test_access.bsd` | BSDL of the TAP: pins, instruction length, opcodes, IDCODE, TCK limit |
 | `<top>_run_mbist.pdl` | the `run_mbist` IEEE 1687 PDL procedure |
 | `<top>_run_mbist.vec` | that procedure retargeted to TCK-level vectors with expected TDO |
-| `tb_<top>_jtag.sv`, `run_tb_jtag.sh` | a self-checking testbench that plays the vectors |
+| `tb_<top>_jtag.sv`, `run_tb_jtag.sh` | a self-checking testbench that plays the vectors; it compiles into `build/` |
 | `<top>_run_mbist.stil` | the same pattern as IEEE 1450 STIL |
 | `chip.json` | the record of what was built: the SHA-256 of the netlist, ICL and BSDL, the TAP, each controller and its size ([reports](reports.md#chipjson)) |
 
-It also writes `test.yml` next to `jtag.yml`, unless one exists: each
+It also writes `test.yml` next to `build.json`, unless one exists: each
 controller's test and schedule group, for `patterns`.
 
 `patterns test.yml` writes the PDL, vectors, testbench, `run_tb_jtag.sh` and
@@ -254,6 +261,10 @@ STIL again, by default to `patterns/<test file name>/` next to `test.yml`, with
 a copy of the netlist for the testbench. It first rebuilds the network from the
 saved build and stops if the netlist, ICL or BSDL differ from what `chip.json`
 recorded. The hardware never changes. See {doc}`spec-flow`.
+
+When a programmable controller loads a test, a `background` or `pause_cycles` on a chip
+with an APB block, it also writes the C header `<name>_programs.h` for the CPU
+({doc}`apb-access`). Otherwise it deletes one left by an earlier run.
 
 ### ICL and BSDL
 
@@ -319,10 +330,9 @@ For a programmable controller whose `test.yml` entry names another test, a
 `background` or a `pause_cycles`, `patterns` adds a load before test mode: it
 writes `prog_data`, `prog_background` and `prog_pause_cycles`, each with its
 own `iApply`, then sets `prog_en`. It clears `prog_en` after the controller
-returns to idle, and sizes the run loop for the loaded program. warptap's PDL
-interpreter (0.0.7 and 0.0.8) only scans the instrument last named by
-`iTarget` in an `iApply`, and writes queued to other instruments are lost. So
-every write is applied on its own. See {doc}`programmable`.
+returns to idle, and sizes the run loop for the loaded program. Each write has an
+`iApply` of its own because warptap's PDL interpreter scans only the instrument the
+last `iTarget` named. See {doc}`programmable`.
 
 ### Vectors and testbench
 
@@ -354,8 +364,8 @@ operations as the vectors, behind a reset lead-in:
 
 1. `trst_n` and `rst_n` are held low while TCK clocks five times with TMS high
    and `clk` pulses twice, so the TAP, the network and the MBIST controllers
-   reset even where the reset pin starts low. A clock from `clocks:` pulses three
-   times here, and three more after the release, for its reset synchronizer.
+   reset even where the reset pin starts low. Every clock other than `clk` pulses
+   three times here, and three more after the release, for its reset synchronizer.
 2. Both resets are released and TCK takes the TAP to Run-Test/Idle.
 3. The network instruction is loaded and the `run_mbist` writes, run loops and
    reads follow, with TDO compared on the read bits.

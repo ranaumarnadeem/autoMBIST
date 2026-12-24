@@ -4,9 +4,7 @@
 |---|---|---|
 | Rana Umar Nadeem | [@ranaumarnadeem](https://github.com/ranaumarnadeem) | Creator, sole maintainer |
 
-autoMBIST is currently maintained by one person. There's no formal
-governance process beyond that — issues and PRs are triaged by the
-maintainer above.
+autoMBIST is maintained by one person, who handles issues and pull requests.
 
 If you'd like to contribute regularly and want to be listed here as a
 maintainer, open an issue to discuss it; see

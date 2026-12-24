@@ -264,6 +264,8 @@ class TclShell:
         "generate": "write the MBIST wrapper (autombist generate)",
         "simulate": "simulate a generated module; returns its coverage (autombist simulate)",
         "run": "generate then simulate; returns the coverage (autombist run)",
+        "add_jtag": "put the MBIST top behind JTAG (autombist add_jtag)",
+        "patterns": "tester patterns for a recorded chip (autombist patterns)",
         "test": "an algorithm or FSM fault campaign (autombist test)",
         "harden": "harden a design with LibreLane (autombist harden)",
         "fix_lef_units": "fix an OpenRAM LEF's units declaration (autombist fix-lef-units)",
@@ -281,7 +283,7 @@ class TclShell:
             name = args[0]
             if name not in self._HELP:
                 raise RuntimeError(f"no autoMBIST command {name!r}; `help` lists them")
-            cli = name.replace("_", "-")
+            cli = name if name == "add_jtag" else name.replace("_", "-")
             return (f"{name}: {self._HELP[name]}\n"
                     f"Options: as `autombist {cli} --help` lists them, written -flag for --flag.")
         width = max(map(len, self._HELP))
