@@ -29,7 +29,8 @@ def _idle_functional_ports(dut) -> None:
                 handle.value = idle
     # A programmable wrapper's program pins: prog_en low runs the default
     # (the --algo this wrapper was generated for), as a reset TDR would.
-    for name in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles"):
+    # self_repair_start low: a shared-bus wrapper starts the BIST only while it is 0.
+    for name in ("prog_en", "prog_data", "prog_background", "prog_pause_cycles", "self_repair_start"):
         handle = getattr(dut, name, None)
         if handle is not None:
             handle.value = 0

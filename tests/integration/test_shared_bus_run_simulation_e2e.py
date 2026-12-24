@@ -77,6 +77,20 @@ def test_fault_injection_runs_every_memory_as_a_saboteur(tmp_path: Path, fault_t
     assert metrics["detected_faults"] is not None and metrics["detected_faults"] > 0
 
 
+def test_a_shared_bus_with_self_repair_simulates(tmp_path: Path) -> None:
+    """The sequencer starts the BIST only while self_repair_start is 0. With that
+    pin left undriven, `simulate` never finished."""
+    config = {**CONFIG, "ports": {**CONFIG["ports"], "spare_wen": "spare_wen0"},
+              "redundancy": {"num_spare_rows": 1, "onchip_selfrepair": True}}
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    module = generate_from_config(config_path, tmp_path / "out").parent
+
+    result = run_simulation(module, memory_model=[module / "tb" / "sram_1rw_model.v"])
+    assert result.returncode == 0, result.stdout
+    assert "test_mbist.test_clean" in result.stdout
+
+
 @pytest.mark.parametrize("algo", ["march-ss", "march-c-plus"])
 def test_the_long_marches_simulate_under_shared_bus(tmp_path: Path, algo: str) -> None:
     config_path = tmp_path / "config.yml"
