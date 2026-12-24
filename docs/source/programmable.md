@@ -265,7 +265,3 @@ per-element words loaded through a scan path is published in:
 
 - Zarrineh and Upadhyaya, DATE 1999;
 - the expired patents US7093176 and US6834361.
-
-A newer patent in this area, US10319459, is in force. If you build a product
-on this feature, have its claims reviewed against your use; this page is not
-legal advice.
