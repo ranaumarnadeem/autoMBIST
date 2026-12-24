@@ -26,9 +26,6 @@ identifier); each value has a `type` and that type's signal roles:
 | `w` | write-only | `clk`, `addr`, `din`, `csb`, `we` | `spare_wen` |
 | `rw` | read/write | `clk`, `addr`, `din`, `dout`, `we`, `csb` | `spare_wen` |
 
-Keys other than `type` and the roles of that type are ignored. The same
-signal may serve the same role on both ports (a shared clock pin), but not
-two different roles.
 
 The controller's test checks the port shape:
 

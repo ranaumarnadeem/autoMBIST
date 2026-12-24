@@ -1,16 +1,14 @@
 # Harden config for selfrepair_1r1w (`autombist harden`) -- march-1r1w
 # self-repair wrapping a REAL genuinely-dual-port sky130 OpenRAM macro
 # (sky130_sram_1r1w_32b256w: num_r_ports=1, num_w_ports=1, num_spare_rows=2).
-# Closes the gap flow/newalgo/README.md's "march-1r1w: scope decision"
-# section previously documented as future work.
 #
 # Result: flow completes all 80 stages, LVS PASS, Antenna PASS. DRC is not
-# clean -- see flow/newalgo/README.md's "march-1r1w: real-macro DRC result"
+# clean -- see flow/newalgo/README.md's "march-1r1w on a dual-port macro"
 # section for the full breakdown (KLayout's ~520 is the same already-accepted
 # OpenRAM-macro-internal noise the other three macros hit; Magic's ~539 is a
 # separate, externally-documented, currently-unresolved OpenROAD/sky130
 # tapcell limitation -- OpenROAD#7118, OpenLane#1140 -- not something this
-# config can tune away; four independent attempts confirmed it).
+# config can tune away).
 #
 # Reproduce:
 #   autombist generate r1w.yml --out gen_1r1w   # the spec is in flow/newalgo/README.md

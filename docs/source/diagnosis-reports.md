@@ -194,10 +194,9 @@ ambiguous:
 holds `SOF` and eight `DYN_*` types. The two large detected groups of `march_c`
 are unchanged.
 
-The engine records only the first detecting element and op of each run, not a
-pass/fail result per element. The grouping is computed from a campaign with
-known injected faults, for algorithm development; it is not a method for
-diagnosing a part with an unknown defect.
+The report has only the first element and op that detected each fault. It is for
+developing algorithms with known injected faults, not for diagnosing a failing
+part.
 
 ## `fault_details` in the simulate report
 

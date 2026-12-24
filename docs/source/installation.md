@@ -99,8 +99,9 @@ each new shell.
 
 You are responsible for tool versions on this path:
 
-- `march-1r1w` and `march-2rw` need Icarus Verilog 13.x; many distributions
-  ship an older one.
+- Icarus Verilog 13.0 is the version the test suite runs on. Many distributions ship
+  12.0: the generated testbenches of one-port and two-port controllers also pass
+  on it, but nothing else is tested there.
 - The research engine needs Verilator 5.020 or later.
 - `python3-tk` provides `tkinter` for `autombist shell`; `pip` cannot install
   it.

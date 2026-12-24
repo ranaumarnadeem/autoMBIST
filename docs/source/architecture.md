@@ -36,6 +36,7 @@ model no single macro exhibits.
 | Generated testbench | `testbench.py` (`tb/`, BIST length model), `memory_model.py` (behavioral memory for `tb/`) |
 | Simulation and reports | `runner.py` (drives `tests/hardware/Makefile`), `reporting.py`, `bira_input.py` (fail bitmap for repair analysis) |
 | Synthesis plan | `manifest.py` (`manifest.json`, memory blackbox stub) |
+| Clocks | `clocks.py` (which clock each controller runs on; the reset, status and JTAG control synchronizers; standard library only) |
 | Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL), `apb.py` (the APB register map, block and C header; standard library only), `power_on.py` (the power-on self-test block; standard library only), `repair_store.py` (the repair store block; standard library only) |
 | Controller grading | `faultflow_flow.py` (FaultFlow bundle for `grade-controller`) |
 | Physical design | `signoff.py` (`harden`, `fix-lef-units`, `macro-signoff`), `openram_flow.py` (`ram-synth`, `init`) |
@@ -97,8 +98,9 @@ worked out from the spares), and `programmable`. Each config is written as
 5. It renders `wrapper_template.j2` into `<stem>_mbist.v`. The stem is
    `memory_name` for a dedicated wrapper and `wrapper_module_name` under
    `topology: shared-bus`; the output directory has the same name.
-6. `copy_mbist_rtl` copies `rtl/` into the output directory: the selected
-   algorithm's directory only, every shared repair module, and no demo macro.
+6. `copy_mbist_rtl` copies the RTL the controller needs: its algorithm's
+   directory (`march_prog/` or `march_prog_2p/` for a programmable controller),
+   the shared repair modules, and `march_field.sv` when `in_field` is on.
 7. Without `--test`, it writes `<memory_name>_bbox.v`, a port-only blackbox of
    the memory for synthesis.
 8. `testbench.write_bist_testbench` writes `tb/`: a self-checking testbench, a
@@ -112,7 +114,9 @@ synthesis flow should blackbox it (memories) or synthesize it on its own (test
 instruments). The file format is in {doc}`reports`. It reads each generated
 wrapper's ports with Yosys and writes the MBIST top (`render_top`, one instance
 `u_<controller>` per controller), `jtag.yml` (only if none exists),
-`build.json` and `report.txt`. For a programmable controller, `report.txt`
+`build.json` and `report.txt`. When the spec asks for them, it also writes
+`<name>_apb.v` and `.h`, `<name>_post.v` and `<name>_store.v`. With `clocks:`, the
+top gets a reset release and synchronizers for each clock. For a programmable controller, `report.txt`
 gives its Yosys cell count next to the same controller built fixed.
 
 ### The wrapper template
@@ -137,7 +141,7 @@ configuration once.
 
 ### Controller RTL
 
-Each RTL algorithm is a directory under `rtl/` with three modules:
+Each fixed algorithm is a directory under `rtl/` with three modules:
 
 | File | Role |
 |---|---|
@@ -153,7 +157,10 @@ tables of `march_ss` and `march_c_plus` are themselves rendered from their
 `.alg` files by `algo_rtl_gen.py`. The
 two-port controllers (`march_1r1w`, `march_2rw`) are hand-written.
 
-The repair modules beside them are shared by every algorithm:
+The programmable controllers (`march_prog/`, `march_prog_2p/`) have no table: they
+read the program from pins. `rtl/march_field.sv` is the in-field test.
+
+The repair modules in `rtl/` are shared by every algorithm:
 `repair_remap_row.sv`, `repair_remap_col.sv`, `onchip_row_repair_analyzer.sv`,
 `onchip_2d_repair_analyzer.sv`, `onchip_selfrepair_ctrl.sv` and
 `onchip_diagnosis_log.sv`. How they are configured and driven is in
@@ -224,7 +231,10 @@ derives the TCK vectors, the JTAG testbench and the STIL pattern from the same
 operation list, one schedule group after another. `add_jtag` records the
 SHA-256 of the netlist, ICL and BSDL in `chip.json`; `patterns` rebuilds the
 network from the same build, refuses if a hash differs, and renders new
-patterns from `test.yml`. Files and options are in {doc}`test-access`.
+patterns from `test.yml`. With `access: jtag`, each branch is a data register behind
+an instruction of its own, and there is no ICL or PDL. `add_jtag` also defines
+`AUTOMBIST_JTAG` in its copy of the MBIST top, which turns on the synchronizers
+for the control pins. Files and options are in {doc}`test-access`.
 
 ## Algo engine
 
@@ -312,7 +322,8 @@ project is built around. `ram-synth` runs it from an `openram.yml`, and `init`
 writes a starter project.
 
 - Insertion path: the wrapper instantiates your memory by the pin names in
-  `ports:`, so an OpenRAM macro needs no adapter.
+  `ports:`, so an OpenRAM macro needs no
+  adapter. `tie:` drives extra pins such as the write mask.
 - Algo engine: `fault_ram.sv` has its own pin names and a bit-level write mask.
   `engine/openram_shim.sv` and `engine/openram_shim_mp.sv` put an OpenRAM pin
   interface in front of it, expanding OpenRAM's per-byte write mask, so one

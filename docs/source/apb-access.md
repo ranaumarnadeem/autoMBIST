@@ -54,7 +54,7 @@ keeps the contents, with its own registers.
 A programmable controller ({doc}`programmable`) takes a new test the same way:
 write it to `prog_data`, set `prog_en`, then start. The header has the words
 of the controller's own test and of every test in its `fits:`. For
-`fits: [march-ss]`:
+three 16 x 8 memories and `fits: [march-ss]`:
 
 ```c
 #define CHIP_MBIST_MBIST1_PROGRAM_MARCH_SS { 0x08000805u, 0x20B75031u, 0x02DD41C4u, 0x00000000u }
@@ -76,8 +76,8 @@ void mbist1_load_march_ss(void) {
 
 - Load while the controller is stopped, then run it as above. Set `prog_en`
   back to 0 to return to the controller's own test.
-- `_MAX_CYCLES` is a limit for your timeout: the most cycles of the controller's clock the run can
-  take, with some margin.
+- `_MAX_CYCLES` is a limit for your timeout: the most cycles of the controller's
+  clock the run can take, with some margin.
 - `_PAUSE_CYCLES` is the test's own `t<N>`, 0 if it has none. With a longer
   pause, raise the timeout by the difference for every pause in the test.
   If the test's pause does not fit the controller's counter (`pause_bits`),
@@ -104,7 +104,7 @@ each controller that loads a test:
 | `_LOAD_MAX_CYCLES` | the limit for your timeout, in cycles of the controller's clock |
 
 The addresses stay in `<name>_apb.h`, so include both. The header's comment has
-the load sequence. This works on a chip generated with 0.9.0 too. The
+the load sequence. The
 schedule groups in `test.yml` are for the tester: the CPU starts each
 controller itself.
 
@@ -162,18 +162,18 @@ on TRST and the APB side on `apb_presetn`, so the side not in use must be held
 in reset:
 
 - **On a tester**, hold `apb_presetn` low. The JTAG testbench and the STIL that
-  `add_jtag` and `patterns` write already do: every input they don't use is
-  held at 0.
+  `add_jtag` and `patterns` write already do: every input they don't use is held at 0, except the
+  memories' chip selects, which are held at 1 (not selected).
 - **In the field**, keep TRST low (most boards pull it down) and release
   `apb_presetn` with the rest of the SoC.
 
-The status pins go to both sides. The JTAG side is synchronized to each
+The status pins go to both sides. The JTAG control bits are synchronized to each
 controller's clock ({doc}`test-access`).
 
 ## Area
 
 The block is one flip-flop per control bit, plus the read multiplexer. Measured
-with yosys `synth` on the whole MBIST top, memories as blackboxes:
+with Yosys `synth` (not flattened) on the whole MBIST top, memories as blackboxes:
 
 | Design | Without APB | With APB |
 |---|---|---|
@@ -190,4 +190,3 @@ over JTAG.
   build directory and `chip.json` to write words for another one.
 - The CPU starts each controller itself, in whatever order and grouping it
   wants. For a run with no CPU, use {doc}`power-on`.
-- One clock: the bus must be on the MBIST top's `clk`.

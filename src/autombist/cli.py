@@ -476,14 +476,14 @@ def simulate(
     verbose: bool = typer.Option(False, "--verbose", help="Print full simulator console output and detailed logs"),
     min_coverage: float | None = typer.Option(None, "--min-coverage", help="Fail (exit 1) if array fault coverage is below this percent"),
     json_output: bool = typer.Option(False, "--json", help="Print the structured report as JSON to stdout instead of the human summary"),
-    model: list[Path] | None = typer.Option(None, "--model", help="The memory's simulation model (repeatable for a multi-file model). Default: ./<memory_name>.v when present, else the behavioral model generate wrote to out/<memory_name>/tb/"),
+    model: list[Path] | None = typer.Option(None, "--model", help="The memory's simulation model (repeatable for a multi-file model). Default: ./<memory_name>.v when present, else the behavioral model generate wrote to the module directory's tb/"),
 ) -> None:
     """Run MBIST simulation using Cocotb and Icarus Verilog.
 
     This command runs the simulation using the generated output directory.
     If the output directory contains a generated fault Makefile, it runs the
     fault simulation path. Otherwise it runs the clean simulation path.
-    Outputs a JSON report and terminal summary to out/<memory_name>/reports/.
+    Writes a JSON report to the module directory's reports/ and prints a summary.
 
     The memory under test is --model if given, else <memory_name>.v in the
     current directory (where `autombist init` puts the sample model), else the
@@ -493,18 +493,17 @@ def simulate(
       - Run 'autombist generate' first to create the wrapper
       - Icarus Verilog (iverilog) and Cocotb must be installed
 
-    Output:
-      - out/<memory_name>/simulate.log (full simulator output)
-      - out/<memory_name>/reports/latest.json (structured results)
-            - out/<memory_name>/reports/report.txt (plain-text human report)
+    Output, in the module directory:
+      - simulate.log (full simulator output)
+      - reports/latest.json (structured results)
+      - reports/report.txt (plain-text human report)
       - Terminal summary with coverage metrics (or the same report as JSON with --json)
 
     Examples:
-      autombist simulate --out out
-      autombist simulate --out out --verbose
-      autombist simulate --out out/input_demo_8x16_scn4m
-      autombist simulate --out out --model path/to/sram_1rw.v
-      autombist simulate --out out --json | jq .fault_metrics
+      autombist simulate --out out/controllers/mbist1
+      autombist simulate --out out/controllers/mbist1 --verbose
+      autombist simulate --out out/controllers/mbist1 --model path/to/sram_1rw.v
+      autombist simulate --out out/faults/mbist1 --json | jq .fault_metrics
     """
 
     try:
@@ -598,7 +597,7 @@ def grade_controller(
 ) -> None:
     """Grade the MBIST controller logic with FaultFlow (memory macro blackboxed).
 
-    Emits a self-contained, re-runnable bundle under out/<memory>/faultflow/
+    Emits a self-contained, re-runnable bundle under the module directory's faultflow/
     (manifest.json, options.ofs, run_faultflow.sh) and, unless --no-run is given,
     runs it: FaultFlow's autoMBIST integration synthesizes every test instrument
     standalone with the memory blackboxed, then scan insertion, scan-check and
@@ -611,8 +610,8 @@ def grade_controller(
     from its own venv.
 
     Examples:
-      autombist grade-controller --out out --faultflow-repo ~/faultflow
-      autombist grade-controller --out out --no-run     # just emit the bundle
+      autombist grade-controller --out out/controllers/mbist1 --faultflow-repo ~/faultflow
+      autombist grade-controller --out out/controllers/mbist1 --no-run     # just emit the bundle (FAULTFLOW_HOME set)
     """
 
     try:
@@ -1095,7 +1094,7 @@ def convert_cmd(
 
     Examples:
       autombist convert config.yml
-      autombist convert out/sram_1rw/config.yml --algo march-ss --out chip/mbist.yml
+      autombist convert old/config.yml --algo march-ss --out chip/mbist.yml
     """
     from autombist.generator import ConfigError, load_config
     from autombist.spec import SpecError, convert_config, load_spec
@@ -1336,8 +1335,8 @@ def test(
     then one simulation per fault in the list, and reports detection coverage.
     This models 43 functional fault primitives (stuck-at, transition, write/read
     disturb, address-decoder, all nine coupling classes, and the twelve
-    single-cell dynamic 2-operation types); --all-types emits 41
-    of them by default, adding DRF and HSD only when the memory config supports
+    single-cell dynamic 2-operation types); the algo shell's
+    `gen_faults --all-types` emits 41 of them by default, adding DRF and HSD only when the memory config supports
     them (single-port, and words_per_row > 1, respectively) -- richer than the
     stuck-at/transition mask faults used by `autombist generate --test`. Pass
     --fsm to validate an actual controller (bist_fail) instead of an algorithm
@@ -1544,7 +1543,7 @@ def ram_synth(
 
 @app.command()
 def harden(
-    config: Path = typer.Option("harden.yml", "--config", help="Harden config (design + macros); see docs/cli-reference.md"),
+    config: Path = typer.Option("harden.yml", "--config", help="Harden config (design + macros); see docs/source/librelane.md"),
     out: Path = typer.Option("librelane-config.json", "--out", help="Where to write the generated LibreLane config"),
     pdk_root: Path = typer.Option(Path.home() / ".ciel", "--pdk-root", help="ciel PDK root"),
     run: bool = typer.Option(False, "--run", help="Actually run LibreLane (needs nix + PDK); default only emits the config"),

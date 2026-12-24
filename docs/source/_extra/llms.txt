@@ -2,10 +2,12 @@
 
 > MBIST, BIRA and BISR RTL generator for SRAM macros (OpenRAM, sky130), with a fault-model simulator for grading march algorithms.
 
-autoMBIST is a command-line tool. From a YAML description of a memory it
-generates a SystemVerilog MBIST wrapper: a march-algorithm controller, the
-functional/test multiplexer, optional row and column repair (tester-driven
-or on-chip self-repair), and optionally a JTAG/IJTAG test-access network. It
+autoMBIST is a command-line tool. From one YAML file that lists memories and
+their controllers (`mbist.yml`) it generates a SystemVerilog MBIST wrapper per
+controller: a march-algorithm controller, the functional/test multiplexer and
+optional row and column repair (tester-driven or on-chip self-repair), and one
+MBIST top around them. It adds JTAG/IJTAG or APB test access, a power-on
+self-test and a stored repair on request, and writes tester patterns. It
 simulates the result with cocotb and Icarus Verilog, and drives LibreLane to
 harden designs that contain OpenRAM macros. A second subsystem grades march
 algorithms against 43 functional fault primitives on Verilator. autoMBIST
@@ -16,15 +18,21 @@ delivers RTL; timing, DRC and LVS closure belong to the physical-design flow.
 - [Home](https://ranaumarnadeem.github.io/autoMBIST/): what autoMBIST is and what it produces
 - [Installation](https://ranaumarnadeem.github.io/autoMBIST/installation.html): Nix package and dev shell, manual install, `autombist doctor`
 - [Quickstart](https://ranaumarnadeem.github.io/autoMBIST/quickstart.html): generate, simulate and fault-inject one memory; grade algorithms in the research shell
-- [Tutorial](https://ranaumarnadeem.github.io/autoMBIST/example.html): a three-memory self-repairing sky130 subsystem, from config to hardening hand-off
+- [Tutorial](https://ranaumarnadeem.github.io/autoMBIST/example.html): a three-memory self-repairing sky130 subsystem, from the spec to the hardening hand-off
 
 ## User guide
 
-- [Configuring a wrapper](https://ranaumarnadeem.github.io/autoMBIST/configuring.html): names, widths, ports, read latency, algorithm choice
+- [The spec flow](https://ranaumarnadeem.github.io/autoMBIST/spec-flow.html): `init`, `generate`, `add_jtag`, `patterns`, and the files between them
+- [Configuring a memory](https://ranaumarnadeem.github.io/autoMBIST/configuring.html): names, widths, pins, read latency, choice of test, data backgrounds, reset
 - [Redundancy and self-repair](https://ranaumarnadeem.github.io/autoMBIST/redundancy.html): spare rows and columns, tester-driven repair, on-chip self-repair, diagnosis, persistence
 - [Multi-port memories](https://ranaumarnadeem.github.io/autoMBIST/multi-port-guide.html): march-1r1w and march-2rw
 - [Shared bus](https://ranaumarnadeem.github.io/autoMBIST/shared-bus.html): one controller for several memories
-- [Test access](https://ranaumarnadeem.github.io/autoMBIST/test-access.html): JTAG/IJTAG wrapping, ICL, BSDL, PDL, STIL
+- [Test access](https://ranaumarnadeem.github.io/autoMBIST/test-access.html): JTAG and IJTAG insertion, ICL, BSDL, PDL, STIL
+- [APB access](https://ranaumarnadeem.github.io/autoMBIST/apb-access.html): a register block and C header, so the chip's CPU can run the tests
+- [Power-on self-test](https://ranaumarnadeem.github.io/autoMBIST/power-on.html): every controller runs after reset
+- [Repair store](https://ranaumarnadeem.github.io/autoMBIST/repair-store.html): the on-chip repair kept through a reset
+- [In-field test](https://ranaumarnadeem.github.io/autoMBIST/in-field.html): a test that keeps the memory's contents
+- [Programmable MBIST](https://ranaumarnadeem.github.io/autoMBIST/programmable.html): load other march tests after tape-out
 - [Algo shell](https://ranaumarnadeem.github.io/autoMBIST/algo-shell-guide.html): `autombist test` and `autombist algo`, the fault DSL, the .alg format
 - [Diagnosis reports](https://ranaumarnadeem.github.io/autoMBIST/diagnosis-reports.html): fail bitmaps and syndrome reports
 - [Yield analysis](https://ranaumarnadeem.github.io/autoMBIST/yield-analysis.html): `yield-sim`, `yield-sweep`, `yield-multiplier`
@@ -34,7 +42,7 @@ delivers RTL; timing, DRC and LVS closure belong to the physical-design flow.
 ## Reference
 
 - [CLI reference](https://ranaumarnadeem.github.io/autoMBIST/cli-reference.html): every command and option
-- [Configuration reference](https://ranaumarnadeem.github.io/autoMBIST/configuration.html): every config key
+- [Configuration reference](https://ranaumarnadeem.github.io/autoMBIST/configuration.html): every key of `mbist.yml`
 - [Report formats](https://ranaumarnadeem.github.io/autoMBIST/reports.html): output layout, JSON report, manifest.json
 
 ## Developer guide
@@ -43,7 +51,7 @@ delivers RTL; timing, DRC and LVS closure belong to the physical-design flow.
 - [Development](https://ranaumarnadeem.github.io/autoMBIST/development.html): dev shell, tests, golden files, CI, releases
 - [Extending autoMBIST](https://ranaumarnadeem.github.io/autoMBIST/extending.html): adding algorithms, fault primitives, template changes, commands
 - [Known issues](https://ranaumarnadeem.github.io/autoMBIST/known-issues.html): current limits
-- [Roadmap](https://ranaumarnadeem.github.io/autoMBIST/roadmap.html): done and open work
+- [Roadmap](https://ranaumarnadeem.github.io/autoMBIST/roadmap.html): open work
 
 ## Related
 

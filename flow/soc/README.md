@@ -1,155 +1,84 @@
-# flow/soc — a real RV32I CPU booting through self-repaired memory
+# flow/soc: a RISC-V CPU running from self-repaired memory
 
-A minimal SoC-level proof for autoMBIST's on-chip self-repair: a genuine
-RV32I core ([PicoRV32](https://github.com/YosysHQ/picorv32), vendored
-unmodified) fetches instructions from, and loads/stores through, two
-independently self-repair-wrapped memories — each with a real, baked-in hard
-defect. Everything else in this project proved repair works on a memory's own
-functional bus, driven directly by a testbench; this proves it survives real
-CPU fetch/load/store traffic, on a design close to what a real chip looks like.
+A [PicoRV32](https://github.com/YosysHQ/picorv32) RV32I core fetches its program
+from one memory and loads and stores in another. Each memory sits in a generated
+self-repair wrapper and has one built-in defect. Repair runs after reset, before the
+CPU starts, and the program then checks the data memory through the repaired path.
+
+There are two tops:
+
+- `soc_top.sv` uses behavioral memories with a defect in each, for simulation.
+- `hardened/soc_top_hw.sv` uses the OpenRAM macros `sky130_sram_32b256w`
+  (instructions) and `sky130_sram_32b512w` (data), for LibreLane.
 
 ## Files
 
-- `vendor/picorv32/picorv32.v` + `LICENSE` — PicoRV32, unmodified, vendored at
-  a pinned commit recorded in `vendor/picorv32/VERSION` (ISC license).
-- `sram_spares_soc_instr.v`, `sram_spares_soc_data.v` — defect-injectable
-  behavioral memories (32-bit word, matching PicoRV32's native word size),
-  siblings of `tests/hardware/sram_spares_intmem_*.v`.
-- `soc_top.sv` — the integration: PicoRV32 + a small valid/ready bus bridge +
-  two self-repair-wrapped memories + a status-register mailbox.
-- `gen_program.py` — a tiny local RV32I assembler (just enough of the ISA:
-  LUI, ADDI, SW, LW, BEQ, BNE) and the test firmware itself. No RV32I
-  toolchain dependency.
-- `hardened/harden.yml`, `hardened/soc_top_hw.sv` — a second toplevel: the
-  same CPU and self-repair RTL, retargeted onto the two real OpenRAM macros
-  from `flow/multimem/mbist/` (`sky130_sram_32b256w` for instruction memory,
-  `sky130_sram_32b512w` for data) instead of this directory's
-  defect-injectable fixtures — the LibreLane hardening target for this
-  design (see "The hardened variant" below). Its cocotb test is
-  `tests/hardware/test_soc_hw_selfrepair.py`, with a standalone runner at
-  `tests/hardware/run_soc_hw_selfrepair_tb.py`.
+- `vendor/picorv32/`: PicoRV32, unmodified, at the commit in `VERSION` (ISC license).
+- `sram_spares_soc_instr.v`, `sram_spares_soc_data.v`: the behavioral memories.
+- `soc_top.sv`: the CPU, a small valid/ready bus bridge, the two wrapped memories and
+  a status register.
+- `gen_program.py`: the test program and a small assembler for it (LUI, ADDI, SW, LW,
+  BEQ, BNE), so no RISC-V toolchain is needed.
+- `hardened/soc_top_hw.sv`, `hardened/harden.yml`: the top with real macros and its
+  harden config.
 
-The cocotb test for the toy-fixture version above lives at
-`tests/hardware/test_soc_selfrepair.py` (with a standalone runner at
-`tests/hardware/run_soc_selfrepair_tb.py`), per this repo's convention that
-all cocotb tests live under `tests/hardware/` regardless of which `flow/`
-example they exercise.
+The tests are in `tests/hardware/`: `test_soc_selfrepair.py` and
+`test_soc_hw_selfrepair.py`.
 
 ## Memory map
 
 | Region | Base | Size | Notes |
 |---|---|---|---|
-| Instruction memory | `0x0000_0000` | 64 words (32-bit) | read-only from the bus; 1 spare row |
-| Data memory | `0x0000_1000` | 32 words (32-bit) | read/write; 1 spare row |
-| Status register | `0x0000_2000` | 1 word | firmware writes its PASS/FAIL signature here |
+| Instruction memory | `0x0000_0000` | 64 words of 32 bits | read-only from the bus; 1 spare row; defect at word 63, past the program |
+| Data memory | `0x0000_1000` | 32 words of 32 bits | read/write; 1 spare row; defect at word 10, which the program uses |
+| Status register | `0x0000_2000` | 1 word | the program writes its pass or fail value here |
 
-Each memory has one real, baked-in defect: instruction memory's is at word 63
-(the last word, deliberately past the program's own length, so it's never
-fetched); data memory's is at word 10, deliberately inside the range the
-firmware actually writes and reads back through real `sw`/`lw` instructions.
+The program writes 16 words to data memory, reads them back, compares them, writes
+the result to the status register and loops.
 
-## The firmware
+## Order after reset
 
-`gen_program.py` builds a small program: write 16 words to data memory (each
-word gets its own byte offset as its value), read them all back and compare,
-then write a PASS or FAIL signature to the status register and loop forever.
-Word 10 — the defect's address — is inside that range, so a real repair bug
-would show up as the CPU's own comparison failing, not just a bypass-scan
-catching it after the fact.
+1. Both memories repair themselves while the CPU is held in reset.
+2. The program is loaded into instruction memory. It can't be loaded earlier,
+   because the BIST writes every word. The testbench writes it directly into the
+   memory array; a real chip would use a boot loader.
+3. The CPU leaves reset when both memories show `self_repair_done` at 1 and
+   `self_repair_busy` at 0. `self_repair_done` alone is one cycle early: the
+   wrapper still connects the memory to the BIST, and the CPU would fetch zeros.
 
-## Boot sequencing: repair runs before the CPU ever starts
+## Run it
 
-`soc_top`'s `cpu_resetn` is gated off both memories' aggregate
-`self_repair_done` (repair completed) **and** `!self_repair_busy` (the repair
-controller has fully returned to idle) — mirroring how a real BISR chip runs
-its power-on self-test to completion in its own reset domain before the
-application core is ever released. The CPU never gets a chance to observe the
-pre-repair, defective state.
-
-This mattered in practice, not just in theory: gating on `self_repair_done`
-alone left a one-cycle gap where the repair controller's internal test-mode
-override was still routing each memory's functional port to the (by-then-idle)
-MBIST path instead of real storage — the CPU would boot into that gap and
-fetch zeroes. Requiring `!self_repair_busy` too closes it.
-
-## Firmware loading has to happen *after* BIST, not before
-
-The instruction memory's content can't simply be preloaded once, before
-simulation starts: march-C's own BIST pass — the same pass that finds and
-repairs the defect — runs across the *entire* array, including whatever the
-program's own bytes would occupy. A preloaded firmware image would just get
-overwritten by the BIST pass before the CPU ever read it. The cocotb test
-instead backdoor-loads the firmware into the memory array directly, in the
-one deterministic window where BIST has already finished (`self_repair_done`
-is high) but the CPU is still held in reset (`self_repair_busy` hasn't
-cleared yet) — the same ordering a real system would use if its boot image
-were loaded by a bootloader or DMA engine only after POST completes.
-
-## Running it
-
-From the repo root, inside `nix develop`:
+From the repository root, inside `nix develop`:
 
 ```bash
 python tests/hardware/run_soc_selfrepair_tb.py
+python tests/hardware/run_soc_hw_selfrepair_tb.py
 ```
 
-The test checks three independent things, matching this project's existing
-"never trust a single signal" discipline: (1) both memories report
-`self_repair_fail == 0`; (2) the CPU's own program reaches its PASS signature
-— proof that real load/store traffic round-tripped correctly through the
-repaired path; (3) a direct, CPU-independent peek at the raw physical cell the
-defect was remapped to (computed from the wrapper's own repair registers, not
-assumed), confirming the actual bits landed where the remap says they should.
+The first checks that both repairs succeed, that the program reports a pass, and
+that the data for word 10 is in the spare row. The second runs the same program on
+OpenRAM's models of the macros. Those have no defects, so it shows that repair does
+nothing to a good memory and that the CPU starts afterwards.
 
-## The hardened variant: `soc_top_hw`
+## Harden soc_top_hw
 
-`hardened/soc_top_hw.sv` reuses `selfrepair_a`/`selfrepair_b` unchanged from
-`flow/multimem/mbist/` — same generator config
-(`redundancy: {num_spare_rows: 1, words_per_row: 4, onchip_selfrepair: true}`, algo march-c) —
-and drives them with this same real RV32I CPU instead of
-`mem_subsystem_mbist.sv`'s plain functional bus. Real macros have no
-defect-injection knob pre-silicon, so this isn't a second repair-correctness
-proof; it's a physical/toolchain-closure target: does the whole
-CPU+repair+real-macro design synthesize, place, route, and sign off through
-LibreLane? `tests/hardware/test_soc_hw_selfrepair.py` (run via
-`tests/hardware/run_soc_hw_selfrepair_tb.py`) simulates it first, generating
-the wrappers with `read_latency: 0` — the same fix `flow/multimem/mbist/`
-needed, since the generator's default `read_latency: 1` is tuned for this
-project's toy behavioral fixtures and phantom-fails against a real macro's
-narrow output-valid window. Repair runs at boot as always, finds nothing to
-repair on the (non-defective) real macros, and the CPU boots and runs the
-same firmware normally afterward.
+Generate the wrappers from the `mbist.yml` in
+[`flow/multimem/mbist/README.md`](../multimem/mbist/README.md) (`selfrepair_a` and
+`selfrepair_b`), edit the paths in `hardened/harden.yml`, then:
 
-`hardened/harden.yml` runs it through
-`autombist harden --config flow/soc/hardened/harden.yml --run`: a
-1400x900um die at 25% placement density, the two macros placed side by side.
-It hardens clean — DRC and LVS clean, `harden --run` exits 0 — under this
-project's documented policy of treating OpenRAM's macro-internal DRC counts
-(legitimate sky130 mask layers used only inside the macro's own geometry,
-not a defect in this project's own logic) as non-fatal signoff, the same
-policy `flow/multimem/mbist/` hardens under; see that directory's README for
-the fuller signoff caveats, which apply here unchanged since both designs
-reuse the identical wrapper/macro pair.
+```bash
+autombist harden --config flow/soc/hardened/harden.yml --run
+```
 
-## What this does and doesn't prove
+The die is 1400 x 900 µm at 25% placement density, with the macros side by side. The
+run exits 0 with LVS clean. The remaining DRC counts come from inside the macros and
+don't stop the flow
+([why](https://ranaumarnadeem.github.io/autoMBIST/librelane.html#what-harden-sets-for-macros)).
 
-`soc_top` itself (the toy-fixture version above) is a simulation-only proof
-— it is not hardened through LibreLane, and PicoRV32 is used as-is with no
-synthesis/timing work of its own. It demonstrates functional, CPU-level
-transparency of on-chip self-repair on a design shaped like a real SoC, and
-— because its memories are defect-injectable — that repair genuinely fixes
-a defect the CPU would otherwise read wrong. Physical closure for this same
-CPU+repair design is covered by its `hardened/soc_top_hw` sibling above
-(and, for the memory-only subsystem without a CPU, by `flow/multimem/`);
-real silicon defects still can't be injected into a compiled macro
-pre-silicon, so neither variant demonstrates repair against an actual
-physical defect.
+## Limits
 
-The bus bridge's address decode only covers the three mapped regions above;
-any other word-aligned address would silently fall through to reading
-`status_reg`, with no bus-error signal back to the CPU. The fixed firmware
-never generates such an address, so this is dormant, not a live bug — but it
-would matter for a more dynamic program, and isn't guarded against here.
-`DATA_BASE`/`STATUS_ADDR` are also hand-kept in sync between `gen_program.py`
-and `soc_top.sv` rather than sharing one source of truth; a future edit to
-one side without the other would silently break the address mapping.
+- `soc_top.sv` is for simulation only and has not been hardened.
+- The bus bridge decodes only the three regions above. Any other address reads the
+  status register, without a bus error.
+- `DATA_BASE` and `STATUS_ADDR` are written in both `gen_program.py` and
+  `soc_top.sv`. Change them together.

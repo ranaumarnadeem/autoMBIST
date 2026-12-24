@@ -237,7 +237,7 @@ controllers:
 | `auto` | the test once per word of a set in which any two bits differ at least once: all-zero, then one word per bit of the bit index. For 16 bits: `0x0000`, `0x5555`, `0x3333`, `0x0F0F`, `0x00FF` |
 | a list, such as `[0x00, 0x55]` | the test once per listed word, in that order. Each word fits in `data_width`, and none appears twice |
 
-It is one BIST for the outside: one `bist_start`, one `bist_done` at the end, and
+From outside it is still one BIST: one `bist_start`, one `bist_done` at the end, and
 `bist_fail` is 1 if any background failed. On-chip self-repair takes the fails of
 every background into account.
 
@@ -362,9 +362,9 @@ the diagnosis log ({doc}`redundancy`).
 
 ## Reset
 
-Every flop of a controller, of the repair and diagnosis blocks beside it and of
-the power-on self-test and repair store blocks (`power_on:`, `repair_store:`) resets asynchronously on `rst_n` by default (`@(posedge clk or negedge
-rst_n)`). Some targets have no such flop: the LUT flops of many FPGA fabrics
+By default every flop resets asynchronously on `rst_n` (`@(posedge clk or
+negedge rst_n)`). That covers the controllers, the repair and diagnosis logic,
+and the power-on and repair store blocks. Some targets have no such flop: the LUT flops of many FPGA fabrics
 reset only on a clock edge. For those, set the reset style at the top of the
 spec:
 
@@ -382,8 +382,9 @@ the same `rst_n`.
 - Hold `rst_n` low over at least one rising edge of `clk`. The testbenches,
   the STIL and the JTAG testbench that autoMBIST writes already do.
 - A pulse on `rst_n` between two clock edges does nothing.
-- A controller on a clock of its own (`clocks:`, {doc}`spec-flow`)
-  needs three edges of that clock with `rst_n` low, because `rst_n` goes through two flops first.
+- A controller on a clock of its own (`clocks:`, {doc}`spec-flow`) needs three
+  edges of that clock with `rst_n` low, because `rst_n` goes through two flops
+  first.
 - The APB block (`apb:`) resets synchronously with either setting. The JTAG
   logic `add_jtag` inserts resets asynchronously with either.
 

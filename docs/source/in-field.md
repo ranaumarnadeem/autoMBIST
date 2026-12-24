@@ -47,11 +47,14 @@ On the MBIST top, with the controller's name in front (`mbist1_field_start`):
 | `field_stopped` | out | the run was stopped: there is no result; valid with `field_done` |
 
 They are also APB registers with `apb:` ({doc}`apb-access`), and `add_jtag` puts
-them on the JTAG network.
+them on the JTAG network. After `add_jtag` the three input pins have no effect: only
+JTAG and the APB registers drive them. A chip that starts the test itself needs `apb:`.
 
-The inputs have no synchronizers: drive them from the controller's clock,
-the MBIST top's `clk` unless the spec gives it another (`clock:`). The APB
-registers for them do have synchronizers then.
+The pins have no synchronizers: drive them from the controller's clock, which is
+`clk` unless the spec gives the controller a `clock:`. JTAG control of `field_start`
+and `field_stop` is synchronized, and so are their APB registers when the controller
+has its own clock. `field_pattern` is not: write it before `field_start` and keep it
+steady until `field_done`.
 
 ## Running it
 

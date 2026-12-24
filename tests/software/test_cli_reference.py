@@ -135,7 +135,7 @@ def _shell_flags(method: str) -> set[str]:
 
 
 def test_the_shell_registers_the_commands_its_section_lists() -> None:
-    listing = re.search(r"([A-Z][a-z]+) commands are registered: (.*?) \S same options", SECTIONS["shell"], re.S)
+    listing = re.search(r"([A-Z][a-z]+) commands are registered: (.*?)\. They take", SECTIONS["shell"], re.S)
     assert listing, "the shell section no longer says which commands are registered"
     listed = re.findall(r"`([a-z_]+)`", listing.group(2))
     registered = _shell_commands()

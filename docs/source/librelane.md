@@ -42,8 +42,8 @@ the emitted `librelane-config.json`, with the PDK from `~/.ciel`; it needs
 
 ## The harden config
 
-A YAML file that `harden` turns into a LibreLane Classic-flow config. Keys
-other than these are ignored.
+A YAML file that `harden` turns into a LibreLane Classic-flow config. Other keys
+are ignored, except inside `design_repair`, where an unknown key is an error.
 
 | Key | Required | Default | Sets |
 |---|---|---|---|
@@ -200,11 +200,9 @@ otherwise.
 ## Hardened designs in this repository
 
 All were hardened with LibreLane 3.0.5 on sky130A, with the harden configs
-committed next to them. Each wrapper was generated from a one-memory config
-in the format used before the spec flow, around a hand-written adapter per
-macro; the READMEs give those configs, and `autombist convert` turns one into
-a spec. Edit the harden config's paths to your generated wrappers and
-units-normalized macros.
+committed next to them. Each wrapper sits around a hand-written adapter for its
+macro. The READMEs give the `mbist.yml` for each. Edit the harden config's paths to
+your generated wrappers and your macros after `fix-lef-units`.
 
 | Design | Algorithm and repair | Macro(s) | Config | Result |
 |---|---|---|---|---|
@@ -212,6 +210,7 @@ units-normalized macros.
 | `selfrepair_x` | March X, on-chip row self-repair, `words_per_row: 4` | `sky130_sram_32b256w` | `flow/newalgo/harden_x.yml` | LVS, routing DRC and antenna clean; setup and hold met at 20 ns; 15 max-slew violations at the slow corners |
 | `selfrepair_mp` | MATS+, on-chip row self-repair, `words_per_row: 4` | `sky130_sram_32b512w` | `flow/newalgo/harden_mp.yml` | LVS, routing DRC and antenna clean; setup and hold met at 20 ns; max-slew violations at the slow corners (54) and typical (7) |
 | `selfrepair_mp` with column repair | MATS+, on-chip row and column self-repair, `words_per_row: 4` | `sky130_sram_32b512w` | `flow/newalgo/harden_mp_col.yml` | LVS, routing DRC and antenna clean; setup and hold met at 20 ns at every corner; 0 max-capacitance; max slew on 5 pins of the `clk` input net at the slow corners only |
+| `soc_top_hw` | A PicoRV32 CPU with two March C on-chip row self-repair wrappers | `sky130_sram_32b256w`, `32b512w` | `flow/soc/hardened/harden.yml` | Flow completes, LVS clean |
 
 Each has nonzero Magic and KLayout DRC counts from inside the macros, as
 described above. `flow/multimem/harden.yml` hardens the same three macros
@@ -226,6 +225,8 @@ without MBIST, as a plain integration example. The figures for each run are in
   an OpenROAD/sky130 limitation
   ([OpenROAD#7118](https://github.com/The-OpenROAD-Project/OpenROAD/issues/7118)).
   See `flow/newalgo/README.md`.
+- `mem_subsystem_mbist` and the `march-1r1w` design were hardened before
+  `words_per_row` was added to their specs, and not again since.
 - No `march-2rw` design, shared controller or spec-flow MBIST top has been
   hardened.
 - `harden` writes LibreLane variables only for the keys above. Any other

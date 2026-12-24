@@ -79,7 +79,8 @@ Spare utilization
 
 ## Yield with redundancy and the multiplier
 
-A die with k defects is repairable with probability R(k), so
+The multiplier M says how many times more good dies you get with the spares than
+without. A die with k defects is repairable with probability R(k), so
 
     Y_red = sum over k of P(k) R(k),   with R(0) = 1
     Y0    = P(0)                       the yield with no redundancy

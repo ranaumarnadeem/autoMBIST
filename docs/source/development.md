@@ -19,7 +19,7 @@ are in {doc}`extending`.
 | `tests/hardware/` | cocotb testbenches, memory fixtures and the `Makefile` that `simulate` drives. Shipped in the package |
 | `tests/golden/` | Golden cases (`cases.yml`), the files `generate` writes for each, `metrics.yml`, `rtl_coverage.yml`, `tool_versions.yml` |
 | `flow/` | Hardened example designs and their harden configs (`multimem`, `newalgo`, `soc`) |
-| `scripts/` | `synthesize_sram.py` (run by `ram-synth`), `openram-local.patch`, `calibrate_yield.py` |
+| `scripts/` | `synthesize_sram.py` (run by `ram-synth`) and its wrapper `synthesize_sram.sh`, `openram-local.patch`, `calibrate_yield.py` |
 | `docs/source/` | This site (Sphinx, MyST Markdown) |
 | `flake.nix`, `flake.lock` | Package and dev shell |
 
@@ -52,10 +52,11 @@ since `PYTHONPATH` is built from the current directory.
 On Linux the shell sets `OBJCACHE=ccache`, so Verilator's C++ compiles go
 through ccache. On macOS it does not.
 
-Move the warptap pin with:
+To move the warptap pin, change the tag in the `warptap` input's URL and the
+`version` of `warptapPkg` in `flake.nix`, then run:
 
 ```bash
-nix flake lock --update-input warptap
+nix flake update warptap
 ```
 
 A manual setup without Nix is in {doc}`installation`. It works, but the tool
@@ -105,6 +106,21 @@ Useful environment variables:
 
 The tests that need FaultFlow carry the `faultflow` marker and skip without
 `FAULTFLOW_HOME` and Yosys. Deselect them with `-m "not faultflow"`.
+
+### Helpers
+
+Modules in `tests/` that any test can import:
+
+| Module | Use |
+|---|---|
+| `cli_errors.py` | Check that a user error gives one line and exit 1 |
+| `wrapper_bench.py` | Drive a generated wrapper's pins from a few lines of Verilog |
+| `fixture_models.py` | Memory models with defects |
+| `synth_netlist.py` | Synthesize a generated controller with Yosys |
+| `golden_tools.py` | The tool-version rule of the golden tests |
+
+Start Yosys through `spec_flow.run_yosys`. A direct start can hang when there is no
+terminal, and `tests/software/test_run_yosys.py` fails on one.
 
 ### The hardware Makefile
 
@@ -199,8 +215,8 @@ they pass, add it to the file by hand, quoted (`'5.050'`).
 
 | Workflow | Triggers | What it does |
 |---|---|---|
-| `.github/workflows/test.yml` | push to `main`, pull requests to `main` or `dev`, manual dispatch | Linux: checks `nix develop --command autombist --help`, then the suite with the 90% coverage gate and `AUTOMBIST_GOLDEN_STRICT=1`. macOS (Apple Silicon): the same suite without the gate. The Linux job caches `~/.cache/ccache` and the engine build cache |
-| `.github/workflows/docs.yml` | the same | Builds this site with `sphinx -W --keep-going` (warnings fail); deploys to GitHub Pages from `main` |
+| `.github/workflows/test.yml` | push to `main`, pull requests to `main` or `dev`, manual dispatch | Linux: checks `nix develop --command autombist --help`, then the suite with the 90% coverage gate and `AUTOMBIST_GOLDEN_STRICT=1`. macOS (Apple Silicon): the same suite without the gate. The Linux job also builds the Nix package and runs `autombist smoke` from it, and caches `~/.cache/ccache` and the engine build cache |
+| `.github/workflows/docs.yml` | push to `main`, pull requests to `main`, manual dispatch | Builds this site with `sphinx -W --keep-going` (warnings fail); deploys to GitHub Pages from `main` |
 
 Pushes to `dev` run nothing. To check a branch before opening a pull request,
 dispatch both workflows on it:
