@@ -8,6 +8,21 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
+## [Unreleased]
+
+### Added
+
+- `repair_store:` works with self-repair controllers on another clock than `clk`. `generate`
+  used to refuse them. Each one gets a small block between the clocks, which loads
+  the repair with one pulse on the controller's clock and lets the store see only a finished
+  repair. There are no new keys or pins, and the stored record keeps its layout. A design
+  with all of these controllers on `clk` gets the same Verilog as before.
+
+### Fixed
+
+- A controller named `apb`, `post` or `store` is refused when the MBIST top has its block of
+  that name. The top used to get two instances with one name, which no tool accepts.
+
 ## [0.9.2] - 2026-12-24
 
 ### Changed

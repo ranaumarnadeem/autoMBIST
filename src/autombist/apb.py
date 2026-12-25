@@ -354,8 +354,10 @@ def _load_recipe(top: str, controller: str, words: str, pause: str, background: 
     ]
 
 
-def _own_clock_notes(top: str, clocks: dict[str, str]) -> list[str]:
+def _own_clock_notes(top: str, clocks: dict[str, str], amap: ApbMap) -> list[str]:
     """Comment lines: what the CPU waits for with a controller on a clock of its own."""
+    pins = {pin.name for pin in amap.pins}
+    stored = "store_changed" in pins and any(f"{ctrl}_self_repair_done" in pins for ctrl in clocks)
     p = _macro(top)
     name = next(iter(clocks))
     c = f"{p}_{_macro(name)}"
@@ -368,6 +370,7 @@ def _own_clock_notes(top: str, clocks: dict[str, str]) -> list[str]:
         f" *   while ({p}_REG({c}_BIST_DONE) & 1) {{ }}",
         " * SELF_REPAIR_DONE clears only when a new self-repair starts: wait for it to read 0,",
         " * then for 1. Write a register wider than one bit only while the controller is stopped.",
+        *([" * STORE_CHANGED counts the new repair by the time SELF_REPAIR_DONE reads 1."] if stored else []),
     ]
 
 
@@ -397,7 +400,7 @@ def render_header(top: str, amap: ApbMap, base: int, spec_file: str, programs: l
         " * bit k % 32, at <PIN> + 4 * (k / 32).",
     ]
     if clocks:
-        lines += _own_clock_notes(top, clocks)
+        lines += _own_clock_notes(top, clocks, amap)
     if programs:
         # Not a controller's own test (its first program), which runs without a load.
         loaded = [q for k, q in enumerate(programs) if k and programs[k - 1].controller == q.controller]

@@ -55,6 +55,7 @@ from autombist.clocks import (
     reset_sync_module,
     reset_wire,
     settle_on_main,
+    stored_on_main,
     sync_module,
 )
 from autombist.in_field import field_cycles, field_patterns, stop_cycles
@@ -193,6 +194,20 @@ def _top_clocks(controllers: list[ControllerOutput], blocks: bool) -> list[str]:
     return used
 
 
+def _check_block_names(controllers: list[ControllerOutput], amap: Any, power: Any, store: Any) -> None:
+    """Refuse a controller whose instance ``u_<name>`` or module ``<top>_<name>`` would be
+    that of one of the MBIST top's own blocks."""
+    blocks = {"apb"} if amap is not None else set()
+    blocks |= {"post"} if power is not None else set()
+    if store is not None:
+        blocks |= {"store"}
+        if store.linked:
+            blocks |= {"store_link", *(f"store_link_{c.name}" for c in store.linked)}
+    for ctrl in controllers:
+        if ctrl.build.name in blocks:
+            raise SpecError(f"rename the controller {ctrl.build.name}: a block of the MBIST top has that name")
+
+
 def _decl(link: PortLink) -> str:
     width = f"[{link.width - 1}:0] " if link.width > 1 else ""
     return f"{link.direction:<6} logic {width}{link.top}"
@@ -210,6 +225,7 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     from autombist import power_on as post_mod
     from autombist import repair_store as store_mod
 
+    _check_block_names(controllers, amap, power, store)
     shared: dict[str, PortLink] = {}
     seen: set[str] = set()
     groups: list[tuple[str, list[PortLink]]] = []
@@ -228,6 +244,12 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     others = [c for c in clocks if c != MAIN_CLOCK]
     crossings = _crossings(controllers, amap, power)
     synced = {c.pin: c.net for c in crossings}  # a status as the blocks on clk see it, or a control from them
+    linked = [c for c in store.linked if c.pin("self_repair_done") in synced] if store is not None else []
+    after_store = {}  # a self-repair is done for the other blocks once the store has its repair
+    for c in linked:
+        done, fail = c.pin("self_repair_done"), c.pin("self_repair_fail")
+        after_store[store_mod.link_net(done)] = f"{synced[done]} && ({synced[fail]} || {c.ok})"
+        synced[done] = store_mod.link_net(done)
     if MAIN_CLOCK in clocks:  # an input also when only the top's own blocks run on it
         shared.setdefault(MAIN_CLOCK, PortLink(MAIN_CLOCK, MAIN_CLOCK, "input", 1))
     if others:
@@ -294,7 +316,8 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     store_controls: set[str] = set()
     if store is not None:
         store_controls = store.controls
-        taken = seen & ({n for _, _, n in store_mod.top_ports(store)} | {store_mod.store_wire(p) for p in store_controls})
+        taken = seen & ({n for _, _, n in store_mod.top_ports(store)} | {store_mod.store_wire(p) for p in store_controls}
+                        | {n for n, _ in store_mod.link_nets(store)} | set(after_store))
         if taken:
             raise SpecError(f"the repair store needs the name {sorted(taken)[0]}; rename the controller or memory "
                             "whose pin has it")
@@ -304,6 +327,8 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
             "// after every reset. nvm_* goes to the chip's rewritable memory. A tester holds",
             "// store_en low" + (", and then post_en does nothing." if power is not None else "."),
         ]
+        if store.linked:
+            lines += [f"// {store_mod.link_module(name)} takes the repair between {MAIN_CLOCK} and a controller's clock."]
     lines += ["", f"module {name} ("]
     decls: list[str] = []
     for ctrl_name, own in groups:
@@ -327,6 +352,12 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     lines += decls + [");", ""]
     lines += render_reset_instances(name, clocks)
     lines += crossing_decls(crossings)
+    if store is not None:
+        lines += store_mod.link_decls(store)
+    if after_store:
+        lines += ["    // Done, for the blocks on clk: once the repair store has the repair, or there is none.",
+                  *(f"    logic {net};" for net in after_store),
+                  *(f"    assign {net} = {value};" for net, value in after_store.items()), ""]
     if amap is not None:
         for pin in amap.pins:
             if pin.role == "control":
@@ -354,17 +385,20 @@ def render_top(name: str, spec_file: str, controllers: list[ControllerOutput], a
     def drive(pin: str) -> str:
         drivers = [pin_net(pin) if pin in one_bit else pin]
         if pin in synced:  # what comes from clk, ORed before the synchronizer
-            return f"{drivers[0]} | {synced[pin]}"
-        if pin in controls:
-            drivers.append(f"apb_{pin}")
-        if pin in post_controls:
-            drivers.append(post_mod.post_wire(pin))
-        if pin in store_controls:
-            drivers.append(store_mod.store_wire(pin))
+            drivers.append(synced[pin])
+        else:
+            if pin in controls:
+                drivers.append(f"apb_{pin}")
+            if pin in post_controls:
+                drivers.append(post_mod.post_wire(pin))
+        if pin in store_controls:  # never through that synchronizer: the repair is steady before its load
+            drivers.append(store.driver(pin))
         return " | ".join(drivers)
 
     if store is not None:
         lines += store_mod.render_instance(name, store, drive("store_save"))
+        lines += store_mod.render_link_instances(
+            name, store, {p: drive(p) for p in (c.pin("repair_load") for c in store.linked)})
 
     for ctrl in controllers:
         lines.append(f"    {ctrl.build.wrapper} u_{ctrl.build.name} (")
@@ -572,6 +606,8 @@ def _write_power_on(result: SpecOutput, spec_file: str) -> None:
             own, main = periods[ctrl.build.clock], periods[MAIN_CLOCK]
             assert own is not None and main is not None  # load_spec asks for them
             limit = limit_on_main(limit, own, main)
+            if repairs and spec.repair_store is not None:
+                limit += stored_on_main(own, main)
             if spec.power_on.schedule[ctrl.build.name] is not None:
                 settle = max(settle, settle_on_main(own, main))
         runs.append(post_mod.PowerOnRun(ctrl.build.name, spec.power_on.schedule[ctrl.build.name], limit, repairs))
@@ -588,8 +624,10 @@ def _write_repair_store(result: SpecOutput, spec_file: str) -> None:
     spec = result.spec
     assert spec.repair_store is not None
     pins = [(c.build.name, [(link.wrapper, link.width) for link in c.links]) for c in result.controllers]
+    clocks = {c.build.name: (c.build.clock, reset_wire(c.build.clock)) for c in result.controllers
+              if c.build.clock != MAIN_CLOCK}
     try:
-        result.repair_store_plan = store_mod.plan(pins, spec.repair_store.word_bits)
+        result.repair_store_plan = store_mod.plan(pins, spec.repair_store.word_bits, clocks)
     except store_mod.RepairStoreError as exc:
         raise SpecError(f"repair_store: {exc}") from None
     result.repair_store = result.out / f"{spec.name}_store.v"

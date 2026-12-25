@@ -62,6 +62,14 @@ def limit_on_main(limit: int, period_ns: float, main_ns: float) -> int:
     return cycles_on(limit + 4, period_ns, main_ns) + 5
 
 
+def stored_on_main(period_ns: float, main_ns: float) -> int:
+    """What a controller's self-repair takes longer to look done on ``clk`` when the repair
+    store must have its repair first, in cycles of ``clk``. The link's request, answer and
+    release take up to 5 cycles of the controller's clock and 8 of ``clk``, and one for an
+    earlier result can still be under way."""
+    return cycles_on(10, period_ns, main_ns) + 16
+
+
 def settle_on_main(period_ns: float, main_ns: float) -> int:
     """``clk`` cycles until a controller surely acted on a control: a flop on ``clk``,
     then up to four edges of its clock, and one cycle more."""
