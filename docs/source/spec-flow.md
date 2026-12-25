@@ -122,7 +122,9 @@ controllers:
   {doc}`apb-access` and {doc}`power-on`.
 - `power_on:` with a controller on another clock needs `clk`'s period in
   `clocks:` too: the block counts its time limits in `clk` cycles.
-- `repair_store:` needs every controller with self-repair on `clk`.
+- `repair_store:` reaches a controller on another clock through a block of its own
+  (`<name>_store_link`). Its clock must run after reset, or `store_ready` never
+  rises. See {doc}`repair-store`.
 
 ### Errors and starter file
 

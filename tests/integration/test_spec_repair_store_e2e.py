@@ -55,6 +55,24 @@ def _data(store=True, **top) -> dict:
     }
 
 
+def two_clocks(clocks: dict, off: tuple[str, ...] = ("mbist2",), store=True, **top) -> dict:
+    """The same design with the controllers in ``off`` on cpu_clk."""
+    data = _data(store, clocks=clocks, **top)
+    for name in off:
+        data["controllers"][name]["clock"] = "cpu_clk"
+    return data
+
+
+#: The design on one clock, and with mbist2 on a faster and a slower one.
+CLOCKS = {"one_clock": None, "fast_cpu": {"clk": {"period_ns": 10}, "cpu_clk": {"period_ns": 3.7}},
+          "slow_cpu": {"clk": {"period_ns": 3.7}, "cpu_clk": {"period_ns": 10}}}
+each_clock = pytest.mark.parametrize("clocks", CLOCKS.values(), ids=CLOCKS)
+
+
+def _on(clocks: dict | None, store=True, **top) -> dict:
+    return two_clocks(clocks, store=store, **top) if clocks else _data(store, **top)
+
+
 def _generate(tmp_path: Path, data: dict) -> tuple[Path, dict]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     spec = tmp_path / "mbist.yml"
@@ -76,7 +94,7 @@ _TB = """\
 `timescale 1ns/1ps
 module tb;
     logic clk = 0, rst_n = 0, post_en = 0, store_en = 0, store_save = 0;
-    always #5 clk = ~clk;
+    always #{half} clk = ~clk;
     wire post_done, post_fail, store_ready, store_busy, store_changed, store_error;
     wire [1:0] post_failed;
     wire nvm_req, nvm_we;
@@ -111,11 +129,15 @@ module tb;
         .store_busy(store_busy), .store_changed(store_changed), .store_error(store_error), .nvm_req(nvm_req),
         .nvm_we(nvm_we), .nvm_addr(nvm_addr), .nvm_wdata(nvm_wdata), .nvm_rdata(nvm_rdata), .nvm_ack(nvm_ack){conns});
 
+    task pause(input integer cycles); begin  // of every clock
+       {pause_cpu} repeat (cycles) @(negedge clk);
+    end endtask
     task boot(input load, input post); begin  // a reset, the load, and the power-on self-test
-        rst_n = 0; store_en = 0; post_en = 0; repeat (3) @(negedge clk);
+        rst_n = 0; store_en = 0; post_en = 0; pause(3);
         store_en = load; post_en = post; rst_n = 1;
-        if (load) wait (store_ready);
-        if (post) wait (post_done);
+        // Seen on clk: between its edges a netlist's store_ready, which is not a flop, can show anything.
+        if (load) while (!store_ready) @(negedge clk);
+        if (post) while (!post_done) @(negedge clk);
         repeat (3) @(negedge clk);
     end endtask
     task status(input [8*16-1:0] name);
@@ -123,16 +145,16 @@ module tb;
                  store_error, writes, post_done, post_failed);
     endtask
     task save; begin
-        store_save = 1; @(negedge clk); store_save = 0; @(negedge clk);
+        @(negedge clk); store_save = 1; @(negedge clk); store_save = 0; @(negedge clk);
         while (store_busy) @(negedge clk);
         repeat (2) @(negedge clk);
     end endtask
     task bist(input [8*16-1:0] name); begin  // no self-repair: what the loaded repair does on its own
         mbist1_test_mode = 1; mbist2_test_mode = 1; mbist1_bist_start = 1; mbist2_bist_start = 1;
-        n = 0; while (!(mbist1_bist_done && mbist2_bist_done) && n < 20000) begin @(negedge clk); n = n + 1; end
+        n = 0; while (!(mbist1_bist_done && mbist2_bist_done) && n < 200000) begin @(negedge clk); n = n + 1; end
         $display("BIST %0s done=%b fail=%b", name, {{mbist2_bist_done, mbist1_bist_done}}, {{mbist2_bist_fail, mbist1_bist_fail}});
-        mbist1_bist_start = 0; mbist2_bist_start = 0; @(negedge clk);
-        mbist1_test_mode = 0; mbist2_test_mode = 0; repeat (4) @(negedge clk);
+        mbist1_bist_start = 0; mbist2_bist_start = 0; pause(1);
+        mbist1_test_mode = 0; mbist2_test_mode = 0; pause(4);
     end endtask
     task dump(input [8*16-1:0] name);
         for (i = 0; i < {words}; i = i + 1) $display("NVM %0s %h", name, nvm[i]);
@@ -187,7 +209,7 @@ def _simulate(tmp_path: Path, out: Path, build: dict, body: list[str], *, slow: 
     decls, conns, init = [], [], ["#1;"]
     for pin in (p for ctrl in build["controllers"] for p in ctrl["pins"]):
         top = pin["top"]
-        if top in ("clk", "rst_n"):
+        if top in ("clk", "cpu_clk", "rst_n"):
             continue
         decls.append(f"    logic [{pin['width'] - 1}:0] {top};")
         conns.append(f", .{top}({top})")
@@ -196,10 +218,16 @@ def _simulate(tmp_path: Path, out: Path, build: dict, body: list[str], *, slow: 
     if "apb" in build:
         conns += [f", .{p}({p})" for p in ("apb_presetn", "apb_psel", "apb_penable", "apb_pwrite", "apb_paddr",
                                            "apb_pwdata", "apb_prdata", "apb_pready", "apb_pslverr")]
+    period = {c: p["period_ns"] for c, p in build.get("clocks", {}).items()}
+    if "cpu_clk" in period:
+        decls.append("    logic cpu_clk = 0, stop_cpu = 0;\n"
+                     f"    always #{period['cpu_clk'] / 2:.3f} if (!stop_cpu) cpu_clk = ~cpu_clk;")
+        conns.append(", .cpu_clk(cpu_clk)")
     tb = tmp_path / "tb_store.sv"
     width = store["word_bits"]
     tb.write_text(_TB.format(
-        memory=memory.format(w=width),
+        half=f"{(period.get('clk') or 10) / 2:g}",
+        pause_cpu=" repeat (cycles) @(negedge cpu_clk);" if "cpu_clk" in period else "", memory=memory.format(w=width),
         top=TOP, a=max(1, (store["words"] - 1).bit_length()), w=store["word_bits"], words=store["words"], slow=slow,
         blank=blank, decls="\n".join(decls), conns="".join(conns), init="\n".join(f"        {x}" for x in init),
         body="\n".join(f"        {x}" for x in body)) + "\n".join(models.values()))
@@ -396,6 +424,24 @@ def test_a_name_the_block_needs_is_refused(tmp_path):
 
 
 @needs_sim
+@pytest.mark.parametrize("name", ["store", "post", "apb", "store_link", "store_link_mbist1"])
+def test_a_controller_named_like_a_block_is_refused(tmp_path, name):
+    """Its instance or module would have the block's name. The last two exist only with a link."""
+    def generate(**top):
+        data = _data(**top)
+        data["controllers"] = {"mbist1": data["controllers"]["mbist1"], name: data["controllers"]["mbist2"]}
+        data["controllers"]["mbist1"].update({"clock": "cpu_clk"} if "clocks" in top else {})
+        spec = tmp_path / "mbist.yml"
+        spec.write_text(yaml.safe_dump(data, sort_keys=False))
+        return CliRunner().invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")])
+
+    result = generate(apb=True, clocks=CLOCKS["fast_cpu"])
+    assert result.exit_code != 0 and f"rename the controller {name}:" in " ".join(result.output.split()), result.output
+    without = {"store": {"store": None}, "post": {"power_on": None}}.get(name, {})
+    assert generate(**without).exit_code == 0
+
+
+@needs_sim
 @pytest.mark.skipif(shutil.which("verilator") is None, reason="needs Verilator")
 @pytest.mark.parametrize("bits", repair_store.WORD_BITS)
 def test_the_top_with_its_repair_store_lints(tmp_path, bits):
@@ -434,15 +480,24 @@ def test_the_adapter_in_the_docs_works(tmp_path):
 
 
 @needs_sim
-def test_the_synthesized_block_does_the_same(tmp_path):
-    out, build = _generate(tmp_path, _data())
-    netlist = tmp_path / "store_netlist.v"
-    block = out / build["repair_store"]["verilog"]
-    synth = run_yosys("-p", f"read_verilog -sv {block}; synth -flatten -top {TOP}_store; "
-                            f"write_verilog -noattr {netlist}")
-    assert synth.returncode == 0, synth.stderr
-    sources = [netlist if s == block else s for s in _sources(out, build)]
-    assert netlist in sources
+@each_clock
+def test_the_synthesized_block_does_the_same(tmp_path, clocks):
+    out, build = _generate(tmp_path, _on(clocks))
+    block, top = out / build["repair_store"]["verilog"], out / build["top"]
+    modules = [f"{TOP}_store"]
+    if clocks:  # the netlist of the link has its width in it
+        modules.append(f"{TOP}_store_link")
+        text = top.read_text()
+        (width,) = re.findall(rf"{TOP}_store_link #\(\.WIDTH\((\d+)\)\)", text)
+        top.write_text(text.replace(f"_store_link #(.WIDTH({width}))", "_store_link"))
+    netlists = []
+    for module in modules:
+        netlists.append(tmp_path / f"{module}_netlist.v")
+        size = f"chparam -set WIDTH {width} {module}; " if module.endswith("_link") else ""
+        synth = run_yosys("-p", f"read_verilog -sv {block}; {size}synth -flatten -top {module}; "
+                                f"write_verilog -noattr {netlists[-1]}")
+        assert synth.returncode == 0, synth.stderr
+    sources = [s for s in _sources(out, build) if s != block] + netlists
     _check_life(_simulate(tmp_path, out, build, LIFE, sources=sources), out, build)
 
 
@@ -523,9 +578,10 @@ def test_the_address_of_an_unused_spare_is_no_new_repair(tmp_path):
 
 
 @needs_sim
-def test_a_reset_during_a_save_loads_the_old_repair_the_new_one_or_none(tmp_path):
+@each_clock
+def test_a_reset_during_a_save_loads_the_old_repair_the_new_one_or_none(tmp_path, clocks):
     """The save of a second repair, cut off after each number of words."""
-    out, build = _generate(tmp_path, _data({"word_bits": 8}))
+    out, build = _generate(tmp_path, _on(clocks, {"word_bits": 8}))
     words = build["repair_store"]["words"]
     copy = f"for (i = 0; i < {words}; i = i + 1)"
     stdout = _simulate(tmp_path, out, build, [
@@ -555,10 +611,11 @@ def test_a_reset_during_a_save_loads_the_old_repair_the_new_one_or_none(tmp_path
 
 
 @needs_sim
-def test_a_failed_or_missing_self_repair_keeps_what_is_stored(tmp_path):
+@each_clock
+def test_a_failed_or_missing_self_repair_keeps_what_is_stored(tmp_path, clocks):
     """mbist2 can't be repaired any more; mbist1 finds one more bad cell. Saving
     adds mbist1's and keeps mbist2's old repair. Then only mbist1 runs at all."""
-    out, build = _generate(tmp_path, _data())
+    out, build = _generate(tmp_path, _on(clocks))
     words = build["repair_store"]["words"]
     flood = ["for (i = 0; i < 16; i = i + 1) dut.u_mbist2.u_sram.sa1_mask[i] = 255;"]
     stdout = _simulate(tmp_path, out, build, [

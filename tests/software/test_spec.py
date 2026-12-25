@@ -298,11 +298,12 @@ def test_the_blocks_on_clk_keep_it_in_use(tmp_path):
     assert spec_from_data(data, base=tmp_path).clocks == {"cpu_clk": 2.0}
 
 
-def test_the_repair_store_needs_its_controllers_on_clk(tmp_path):
+def test_the_repair_store_takes_controllers_on_any_clock(tmp_path):
     data = _clocked({"cpu_clk": {"period_ns": 2}}, repair_store=True)
     repair = {"num_spare_rows": 1, "onchip_selfrepair": True}
     data["controllers"]["a"]["repair"] = dict(repair)
     assert spec_from_data(data, base=tmp_path).controllers["b"].clock == "cpu_clk"  # it has nothing to store
     data["controllers"]["b"]["repair"] = dict(repair)
-    with pytest.raises(SpecError, match="controllers.b.clock: repair_store: .* only with self-repair controllers on clk"):
-        spec_from_data(data, base=tmp_path)
+    spec = spec_from_data(data, base=tmp_path)
+    assert spec.controllers["b"].clock == "cpu_clk" and spec.controllers["b"].repair["onchip_repair_output"] is True
+    assert spec.clocks == {"clk": None, "cpu_clk": 2.0}  # the store needs no period of its own clock

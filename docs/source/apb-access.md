@@ -152,6 +152,9 @@ The run is the same, with two rules more. `<name>_apb.h` has them too:
   wider than one bit only while the controller is stopped. They have no
   synchronizer.
 
+With `repair_store:`, `self_repair_done` of such a controller reads 1 only once the
+store has the new repair, so `store_changed` is right from then on.
+
 `_MAX_CYCLES` counts the controller's own clock.
 
 ## JTAG and APB together

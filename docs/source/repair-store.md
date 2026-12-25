@@ -42,8 +42,10 @@ read the repair from the `repaired_*` pins and store it your own way.
 | `nvm_req`, `nvm_we`, `nvm_addr`, `nvm_wdata` | out | a request to your memory |
 | `nvm_rdata`, `nvm_ack` | in | its answer |
 
-All of them are on the MBIST top's `clk`, with no synchronizers. The controllers
-with self-repair must be on `clk` too; others may have a clock of their own.
+All of them are on the MBIST top's `clk`, with no synchronizers. The outputs are
+not all straight from a flip-flop, so register one on `clk` before you use it on
+another clock. The controllers may have clocks of their own, see
+[below](#controllers-on-another-clock).
 
 ## After a reset
 
@@ -85,6 +87,30 @@ With `apb:`, the CPU can do all of this: `store_save` is a register it writes,
 and `store_ready`, `store_busy`, `store_changed` and `store_error` are
 registers it reads ({doc}`apb-access`). Over APB, write 1 and then 0 to
 `store_save`.
+
+## Controllers on another clock
+
+A controller with self-repair may run on a clock from `clocks:`
+({doc}`spec-flow`). For each one, the MBIST top gets a small block between the
+two clocks: module `<name>_store_link`, instance `u_store_link_<controller>`,
+in the same file as the store. Loading and saving work as above, with these
+additions:
+
+- **Its clock must run after reset.** `store_ready` rises once every controller
+  has taken its repair. While one of the clocks stands still, `store_ready` stays
+  low and the power-on self-test waits.
+- **What to wait for before a save:** `post_done`, or `self_repair_done` read over
+  APB. When they are 1, `store_changed` already counts the new repair. The
+  controller's own `self_repair_done` pin and its JTAG bit are earlier by a few
+  cycles of both clocks, so after those wait for `store_changed` itself.
+- A save while that controller runs its self-repair again stores the repair it
+  had before or the new one, never a mix.
+- After a repair is loaded over JTAG or APB, `store_changed`, and
+  `self_repair_done` over APB, can read 0 for a few cycles.
+
+For your clock-domain check: the repair crosses without synchronizers, held
+stable by a handshake in the link. {doc}`known-issues` lists what synthesis and
+timing must respect.
 
 ## Connecting your memory
 
@@ -154,6 +180,9 @@ The cost follows the number of repair bits: one flip-flop each, with the logic
 to load, compare and save it. On top come the CRC and the read-back check. When
 the record takes several words, a narrower `word_bits` makes the block smaller:
 2332 cells with 8 bits in the last row.
+
+A controller on another clock adds its link: 18 flip-flops and one more per
+repair bit, 51 cells in all for 15 bits and 96 for 60.
 
 **If the chip has a CPU, the pins alone may do.** Set `onchip_repair_output` and
 `onchip_repair_persistence` instead of `repair_store:`, and let software read

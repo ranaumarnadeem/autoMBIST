@@ -525,9 +525,6 @@ def _load_clocks(value: Any, controllers: dict[str, ControllerSpec], blocks: lis
             raise SpecError(f"controllers.{ctrl.name}.clock: no clock {ctrl.clock!r} in clocks: -- {hint}")
         if ctrl.clock == MAIN_CLOCK:
             continue
-        if "repair_store" in blocks and (ctrl.repair or {}).get("onchip_selfrepair"):
-            raise SpecError(f"controllers.{ctrl.name}.clock: repair_store: loads its repair, and works only with "
-                            f"self-repair controllers on {MAIN_CLOCK}")
         if "power_on" in blocks and MAIN_CLOCK not in listed:
             raise SpecError(f"power_on: counts {MAIN_CLOCK} cycles, and {ctrl.name} runs on {ctrl.clock}: give "
                             f"{MAIN_CLOCK}'s period too, e.g. clocks: {{ {MAIN_CLOCK}: {{ period_ns: 10 }} }}")

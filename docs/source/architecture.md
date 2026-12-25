@@ -116,7 +116,8 @@ wrapper's ports with Yosys and writes the MBIST top (`render_top`, one instance
 `u_<controller>` per controller), `jtag.yml` (only if none exists),
 `build.json` and `report.txt`. When the spec asks for them, it also writes
 `<name>_apb.v` and `.h`, `<name>_post.v` and `<name>_store.v`. With `clocks:`, the
-top gets a reset release and synchronizers for each clock. For a programmable controller, `report.txt`
+top gets a reset release and synchronizers for each clock, and `<name>_store.v` the
+link to a self-repair controller on another clock. For a programmable controller, `report.txt`
 gives its Yosys cell count next to the same controller built fixed.
 
 ### The wrapper template

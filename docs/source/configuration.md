@@ -30,7 +30,7 @@ controllers:
 | `reset` | string | `async` | `async` or `sync`: how every controller's flops reset on `rst_n` ([Reset](configuring.md#reset)) |
 | `clocks` | mapping | none | clocks for controllers that are not on `clk`, each `{ period_ns: <number> }`, at least 0.002; something must run on each. A name must not be another pin of the MBIST top, `rst_n` or a JTAG pin (`tck`, `tms`, `tdi`, `tdo`, `trst_n`). `clk` may be listed to give its period, and must be with `power_on` ({doc}`spec-flow`) |
 | `power_on` | `true` or mapping | none | a power-on self-test block in the MBIST top ({doc}`power-on`). The mapping's one key, `schedule`, gives controllers a group number from 0 up, or `off`; a controller not listed is in group 0. `true` runs every controller at once |
-| `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`, and every such controller on `clk`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
+| `repair_store` | `true` or mapping | none | a block in the MBIST top that keeps the on-chip repair in the chip's rewritable memory ({doc}`repair-store`). Needs a controller with `onchip_selfrepair`. The mapping's one key, `word_bits`, is the memory's word width: 8, 16, 32 (default) or 64 |
 
 Rules for the whole file:
 

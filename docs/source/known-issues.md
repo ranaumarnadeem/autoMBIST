@@ -57,7 +57,8 @@ These combinations are refused by `generate` with a message naming them:
   or on a two-port memory.
 - `data_backgrounds` on a programmable controller, which takes its background
   with each test.
-- `repair_store` with a self-repair controller on another clock than `clk`.
+- A controller named `apb`, `post` or `store` next to the MBIST top's block of
+  that name.
 - `power_on` with a controller on another clock, when `clocks:` doesn't give
   `clk`'s period.
 
@@ -100,7 +101,12 @@ Details are in {doc}`test-access`.
   arrive a cycle late; they do not prove the crossings. Run your own clock-domain check on the MBIST top.
 - No timing constraints are written. Treat the clocks as asynchronous to each
   other, and don't let synthesis or retiming change the flops of `<name>_sync`,
-  `<name>_jtag_sync` and `<name>_reset_sync`. TCK is asynchronous to them too.
+  `<name>_jtag_sync`, `<name>_reset_sync` and `<name>_store_link`. TCK is asynchronous to them too.
+- With `repair_store:` and a controller on another clock, the repair goes straight
+  between the clocks, both ways: `store_*_fuse_*` from the store to the controller, and
+  `link_*_repaired_*` from the link to the store. So does `copy_ok` inside the link. These
+  signals are steady while they are used. Keep the delay of the paths below two cycles of
+  the receiving clock.
 - Chips made with 0.9.0 or earlier have no synchronizer on the JTAG controls
   (`test_mode`, `bist_start` and the others). Their STIL stops the functional
   clocks while TCK shifts, so it is safe there; stop those clocks as well when

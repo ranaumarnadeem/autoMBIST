@@ -17,6 +17,13 @@ zeros or all ones is blank, not an error.
 
 The block works through the record one bit per clock cycle, to stay small.
 
+A controller on another clock than the block's is reached through a link (module
+``<top>_store_link``, one per such controller). It turns the block's load, held until
+the controller took it, into one pulse on the controller's clock. The other way it
+keeps a copy of the controller's repair that changes only while the block does not
+look: a new self-repair clears the repair at once, and read directly, a save could
+store a mix of old and new with a good CRC.
+
 This module uses only the standard library: data in, text out.
 """
 
@@ -57,9 +64,21 @@ class StoreField:
 class StoreController:
     name: str
     fields: tuple[StoreField, ...]
+    clock: str = "clk"     # the MBIST top's clock it runs on, and that clock's reset
+    reset: str = "rst_n"
 
     def pin(self, pin: str) -> str:
         return f"{self.name}_{pin}"
+
+    @property
+    def linked(self) -> bool:
+        """It runs on another clock than the block, so it has a link."""
+        return self.clock != "clk"
+
+    @property
+    def ok(self) -> str:
+        """The link's net: the copy holds the repair of a self-repair that passed."""
+        return link_net(self.pin("ok"))
 
 
 @dataclass(frozen=True)
@@ -104,6 +123,16 @@ class StorePlan:
         pins = {f.load for c in self.controllers for f in c.fields}
         return pins | {c.pin("repair_load") for c in self.controllers}
 
+    @property
+    def linked(self) -> tuple[StoreController, ...]:
+        return tuple(c for c in self.controllers if c.linked)
+
+    def driver(self, pin: str) -> str:
+        """The MBIST top's net that takes the block's value to control pin ``pin``."""
+        if any(pin == c.pin("repair_load") for c in self.linked):
+            return link_net(pin)
+        return store_wire(pin)
+
 
 def crc16(value: int, bits: int, start: int) -> int:
     """The record's CRC of the low ``bits`` bits of ``value``, bit 0 first."""
@@ -114,9 +143,12 @@ def crc16(value: int, bits: int, start: int) -> int:
     return crc
 
 
-def plan(controllers: list[tuple[str, list[tuple[str, int]]]], word_bits: int = DEFAULT_WORD_BITS) -> StorePlan:
+def plan(controllers: list[tuple[str, list[tuple[str, int]]]], word_bits: int = DEFAULT_WORD_BITS,
+         clocks: dict[str, tuple[str, str]] | None = None) -> StorePlan:
     """``controllers``: each one's name and its wrapper's pins, ``(name, width)``.
-    A controller with no ``repaired_*`` pins has nothing to store and is left out."""
+    A controller with no ``repaired_*`` pins has nothing to store and is left out.
+    ``clocks``: the clock and reset, as the MBIST top names them, of each controller
+    that is not on ``clk``."""
     if word_bits not in WORD_BITS:
         raise RepairStoreError(f"word_bits must be one of {', '.join(map(str, WORD_BITS))}, got {word_bits!r}")
     planned = []
@@ -133,7 +165,7 @@ def plan(controllers: list[tuple[str, list[tuple[str, int]]]], word_bits: int = 
                 raise RepairStoreError(f"{name}: no {load} pin of {width} bits to load {pin} back through")
             fields.append(StoreField(f"{name}_{pin}", f"{name}_{load}", width))
         if fields:
-            planned.append(StoreController(name, tuple(fields)))
+            planned.append(StoreController(name, tuple(fields), *(clocks or {}).get(name, ())))
     if not planned:
         raise RepairStoreError("no controller repairs its memories on-chip, so there is nothing to store")
     return StorePlan(tuple(planned), word_bits)
@@ -146,6 +178,15 @@ def module_name(top: str) -> str:
 def store_wire(pin: str) -> str:
     """The block's port (and the MBIST top's wire) for a controller's control pin."""
     return f"store_{pin}"
+
+
+def link_module(top: str) -> str:
+    return f"{top}_store_link"
+
+
+def link_net(pin: str) -> str:
+    """The MBIST top's net on the link's side away from ``pin``'s own clock."""
+    return f"link_{pin}"
 
 
 def _range(width: int) -> str:
@@ -194,10 +235,144 @@ def render_instance(top: str, store: StorePlan, save: str = "store_save") -> lis
     conns = [".clk(clk)", ".rst_n(rst_n)"]
     conns += [f".{n}({save if n == 'store_save' else n})" for _, _, n in top_ports(store)]
     conns += [f".{store_wire(pin)}({store_wire(pin)})" for pin, _ in _load_pins(store)]
-    conns += [f".{pin}({pin})" for pin, _ in _read_pins(store)]
+    seen = {pin: pin for pin, _ in _read_pins(store)}
+    for ctrl in store.linked:  # the link's copy, good only while its ok is high
+        seen.update({f.shown: link_net(f.shown) for f in ctrl.fields})
+        seen[ctrl.pin("repair_load_done")] = link_net(ctrl.pin("repair_load_done"))
+        seen[ctrl.pin("self_repair_done")], seen[ctrl.pin("self_repair_fail")] = ctrl.ok, "1'b0"
+    conns += [f".{pin}({net})" for pin, net in seen.items()]
     lines += ["", f"    {module_name(top)} u_store ("]
     lines += [f"        {c}" + ("," if i < len(conns) - 1 else "") for i, c in enumerate(conns)]
     return lines + ["    );", ""]
+
+
+def link_nets(store: StorePlan) -> list[tuple[str, int]]:
+    """The links' nets in the MBIST top."""
+    nets = []
+    for ctrl in store.linked:
+        nets += [(link_net(ctrl.pin("repair_load")), 1), (link_net(ctrl.pin("repair_load_done")), 1), (ctrl.ok, 1)]
+        nets += [(link_net(f.shown), f.width) for f in ctrl.fields]
+    return nets
+
+
+def link_decls(store: StorePlan) -> list[str]:
+    lines = [f"    logic {_range(width)}{net};" for net, width in link_nets(store)]
+    return [*lines, ""] if lines else []
+
+
+def render_link_instances(top: str, store: StorePlan, loads: dict[str, str]) -> list[str]:
+    """One link per controller off ``clk``. ``loads``: what drives each one's
+    ``repair_load``, by the pin's name."""
+    lines = []
+    for ctrl in store.linked:
+        def joined(names: list[str]) -> str:
+            return names[0] if len(names) == 1 else "{" + ", ".join(reversed(names)) + "}"
+
+        load, done = ctrl.pin("repair_load"), ctrl.pin("repair_load_done")
+        lines += [
+            f"    {link_module(top)} #(.WIDTH({sum(f.width for f in ctrl.fields)})) u_store_link_{ctrl.name} (",
+            f"        .clk(clk), .rst_n(rst_n), .own_clk({ctrl.clock}), .own_rst_n({ctrl.reset}),",
+            f"        .load({store_wire(load)}), .own_load({link_net(load)}),",
+            f"        .own_load_done({done}), .load_done({link_net(done)}),",
+            f"        .own_ok({ctrl.pin('self_repair_done')} && !{ctrl.pin('self_repair_fail')}),",
+            f"        .own_reload({loads[load]}),",
+            f"        .own_repair({joined([f.shown for f in ctrl.fields])}),",
+            f"        .ok({ctrl.ok}),",
+            f"        .repair({joined([link_net(f.shown) for f in ctrl.fields])})",
+            "    );",
+            "",
+        ]
+    return lines
+
+
+def render_link(top: str, *, reset: str = "async") -> str:
+    """The link between the repair store and one controller on another clock."""
+    def edge(rst: str) -> str:
+        return "" if reset == "sync" else f" or negedge {rst}"
+
+    return "\n".join([
+        "// Between the repair store, on clk, and one controller on own_clk.",
+        "// Loading: load stays high, with the repair steady on the controller's pins, until",
+        "// load_done; the controller gets one pulse. Saving: repair is a copy of the",
+        "// controller's, taken only while ok is low, so clk never sees it change.",
+        f"module {link_module(top)} #(",
+        "    parameter WIDTH = 1",
+        ") (",
+        "    input  logic clk,",
+        "    input  logic rst_n,",
+        "    input  logic own_clk,",
+        "    input  logic own_rst_n,",
+        "    input  logic load,",
+        "    output logic own_load,",
+        "    input  logic own_load_done,",
+        "    output logic load_done,",
+        "    input  logic own_ok,              // its self-repair is done and passed",
+        "    input  logic own_reload,          // a repair is loaded, from any side: own_repair changes",
+        "    input  logic [WIDTH-1:0] own_repair,",
+        "    output logic ok,",
+        "    output logic [WIDTH-1:0] repair",
+        ");",
+        "",
+        "    logic load_out, load_back, load_back_q, req, ack, copy_ok, changed, reloaded;",
+        "    logic [2:0] load_in;",
+        "    logic [1:0] req_in, ack_in, reload_q;",
+        "",
+        "    assign own_load = load_in[1] && !load_in[2];",
+        "    // own_repair follows a load within two cycles. A load held high counts as two, its",
+        "    // start and its end: the copy must not be asked for again and again meanwhile.",
+        "    assign reloaded = own_reload != reload_q[0] || reload_q[0] != reload_q[1];",
+        "",
+        f"    always_ff @(posedge own_clk{edge('own_rst_n')}) begin",
+        "        if (!own_rst_n) begin",
+        "            load_in   <= '0;",
+        "            load_back <= 1'b0;",
+        "            ack_in    <= '0;",
+        "            req       <= 1'b0;",
+        "            copy_ok   <= 1'b0;",
+        "            changed   <= 1'b1;",
+        "            reload_q  <= '0;",
+        "            repair    <= '0;",
+        "        end else begin",
+        "            load_in   <= {load_in[1:0], load_out};",
+        "            load_back <= own_load_done;",
+        "            ack_in    <= {ack_in[0], ack};",
+        "            reload_q  <= {reload_q[0], own_reload};",
+        "            if (!own_ok || reloaded) changed <= 1'b1;",
+        "            if (!req) begin",
+        "                // Ask when the copy is out of date: a new repair, or none any more.",
+        "                if (!ack_in[1]) req <= own_ok ? changed : copy_ok;",
+        "            end else if (ack_in[1]) begin  // ok is low on clk now",
+        "                req     <= 1'b0;",
+        "                copy_ok <= own_ok;",
+        "                if (own_ok) begin",
+        "                    repair  <= own_repair;",
+        "                    changed <= reloaded;",
+        "                end",
+        "            end",
+        "        end",
+        "    end",
+        "",
+        f"    always_ff @(posedge clk{edge('rst_n')}) begin",
+        "        if (!rst_n) begin",
+        "            load_out    <= 1'b0;",
+        "            load_back_q <= 1'b0;",
+        "            load_done   <= 1'b0;",
+        "            req_in      <= '0;",
+        "            ack         <= 1'b0;",
+        "            ok          <= 1'b0;",
+        "        end else begin",
+        "            load_out    <= load;",
+        "            load_back_q <= load_back;",
+        "            load_done   <= load_back_q;",
+        "            req_in      <= {req_in[0], req};",
+        "            ack         <= req_in[1];",
+        "            if (req_in[1]) ok <= 1'b0;",
+        "            else if (ack)  ok <= copy_ok;  // the copy is taken, and stays until the next request",
+        "        end",
+        "    end",
+        "",
+        "endmodule",
+    ]) + "\n"
 
 
 def render_store(top: str, store: StorePlan, spec_file: str, *, reset: str = "async") -> str:
@@ -228,6 +403,9 @@ def render_store(top: str, store: StorePlan, spec_file: str, *, reset: str = "as
         for f in ctrl.fields:
             lines.append(f"//   bit {offset}: {f.shown} ({f.width})")
             offset += f.width
+    if store.linked:
+        lines += ["//", f"// On another clock, through {link_module(top)}: "
+                  + ", ".join(f"{c.name} ({c.clock})" for c in store.linked) + "."]
     ports = ["input  logic clk", "input  logic rst_n", *top_port_decls(store)]
     ports += [f"output logic {_range(width)}{store_wire(pin)}" for pin, width in _load_pins(store)]
     ports += [f"input  logic {_range(width)}{pin}" for pin, width in _read_pins(store)]
@@ -258,13 +436,15 @@ def render_store(top: str, store: StorePlan, spec_file: str, *, reset: str = "as
     for i, ctrl in enumerate(store.controllers):
         bit = "" if n == 1 else f"[{i}]"
         first = offset
+        # Through a link, the repair and its load stay until every controller answered.
+        load = "(state == S_LOAD || state == S_WAIT)" if ctrl.linked else "(state == S_LOAD)"
         for f in ctrl.fields:
             part = f"[{offset}]" if f.width == 1 else f"[{offset + f.width - 1}:{offset}]"
-            lines.append(f"    assign {store_wire(f.load)} = (state == S_LOAD) ? held{part} : '0;")
+            lines.append(f"    assign {store_wire(f.load)} = {load} ? held{part} : '0;")
             offset += f.width
         shown = "{" + ", ".join(f.shown for f in reversed(ctrl.fields)) + "}"
         lines += [
-            f"    assign {store_wire(ctrl.pin('repair_load'))} = (state == S_LOAD);",
+            f"    assign {store_wire(ctrl.pin('repair_load'))} = {load};",
             f"    assign loaded{bit} = {ctrl.pin('repair_load_done')};",
             f"    assign valid{bit} = {ctrl.pin('self_repair_done')} && !{ctrl.pin('self_repair_fail')};",
             f"    assign differs{bit} = (held[{offset - 1}:{first}] != {shown});",
@@ -388,7 +568,8 @@ def render_store(top: str, store: StorePlan, spec_file: str, *, reset: str = "as
         "                        state   <= S_LOAD;",
         "                    end",
         "                end",
-        "                S_LOAD: state <= S_WAIT;  // repair_load is high for this one cycle",
+        "                S_LOAD: state <= S_WAIT;  // repair_load is high for this one cycle"
+        + (" on clk" if store.linked else ""),
         "                S_WAIT: if (loaded == '1) state <= S_READY;",
         "                default: if (store_save && !save_q && store_changed) begin  // S_READY",
         *take,
@@ -403,4 +584,5 @@ def render_store(top: str, store: StorePlan, spec_file: str, *, reset: str = "as
         "",
         "endmodule",
     ]
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    return text + "\n" + render_link(top, reset=reset) if store.linked else text
