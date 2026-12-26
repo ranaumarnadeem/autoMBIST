@@ -151,10 +151,10 @@ D: detected, E: escaped. 41 faults, one per type.
 | CFID | E | E | D | D | D | D |
 | CFST | D | D | D | D | D | D |
 | CFDS (any-read) | E | D | D | D | D | D |
-| CFTR0, CFTR1 | D/E | D/E | D | D | D | D |
+| CFTR0, CFTR1 | E/D | E/D | D | D | D | D |
 | CFWD0, CFWD1 | E | E | E | E | E | D |
-| CFRD0, CFRD1 | E | E | D | D | D/E | D |
-| CFIR0, CFIR1 | E | E | D | D | D/E | D |
+| CFRD0, CFRD1 | E | E | D | D | E/D | D |
+| CFIR0, CFIR1 | E | E | D | D | E/D | D |
 | CFDRD0, CFDRD1 | E | E | E | D | E | D |
 | DYN_RDF00, DYN_RDF11 | E | E | E | E | E | D |
 | DYN_RDF01, DYN_RDF10 | E | D | E | D | D | E |
