@@ -64,9 +64,7 @@ def _synchronized(netlist: Path) -> dict[str, str]:
 @pytest.mark.parametrize("access", ["ijtag", "jtag"])
 def test_every_one_bit_control_has_a_synchronizer_on_its_controllers_clock(tmp_path, access):
     out, build = _generate(tmp_path, _rich(apb=True, power_on=True))
-    if access == "jtag":
-        yml = out / "jtag.yml"
-        yml.write_text(yml.read_text() + "\naccess: jtag\n")
+    _choose(out, access)
     one, wide = _controls(out, build)
     assert {"mbist1_test_mode", "mbist2_bist_start", "mbist1_prog_en", "mbist1_field_stop", "mbist3_self_repair_start",
             "mbist3_repair_load"} <= set(one)
@@ -104,15 +102,17 @@ def test_without_jtag_the_pins_are_wires(tmp_path):
     assert cells() == off
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("reset", ["async", "sync"])
 @pytest.mark.parametrize("clk, cpu", [(10, 3.7), (130, 70), (3, 170)], ids=["fast", "slower_than_tck", "far_apart"])
-def test_jtag_runs_with_the_clocks_running(tmp_path, clk, cpu, reset):
+def test_jtag_runs_with_the_clocks_running(tmp_path, clk, cpu, reset, access):
     """TCK is 50 ns in the testbench. Both memories good, then each one bad."""
     clocks = {"clk": {"period_ns": clk}, "cpu_clk": {"period_ns": cpu}}
     for bad, models in (("", {}), ("mbist1", {"model1": "sram_1rw_stuck_bit.v"}),
                         ("mbist2", {"model2": "sram_2rw_dut_stuck_bit.v"})):
         data = _data(clocks, reset=reset, **models)
         out, _ = _generate(tmp_path / f"bad_{bad}", data)
+        _choose(out, access)
         run = _run(_add_jtag(out), _models(data))
         printed = run.stdout + run.stderr
         if bad:
@@ -197,12 +197,14 @@ def test_the_in_field_test_over_jtag(tmp_path, monkeypatch, model, fail, access)
     assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("pin, stopped, edges", [("trst_n", False, 2), ("trst_n", True, None), ("rst_n", True, 0)])
-def test_a_reset_in_the_middle_of_a_jtag_run(tmp_path, pin, stopped, edges):
+def test_a_reset_in_the_middle_of_a_jtag_run(tmp_path, pin, stopped, edges, access):
     """TRST: the controller leaves test mode on its clock's second edge, and not
     while that clock is stopped. rst_n: at once, clock or not."""
     data = _data()
     out, _ = _generate(tmp_path, data)
+    _choose(out, access)
     jtag = _add_jtag(out)
     tb = jtag / f"tb_{TOP}_jtag.sv"
     text = tb.read_text()

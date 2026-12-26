@@ -152,18 +152,18 @@ MIN_WARPTAP = (0, 0, 7)
 _MIN_WARPTAP_TEXT = ".".join(map(str, MIN_WARPTAP))
 
 
-def warptap_version_problem() -> str | None:
-    """Why the installed warptap is too old, or ``None`` if it is not (or if warptap
-    isn't installed at all, which :func:`_require_warptap` reports by itself)."""
+def warptap_version_problem(oldest: tuple[int, ...] = MIN_WARPTAP) -> str | None:
+    """Why the installed warptap is older than ``oldest``, or ``None`` if it is not (or if
+    warptap isn't installed at all, which :func:`_require_warptap` reports by itself)."""
     try:
         import warptap
     except ImportError:
         return None
     found = getattr(warptap, "__version__", "")
     version = tuple(int(n) for n in re.findall(r"\d+", found)[:3])
-    if version and version < MIN_WARPTAP:
+    if version and version < oldest:
         return (
-            f"test access needs warptap {_MIN_WARPTAP_TEXT} or later (installed: {found}) -- "
+            f"test access needs warptap {'.'.join(map(str, oldest))} or later (installed: {found}) -- "
             "upgrade warptap, or use the Nix package or dev shell, which pin one"
         )
     return None

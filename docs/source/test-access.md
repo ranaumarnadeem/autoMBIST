@@ -1,12 +1,14 @@
 # Test access (JTAG and IJTAG)
 
-`autombist add_jtag` inserts an IEEE 1149.1 TAP and an IEEE 1687 (IJTAG)
-network into the MBIST top that `generate` wrote, in front of every
-controller's control and status ports, so each BIST is started and read back
-through five JTAG pins. Alongside the inserted netlist it writes what a test
-flow needs to run the BISTs over JTAG: the ICL, a BSDL, a PDL procedure,
-TCK-level vectors, a self-checking testbench and a STIL pattern. After
-tape-out, `autombist patterns` writes new patterns for the same chip.
+`autombist add_jtag` inserts an IEEE 1149.1 TAP into the MBIST top that
+`generate` wrote, in front of every controller's control and status ports, so
+each BIST is started and read back through five JTAG pins. Behind the TAP are
+plain JTAG data registers or an IEEE 1687 (IJTAG) network
+([which one](#plain-jtag-or-ijtag)). Alongside the inserted netlist it writes
+what a test flow needs to run the BISTs over JTAG: a BSDL, TCK-level vectors, a
+self-checking testbench and a STIL pattern, and for an IJTAG network also the
+ICL and a PDL procedure. After tape-out, `autombist patterns` writes new
+patterns for the same chip.
 
 The insertion itself is done by the [warptap](https://github.com/ranaumarnadeem/warptap)
 package. The files that drive it, `jtag.yml` and `test.yml`, are described in
@@ -17,8 +19,8 @@ and what each output holds.
 
 ## Requirements
 
-- warptap 0.0.7 or later, and 0.0.9 or later for `access: jtag` and
-  `idcode: off`. The Nix package (`nix run`) and the dev shell build the
+- warptap 0.0.9 or later. For `access: ijtag` with an IDCODE register, 0.0.7 is
+  enough. The Nix package (`nix run`) and the dev shell build the
   release `flake.lock` pins (0.0.9). An older warptap is refused with the version it
   needs; `autombist doctor` prints the installed one.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
@@ -38,17 +40,16 @@ bash out/jtag/run_tb_jtag.sh sram_1rw.v
 `add_jtag` prints what it inserted and wrote:
 
 ```text
-Inserted a JTAG TAP and IJTAG network into mbist_top:
-  branch mbist_sram_1rw: mbist_sram_1rw
+Inserted a JTAG TAP (plain JTAG, no IJTAG network) into mbist_top:
+  register mbist_sram_1rw: mbist_sram_1rw (instruction MBIST_SRAM_1RW, 0011)
   Netlist:     /home/you/project/out/jtag/mbist_top_test_access.v
-  ICL:         /home/you/project/out/jtag/mbist_top_test_access.icl
   BSDL:        /home/you/project/out/jtag/mbist_top_test_access.bsd
-  PDL:         /home/you/project/out/jtag/mbist_top_run_mbist.pdl
   Vectors:     /home/you/project/out/jtag/mbist_top_run_mbist.vec
   STIL:        /home/you/project/out/jtag/mbist_top_run_mbist.stil
   Testbench:   /home/you/project/out/jtag/tb_mbist_top_jtag.sv
   Chip record: /home/you/project/out/jtag/chip.json
   Tests:       /home/you/project/out/test.yml
+  ICL, PDL:    none (plain JTAG has no IJTAG network)
   IDCODE:      0x1A5A5003 (warptap placeholder: set idcode: in jtag.yml)
   TCK max:     10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)
 
@@ -61,16 +62,42 @@ inserted netlist holds the memories' blackbox stubs. It reads the result back
 through TDO:
 
 ```text
-MBIST RESULT: PASS -- read back through TDO: mbist_sram_1rw_bist_done = 1, mbist_sram_1rw_bist_fail = 0 (148 vectors)
+MBIST RESULT: PASS -- read back through TDO: mbist_sram_1rw_bist_done = 1, mbist_sram_1rw_bist_fail = 0 (56 vectors)
 ```
+
+## Plain JTAG or IJTAG
+
+The `jtag.yml` that `generate` writes offers both, with plain JTAG switched on. To
+change it, put the `#` in front of the other line:
+
+```yaml
+access: jtag                # plain JTAG: an instruction per data register, no SIBs, no ICL or PDL
+# access: ijtag             # IJTAG: two levels of SIBs, with an ICL and PDL for IJTAG tools
+```
+
+| | `access: jtag` | `access: ijtag` |
+|---|---|---|
+| Behind the TAP | Up to 12 data registers, each with a JTAG instruction of its own ([Plain JTAG](#plain-jtag)) | One instruction and a network of SIBs ([The network](#the-network)) |
+| Written | Netlist, BSDL, vectors, testbench, STIL | The same, and the ICL and PDL |
+| Area | Smaller | A SIB per branch and per port |
+| Length of a run | Shorter in most cases ([numbers](#size-and-speed)) | Shorter for many large controllers run one at a time |
+| Choose it when | The patterns `add_jtag` and `patterns` write are all you need | An IJTAG tool has to work from the ICL and PDL |
+
+Without an ICL and PDL, an IJTAG tool can't work out patterns for the controllers. The
+STIL and the vectors run the same tests either way.
+
+A `jtag.yml` that names no `access` gets the IJTAG network, and so does a `chip.json`
+from before the choice existed. The choice is part of the chip: `patterns` follows
+what `chip.json` recorded.
 
 ## The network
 
-`jtag.yml`'s `network` lists the branches. Each branch is one SIB at the top
+`jtag.yml`'s `network` lists the branches, and `generate` proposes one per
+controller. With `access: jtag` a branch is a data register, or two
+([Plain JTAG](#plain-jtag)). With `access: ijtag` each branch is one SIB at the top
 of the network; inside it, every control and status port of its controllers
 is one SIB with one TDR bit per port bit. While a branch's SIB is closed, its
-controllers are off the scan path. `generate` proposes one branch per
-controller.
+controllers are off the scan path.
 
 The ports are named as on the MBIST top, `<controller>_<port>`
 (`mbist1_bist_start`), so two controllers never share a register.
@@ -138,10 +165,11 @@ The inserted module keeps every original port and adds the five TAP pins:
 | `trst_n` | input | test reset, active low |
 
 Control ports become JTAG-only. The TDR bit that replaces each one changes only
-on an Update-DR with its SIB selected, and has no input from the original pin.
+on an Update-DR with its register's instruction loaded, or its SIB selected, and
+has no input from the original pin.
 The original input pin stays declared, with no fan-out. Tie it off in the chip.
 
-Status ports keep driving their output pins. The network observes them in
+Status ports keep driving their output pins. The TAP observes them in
 parallel, so reading them functionally is unchanged.
 
 ## Network hardening
@@ -173,13 +201,15 @@ A chip reset clears the controls
   the reset. A chip reset on a board that never pulses TRST leaves test mode and
   drops `bist_start`.
 
-The network has its own instruction
-: With the default `access_instruction: ijtag-access`, the network sits behind
-  warptap's `IJTAG_ACCESS` (`IR 4'b1100`), and EXTEST, SAMPLE and PRELOAD select
-  BYPASS. A board-level boundary-scan EXTEST cannot write `test_mode` or
-  `bist_start`.
+EXTEST can't reach the controls
+: Each plain JTAG register has an instruction of its own. An IJTAG network, with the
+  default `access_instruction: ijtag-access`, sits behind warptap's `IJTAG_ACCESS`
+  (`IR 4'b1100`). EXTEST, SAMPLE and PRELOAD select BYPASS in both, so a board-level
+  boundary-scan EXTEST cannot write `test_mode` or `bist_start`.
 
 ### `IJTAG_ACCESS` or EXTEST
+
+With `access: ijtag`, the network can sit behind either:
 
 | `access_instruction` | Instruction | Opcode | Effect |
 |---|---|---|---|
@@ -274,10 +304,10 @@ adds one bit to a scan, where `mbist_control` always holds every controller's bi
 | File | Contents |
 |---|---|
 | `<top>_test_access.v` | the inserted, synthesizable Verilog |
-| `<top>_test_access.icl` | IEEE 1687 ICL of the network, with an `AccessLink` naming the TAP instruction that selects it |
+| `<top>_test_access.icl` | with `access: ijtag`: IEEE 1687 ICL of the network, with an `AccessLink` naming the TAP instruction that selects it |
 | `<top>_test_access.bsd` | BSDL of the TAP: pins, instruction length, opcodes, IDCODE, TCK limit |
-| `<top>_run_mbist.pdl` | the `run_mbist` IEEE 1687 PDL procedure |
-| `<top>_run_mbist.vec` | that procedure retargeted to TCK-level vectors with expected TDO |
+| `<top>_run_mbist.pdl` | with `access: ijtag`: the `run_mbist` IEEE 1687 PDL procedure |
+| `<top>_run_mbist.vec` | the run procedure as TCK-level vectors with expected TDO |
 | `tb_<top>_jtag.sv`, `run_tb_jtag.sh` | a self-checking testbench that plays the vectors; it compiles into `build/` |
 | `<top>_run_mbist.stil` | the same pattern as IEEE 1450 STIL |
 | `chip.json` | the record of what was built: the SHA-256 of the netlist, ICL and BSDL, the TAP, each controller and its size ([reports](reports.md#chipjson)) |
@@ -297,7 +327,7 @@ with an APB block, it also writes the C header `<name>_programs.h` for the CPU
 
 ### ICL and BSDL
 
-The two files refer to each other. The ICL's `AccessLink`
+With `access: ijtag` the two files refer to each other. The ICL's `AccessLink`
 
 ```text
 AccessLink warptap_tap Of STD_1149_1_2001 {
@@ -318,7 +348,8 @@ yet checked against a commercial tool; see [Limits](#limits)).
 
 ### The `run_mbist` procedure
 
-The PDL enters test mode, starts the BIST and holds the start, runs the
+With either access a run takes the same steps, which `access: ijtag` also writes as
+PDL. The procedure enters test mode, starts the BIST and holds the start, runs the
 functional clock `clk` for the BIST's length, reads `bist_done = 1` and
 `bist_fail = 0`, and returns the controller to idle:
 

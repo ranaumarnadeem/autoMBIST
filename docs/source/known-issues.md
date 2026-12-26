@@ -33,8 +33,8 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 - **External tools by command:** `generate` needs Yosys; `simulate` and `run`
   need make, Icarus and cocotb; `test` needs Verilator; `grade-controller`
   needs Yosys and a FaultFlow checkout (`FAULTFLOW_HOME`); `add_jtag` and
-  `patterns` need warptap 0.0.7 or later (0.0.9 for `access: jtag` and
-  `idcode: off`), Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
+  `patterns` need warptap 0.0.9 or later (0.0.7 is enough for `access: ijtag` with
+  an IDCODE), Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
   needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks the
   tools, not the PDK.
 - **Paths with whitespace:** `simulate` refuses a memory model or output

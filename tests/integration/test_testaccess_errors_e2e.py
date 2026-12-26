@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from cli_errors import assert_one_error_line
+from jtag_access import use_ijtag
 from typer.testing import CliRunner
 
 from autombist.cli import app
@@ -40,6 +41,7 @@ def _generate(tmp_path: Path) -> Path:
     out = tmp_path / "out"
     result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
+    use_ijtag(out)
     return out
 
 

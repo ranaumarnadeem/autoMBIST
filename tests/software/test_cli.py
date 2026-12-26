@@ -461,12 +461,12 @@ def _warptap_row(monkeypatch, version: str | None) -> tuple[str, ...]:
 
 
 def test_doctor_reports_warptap_and_its_version(monkeypatch) -> None:
-    assert _warptap_row(monkeypatch, "0.0.7") == ("warptap (python)", "OK", "add_jtag, patterns", "0.0.7")
+    assert _warptap_row(monkeypatch, "0.0.9") == ("warptap (python)", "OK", "add_jtag, patterns", "0.0.9")
 
 
-def test_doctor_warns_on_a_warptap_too_old_for_test_access(monkeypatch) -> None:
-    status, detail = _warptap_row(monkeypatch, "0.0.6")[1::2]
-    assert status == "WARN" and "needs 0.0.7 or later" in detail
+def test_doctor_warns_on_a_warptap_too_old_for_a_generated_jtag_yml(monkeypatch) -> None:
+    status, detail = _warptap_row(monkeypatch, "0.0.8")[1::2]
+    assert status == "WARN" and detail == "0.0.8 -- add_jtag needs 0.0.9 or later (0.0.7 for access: ijtag)"
 
 
 def test_doctor_reports_warptap_missing(monkeypatch) -> None:

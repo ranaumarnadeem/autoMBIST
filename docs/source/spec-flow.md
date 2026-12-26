@@ -17,7 +17,7 @@ Each step writes a file the next one reads:
 |---|---|---|
 | `init --memory` | your memories' Verilog models | `mbist.yml`, to check and edit |
 | `generate mbist.yml` | `mbist.yml` | every controller, the MBIST top, `jtag.yml` to review, `build.json`, `report.txt` |
-| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the JTAG network, ICL, BSDL, PDL, STIL, a JTAG testbench, `chip.json`, `test.yml` |
+| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the netlist with JTAG, BSDL, STIL, a JTAG testbench, `chip.json`, `test.yml`; for IJTAG also ICL and PDL |
 | `patterns test.yml` | `test.yml`, `chip.json` | new PDL, vectors, STIL and JTAG testbench |
 
 An old one-controller config converts with `autombist convert config.yml`.
@@ -170,7 +170,7 @@ It builds each controller under `out/controllers/<controller>/` (see
   top that runs every controller by itself after reset ({doc}`power-on`).
 - **`out/<name>_store.v`**, with `repair_store:` in the spec. A block in the
   MBIST top that keeps the on-chip repair through a reset ({doc}`repair-store`).
-- **`out/jtag.yml`.** The proposed JTAG network, to review (next section).
+- **`out/jtag.yml`.** The proposed JTAG access, to review (next section).
 - **`out/build.json`.** The record of what was built, which `add_jtag` reads.
 
 `autombist simulate --out out/controllers/<controller>` simulates one
@@ -179,12 +179,14 @@ controller with its memories' models. With `--test`, `generate` also builds
 each controller for fault injection under `out/faults/<controller>/`
 ({doc}`configuring`).
 
-## 3. The JTAG network: jtag.yml and add_jtag
+## 3. JTAG access: jtag.yml and add_jtag
 
-`generate` proposes one branch per controller:
+`generate` proposes plain JTAG, with one branch per controller:
 
 ```yaml
 build: build.json
+access: jtag                # plain JTAG: an instruction per data register, no SIBs, no ICL or PDL
+# access: ijtag             # IJTAG: two levels of SIBs, with an ICL and PDL for IJTAG tools
 # idcode: 0x00000001
 # tck_max_freq_mhz: 10
 network:
@@ -192,27 +194,28 @@ network:
   - branch: mbist2
 ```
 
-A branch is a SIB: while it is closed, its controllers are off the scan path,
-so the path stays short. You can reorder the branches, put several
-controllers behind one (`- { branch: mem, controllers: [mbist1, mbist2] }`),
-and set the IDCODE, the TCK limit (`tck_max_freq_mhz`) and the STIL's clock
+With plain JTAG, a branch is one JTAG data register for the controls and results and,
+if it needs one, another for programs and repair values. It is smaller than an IJTAG
+network and usually faster. Switch to `access: ijtag` if you use an IJTAG tool, which
+needs the ICL and PDL; a branch is then a SIB, and while it is closed its controllers
+are off the scan path. [Plain JTAG or IJTAG](test-access.md#plain-jtag-or-ijtag)
+compares the two.
+
+You can reorder the branches, put several controllers in one
+(`- { branch: mem, controllers: [mbist1, mbist2] }`), and set the IDCODE (or leave it
+out with `idcode: off`), the TCK limit (`tck_max_freq_mhz`) and the STIL's clock
 period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
 `access_instruction`, and inserting into your own design instead of the MBIST
 top (`top`, `sources`), are in [the CLI reference](cli-reference.md#add_jtag).
-
-`access: jtag` gives each branch plain JTAG instructions instead of an IJTAG
-network, which is smaller and usually faster, but comes without ICL and PDL.
-`idcode: off` leaves out the IDCODE register. See
-[Plain JTAG](test-access.md#plain-jtag).
 
 ```bash
 autombist add_jtag out/jtag.yml
 ```
 
-It inserts one TAP and the network into the MBIST top, and always writes
-everything into `out/jtag/`: the inserted netlist, ICL, BSDL, the run
-procedure as PDL, its vectors, STIL, and a self-checking JTAG testbench. Run
-the testbench with your memories' models:
+It inserts one TAP with its registers or network into the MBIST top, and writes
+everything into `out/jtag/`: the inserted netlist, BSDL, the run procedure as
+vectors and STIL, and a self-checking JTAG testbench. With `access: ijtag` it also
+writes the ICL and the PDL. Run the testbench with your memories' models:
 
 ```bash
 bash out/jtag/run_tb_jtag.sh macros/sky130_sram_32b256w.v macros/rf_2p.v
@@ -221,7 +224,7 @@ bash out/jtag/run_tb_jtag.sh macros/sky130_sram_32b256w.v macros/rf_2p.v
 `add_jtag` also writes two files to keep with the tape-out data:
 
 - **`out/jtag/chip.json`**: what was built, including the SHA-256 of the
-  netlist, ICL and BSDL, and each programmable controller's size.
+  netlist, BSDL and ICL, and each programmable controller's size.
 - **`out/test.yml`**: which test each controller runs.
 
 ## 4. After tape-out: test.yml and patterns
@@ -243,10 +246,10 @@ controllers:
 autombist patterns out/test.yml
 ```
 
-`patterns` rebuilds the JTAG network from the saved build and compares it with
-`chip.json`. If the netlist, ICL or BSDL differ, it stops: patterns are only
-made for the chip that was recorded. It then writes the PDL, vectors, STIL and
-JTAG testbench into `out/patterns/test/`. On a chip
+`patterns` rebuilds the netlist from the saved build and compares it with
+`chip.json`. If the netlist, BSDL or ICL differ, it stops: patterns are only
+made for the chip that was recorded. It then writes the vectors, STIL and
+JTAG testbench, and the PDL with `access: ijtag`, into `out/patterns/test/`. On a chip
 with an APB block, it also writes the C header `<name>_programs.h` when a controller
 loads a test ({doc}`apb-access`).
 It refuses a test the chip can't run: a controller that isn't programmable, or

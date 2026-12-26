@@ -13,9 +13,16 @@ An entry that needs a change on your side says so at its top, whatever its numbe
 **Upgrading:** `add_jtag` now makes other data registers for a design with `access: jtag`
 that has programs, repair values, a diagnosis log or an in-field pattern. Keep the
 `chip.json` of a chip you already made: `patterns` rebuilds that chip as it was.
+`generate` now switches on `access: jtag` in a new `jtag.yml`. For the IJTAG network
+with its ICL and PDL, change that line to `access: ijtag`. A `jtag.yml` you already have
+is not touched, and without an `access:` line it still means IJTAG.
 
 ### Changed
 
+- The `jtag.yml` that `generate` writes offers plain JTAG and the IJTAG network, with
+  plain JTAG switched on. The IJTAG network itself is unchanged.
+- `add_jtag` refuses a `jtag.yml` with a key given twice. It used the last one.
+- `autombist doctor` warns about a warptap older than 0.0.9, which plain JTAG needs.
 - Plain JTAG (`access: jtag`) is much faster. A branch's one-bit controls and results are
   in a register of their own, apart from its data, and one scan serves a whole schedule
   group. Eight programmable controllers run together in 275 TCK cycles where 0.9.3 took

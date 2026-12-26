@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from jtag_access import use_ijtag
 from synth_netlist import instances, synthesize
 from typer.testing import CliRunner
 
@@ -101,6 +102,7 @@ def _generate(tmp_path: Path, config: dict) -> Path:
     out = tmp_path / "out"
     result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
+    use_ijtag(out)
     return out
 
 

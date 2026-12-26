@@ -24,6 +24,7 @@ from autombist.memory_model import render_memory_model
 from autombist.repair import RepairSignature, SpareGeometry, decode_repair
 from autombist.spec_flow import self_repair_bound
 from autombist.testaccess import warptap_version_problem
+from jtag_access import use_ijtag
 from wrapper_bench import compile_bench, generate, run_bench
 
 pytestmark = pytest.mark.skipif(
@@ -206,9 +207,11 @@ def test_through_the_spec_the_repair_is_on_jtag_and_apb(tmp_path: Path) -> None:
             "num_spare_rows": 2, "onchip_selfrepair": True, "onchip_repair_output": True}}},
     }, sort_keys=False))
     out = tmp_path / "out"
-    for command in (["generate", str(spec), "--out", str(out)], ["add_jtag", str(out / "jtag.yml")]):
-        result = CliRunner().invoke(app, command)
-        assert result.exit_code == 0, result.output
+    result = CliRunner().invoke(app, ["generate", str(spec), "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    use_ijtag(out)  # the ICL lists the pins the network reaches
+    result = CliRunner().invoke(app, ["add_jtag", str(out / "jtag.yml")])
+    assert result.exit_code == 0, result.output
     pins = {"mbist1_repaired_row_en", "mbist1_repaired_row_addr"}
     build = json.loads((out / "build.json").read_text())
     assert {r["pin"] for r in build["apb"]["registers"] if "_repaired_" in r["pin"]} == pins

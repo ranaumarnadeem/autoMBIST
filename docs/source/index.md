@@ -40,7 +40,7 @@ chip select. autoMBIST is Apache-2.0 licensed; the source is at
 | Several clocks | Each controller on `clk` or on a clock of its own (`clocks:`) | {doc}`spec-flow` |
 | Shorts between the bits of a word | The whole test repeated with several data words (`data_backgrounds:`) | {doc}`configuring` |
 | Repair | Spare rows and columns, set from pins by a tester or worked out on the chip; column-muxed memories; diagnosis log, spare retry, saved repair | {doc}`redundancy` |
-| JTAG | TAP with an IJTAG network or plain JTAG; ICL, BSDL, PDL and STIL, through [warptap](https://github.com/ranaumarnadeem/warptap) | {doc}`test-access` |
+| JTAG | TAP with plain JTAG or an IJTAG network; BSDL and STIL, and ICL and PDL for IJTAG, through [warptap](https://github.com/ranaumarnadeem/warptap) | {doc}`test-access` |
 | Tests from the chip's own CPU | An APB register block and its C header (`apb:`) | {doc}`apb-access` |
 | Test at power-on | Every controller runs after reset, in groups, with a time limit (`power_on:`) | {doc}`power-on` |
 | Repair kept through a reset | The repair saved to and loaded from the chip's rewritable memory (`repair_store:`) | {doc}`repair-store` |

@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from jtag_access import use_ijtag
 from typer.testing import CliRunner
 
 from autombist.cli import app
@@ -64,6 +65,7 @@ def _wrap(tmp_path: Path, expect_ok: bool = True, **jtag):
     out = tmp_path / "out"
     result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
+    use_ijtag(out)
     if jtag:
         data = yaml.safe_load((out / "jtag.yml").read_text(encoding="utf-8"))
         data.update(jtag)

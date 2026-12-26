@@ -177,14 +177,15 @@ bash out/jtag/run_tb_jtag.sh sram_1rw.v
 ```
 
 ```text
-MBIST RESULT: PASS -- read back through TDO: mbist_sram_1rw_bist_done = 1, mbist_sram_1rw_bist_fail = 0 (148 vectors)
+MBIST RESULT: PASS -- read back through TDO: mbist_sram_1rw_bist_done = 1, mbist_sram_1rw_bist_fail = 0 (56 vectors)
 ```
 
-`add_jtag` inserts a JTAG TAP and an IJTAG network into `out/mbist_top.v` and
-writes, under `out/jtag/`, the inserted netlist, its ICL and BSDL, the
-`run_mbist` procedure as PDL, TCK vectors, STIL and a testbench that runs the
-BIST through the TAP and checks the result at TDO. {doc}`test-access`
-describes each file.
+`add_jtag` inserts a JTAG TAP into `out/mbist_top.v` and
+writes, under `out/jtag/`, the inserted netlist, its BSDL, TCK vectors, STIL and
+a testbench that runs the BIST through the TAP and checks the result at TDO.
+If you use an IJTAG tool, switch `out/jtag.yml` to `access: ijtag` first: you
+then get an IJTAG network with its ICL and PDL. {doc}`test-access` describes
+both choices and each file.
 
 It also writes `out/test.yml`, which says what test each controller runs.
 `autombist patterns out/test.yml` makes new patterns from it later, for the same

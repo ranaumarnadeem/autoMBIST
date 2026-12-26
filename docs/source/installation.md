@@ -9,7 +9,7 @@ and inserting test access need the simulation toolchain:
 | Icarus Verilog 13.x, cocotb 2.x, make | `simulate`, `run`, `yield-sweep`, the generated `tb/run_tb.sh` and `run_tb_jtag.sh` |
 | Verilator 5.020 or later | `test`, `algo` (the research engine) |
 | Yosys | `generate` (it reads the memory models and the generated wrappers), `add_jtag`, `patterns`, `grade-controller` |
-| warptap 0.0.7 or later; 0.0.9 for `access: jtag` and `idcode: off` (the Nix package pins 0.0.9) | `add_jtag`, `patterns` |
+| warptap 0.0.9 or later; 0.0.7 is enough for `access: ijtag` with an IDCODE (the Nix package pins 0.0.9) | `add_jtag`, `patterns` |
 | tkinter | `shell` |
 
 The Nix flake pins all of these. It is the supported install and the one CI

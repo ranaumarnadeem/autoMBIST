@@ -455,7 +455,7 @@ def generate(
         synthesis plan external tools such as FaultFlow read) and a
         self-checking testbench (tb/)
       - <name>.v: the MBIST top, one instance per controller
-      - jtag.yml: the proposed JTAG/IJTAG network; review it, then run add_jtag
+      - jtag.yml: the proposed JTAG access; review it, then run add_jtag
         (never overwritten once written)
       - build.json and report.txt
       - \[with --test] faults/<controller>/<memory>/: the same controller with a
@@ -1122,13 +1122,14 @@ def add_jtag_cmd(
     jtag: Path = typer.Argument(..., help="The jtag.yml `generate mbist.yml` wrote (reviewed, and edited if needed)"),
     out: Path | None = typer.Option(None, "--out", help="Output directory. Default: jtag/ next to jtag.yml"),
 ) -> None:
-    """Insert a JTAG TAP and IJTAG network into a spec's MBIST top.
+    """Insert a JTAG TAP into a spec's MBIST top, in front of its test pins.
 
-    One branch per entry of jtag.yml's network. Always writes the inserted
-    netlist, ICL, BSDL, the run procedure as PDL, its vectors, a self-checking
-    JTAG testbench and STIL; plus chip.json, the record of what was built, and
-    test.yml, which `patterns` reads after tape-out. With `access: jtag` in
-    jtag.yml, plain JTAG instead: an instruction per data register, no ICL or PDL.
+    jtag.yml says how they are reached: `access: jtag` is plain JTAG, an
+    instruction per data register; `access: ijtag` is an IJTAG network, one
+    branch of SIBs per entry of its network. Writes the inserted netlist, BSDL,
+    the run procedure as vectors and STIL, and a self-checking JTAG testbench;
+    plus chip.json, the record of what was built, and test.yml, which `patterns`
+    reads after tape-out. With `access: ijtag` also the ICL and PDL.
 
     Examples:
       autombist add_jtag out/jtag.yml
@@ -2049,18 +2050,19 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
     which_row("magic", "macro-signoff")
     which_row("netgen", "macro-signoff")
 
-    from .testaccess import MIN_WARPTAP, warptap_version_problem
+    from .testaccess import MIN_WARPTAP, MIN_WARPTAP_PLAIN_JTAG, warptap_version_problem
 
     try:
         import warptap
     except ImportError:
         rows.append(("warptap (python)", "MISSING", "add_jtag, patterns", "not importable -- in the Nix shell or package"))
     else:
-        too_old = warptap_version_problem() is not None
-        floor = ".".join(map(str, MIN_WARPTAP))
+        too_old = warptap_version_problem(MIN_WARPTAP_PLAIN_JTAG) is not None
+        plain, ijtag = (".".join(map(str, v)) for v in (MIN_WARPTAP_PLAIN_JTAG, MIN_WARPTAP))
         rows.append((
             "warptap (python)", "WARN" if too_old else "OK", "add_jtag, patterns",
-            f"{warptap.__version__}" + (f" -- add_jtag needs {floor} or later" if too_old else ""),
+            f"{warptap.__version__}"
+            + (f" -- add_jtag needs {plain} or later ({ijtag} for access: ijtag)" if too_old else ""),
         ))
 
     tcl_ok = _tcl_available()

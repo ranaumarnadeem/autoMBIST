@@ -30,6 +30,7 @@ from typing import Any
 import yaml
 
 from .clocks import JTAG_MACRO
+from .yaml_io import describe_yaml_error, load_user_yaml
 
 CHIP_FORMAT = "autombist-chip"
 CHIP_SCHEMA = 1
@@ -226,8 +227,10 @@ def settings_from_data(data: Any, base: Path, where: str, *, recorded: bool = Fa
 def load_jtag_spec(path: Path) -> JtagSettings:
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        data = load_user_yaml(path)  # refuses two access: lines
+    except yaml.YAMLError as exc:
+        raise JtagFlowError(f"{path}: {describe_yaml_error(exc)}") from None
+    except OSError as exc:
         raise JtagFlowError(f"{path}: {exc}") from None
     return settings_from_data(data or {}, path.parent, str(path))
 

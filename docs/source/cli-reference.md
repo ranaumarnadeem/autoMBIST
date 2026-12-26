@@ -22,7 +22,7 @@ The commands, by task. The main flow (see {doc}`spec-flow`):
 
 - [`init`](#init): write a starter project, or with `--memory` an MBIST spec (`mbist.yml`) from your memories' Verilog models.
 - [`generate`](#generate) `mbist.yml`: every controller in the spec, the MBIST top and `jtag.yml`.
-- [`add_jtag`](#add_jtag) `jtag.yml`: the JTAG/IJTAG network and everything a tester needs.
+- [`add_jtag`](#add_jtag) `jtag.yml`: JTAG or IJTAG access and everything a tester needs.
 - [`patterns`](#patterns) `test.yml`: after tape-out, new tester patterns for the recorded chip.
 - [`convert`](#convert): an old one-memory config as a spec.
 
@@ -81,7 +81,7 @@ autombist generate SPEC [OPTIONS]
 - `<name>.v`: the MBIST top, one instance per controller. `clk` and `rst_n` are
   shared; a controller's test pins are `<controller>_<pin>` (`mbist1_bist_start`)
   and a memory's functional pins `<memory>_<pin>` (`ram0_addr`).
-- `jtag.yml`: the proposed JTAG/IJTAG network, one branch per controller, to
+- `jtag.yml`: the proposed JTAG access, one branch per controller, to
   review before `add_jtag`. An existing `jtag.yml` is never overwritten.
 - `build.json`: the record of what was built, which `add_jtag` reads.
 - `report.txt`: which memory each controller tests and with which test, and
@@ -362,12 +362,12 @@ autombist generate mbist.yml
 
 ## add_jtag
 
-Insert an IEEE 1149.1 TAP and IEEE 1687 network into the MBIST top that
-`generate mbist.yml` wrote (or into your own design, see `top` below), as
-`jtag.yml` describes it: one branch (a SIB) per
-`network` entry, gating the test pins of its controllers. Always writes, under
-`--out`: the inserted netlist, ICL, BSDL, the run procedure as PDL, its
-vectors, a self-checking JTAG testbench with `run_tb_jtag.sh`, and STIL. Also
+Insert an IEEE 1149.1 TAP into the MBIST top that `generate mbist.yml` wrote (or
+into your own design, see `top` below), in front of the controllers' test pins.
+`jtag.yml` describes it: plain JTAG data registers or an IEEE 1687 (IJTAG) network,
+with one branch per `network` entry. Writes, under `--out`: the inserted netlist,
+BSDL, the run procedure as vectors, a self-checking JTAG testbench with
+`run_tb_jtag.sh`, and STIL; with `access: ijtag` also the ICL and PDL. Also
 writes `chip.json`, the record of what was built (keep it with the tape-out
 data), and, next to `build.json`, a `test.yml` that `patterns` reads. An
 existing `test.yml` is never overwritten.
@@ -382,9 +382,10 @@ autombist add_jtag JTAG_YML [--out PATH]
 
 `jtag.yml` keys: `build` (the `build.json` it was written for), `network`
 (a list of `branch:` entries, each with an optional `controllers:` list; every
-controller in exactly one branch), and optionally `access` (`ijtag`, the
-default, or `jtag`: plain JTAG, an instruction per data register, no ICL or PDL; see
-[test access](test-access.md#plain-jtag)),
+controller in exactly one branch), and optionally `access` (`jtag`: plain JTAG, an
+instruction per data register, no ICL or PDL; or `ijtag`: two levels of SIBs, with
+both. `generate` writes `jtag`; without the key it is `ijtag`; see
+[Plain JTAG or IJTAG](test-access.md#plain-jtag-or-ijtag)),
 `idcode` (a 32-bit value, or `off` for no IDCODE register),
 `tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL,
 default 100, or the one in the spec's `clocks:`) and `access_instruction`
