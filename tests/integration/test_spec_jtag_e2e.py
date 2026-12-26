@@ -27,6 +27,7 @@ from autombist.cli import app  # noqa: E402
 from autombist.jtag_bist import parse_netlist_ports  # noqa: E402
 from autombist.testaccess import warptap_version_problem  # noqa: E402
 
+from jtag_access import use_ijtag  # noqa: E402
 from stil_replay import replay_stil  # noqa: E402
 
 
@@ -69,6 +70,7 @@ def _build(tmp_path: Path, model1: str = "sram_1rw.v", programmable: bool = True
     out = tmp_path / "out"
     result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
+    use_ijtag(out)
     return out
 
 

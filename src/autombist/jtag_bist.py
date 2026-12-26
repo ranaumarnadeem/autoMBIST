@@ -118,44 +118,46 @@ class ControllerRun:
     clock: str = SYSTEM_CLOCK
 
 
-def schedule_steps(groups: list[list[ControllerRun]]) -> list[PdlStep]:
+def schedule_steps(groups: list[list[ControllerRun]], *, together: bool = False) -> list[PdlStep]:
     """The run procedure for controllers in schedule groups: each group's
     programs loaded, its controllers put in test mode and started, one run loop
     per clock for the longest BIST on it, every done/fail read back, the controllers returned
-    to idle; then the next group. Within a group the starts are a few TCK
-    cycles apart, one register write each."""
+    to idle; then the next group.
+
+    One iApply per register: within a group the starts are a few TCK cycles apart.
+    warptap's PDL interpreter (0.0.7 to 0.0.9) scans only the instrument last named
+    by iTarget: writes queued to other instruments before the same iApply are never
+    shifted. Grouped, only prog_en arrived and prog_data reached the controller as
+    all zeros. ``together``, for plain JTAG, which has no such interpreter
+    (:func:`tdr_ops`): one apply for each phase of the whole group."""
     apply = PdlStep("apply")
     steps: list[PdlStep] = []
+
+    def phase(*some: PdlStep) -> None:
+        if together:
+            steps.extend([*some, apply] if some else [])
+        else:
+            steps.extend(s for step in some for s in (step, apply))
+
+    def write(name: str, value: int, controllers: list[ControllerRun]) -> None:
+        phase(*(PdlStep("write", f"{c.prefix}{name}", value) for c in controllers))
+
     for group in groups:
-        load: list[PdlStep] = []
-        unload: list[PdlStep] = []
-        for c in group:
-            p = c.prefix
-            if c.program is not None:
-                # One iApply per register. warptap's PDL interpreter (0.0.7 and
-                # 0.0.8) scans only the instrument last named by iTarget: writes
-                # queued to other instruments before the same iApply are never
-                # shifted. Grouped, only prog_en arrived and prog_data reached the
-                # controller as all zeros. So each write is applied on its own, as
-                # every other write here already is.
-                load += [
-                    PdlStep("write", f"{p}prog_data", c.program.word), apply,
-                    PdlStep("write", f"{p}prog_background", c.program.background), apply,
-                    PdlStep("write", f"{p}prog_pause_cycles", c.program.pause_cycles), apply,
-                    PdlStep("write", f"{p}prog_en", 1), apply,
-                ]
-                unload += [PdlStep("write", f"{p}prog_en", 0), apply]
-        steps += load
-        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}test_mode", 1), apply)]
-        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}bist_start", 1), apply)]
+        programmed = [c for c in group if c.program is not None]
+        for some in [programmed] if together else [[c] for c in programmed]:
+            phase(*(PdlStep("write", f"{c.prefix}{name}", value) for c in some for name, value in (
+                ("prog_data", c.program.word), ("prog_background", c.program.background),
+                ("prog_pause_cycles", c.program.pause_cycles))))
+            write("prog_en", 1, some)
+        write("test_mode", 1, group)
+        write("bist_start", 1, group)
         for clock in dict.fromkeys(c.clock for c in group):
             steps.append(PdlStep("runloop", count=max(c.run_cycles for c in group if c.clock == clock), clock=clock))
-        for c in group:
-            steps += [PdlStep("read", f"{c.prefix}bist_done", 1), apply,
-                      PdlStep("read", f"{c.prefix}bist_fail", 0), apply]
-        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}bist_start", 0), apply)]
-        steps += [s for c in group for s in (PdlStep("write", f"{c.prefix}test_mode", 0), apply)]
-        steps += unload
+        phase(*(PdlStep("read", f"{c.prefix}{name}", value) for c in group
+                for name, value in (("bist_done", 1), ("bist_fail", 0))))
+        write("bist_start", 0, group)
+        write("test_mode", 0, group)
+        write("prog_en", 0, programmed)
     return steps
 
 
@@ -296,41 +298,52 @@ def run_mbist_ops(graph: Any, root: Any, steps: list[PdlStep], *, access: Networ
     ]
 
 
-def tdr_ops(tdr: Any, steps: list[PdlStep], register_of: dict[str, str]) -> list[Any]:
-    """``steps`` over plain JTAG (warptap's ``TdrAccess``, ``access: jtag``): each
-    write or read, with its apply, is one DR scan of the register holding the
-    instrument (``register_of``), after loading that register's instruction when
-    another one is loaded. Every scan shifts the register's other WRITE bits back
-    in at their last values, which ``tdr`` keeps track of, so give it a fresh one."""
+def tdr_ops(tdr: Any, steps: list[PdlStep], register_of: dict[str, str]) -> tuple[list[Any], list[list[int]]]:
+    """``steps`` over plain JTAG (warptap's ``TdrAccess``, ``access: jtag``): the writes
+    or the reads before an apply are one DR scan of each register holding them
+    (``register_of``), after loading that register's instruction when another one is
+    loaded. Every scan shifts the register's other WRITE bits back in at their last
+    values, which ``tdr`` keeps track of, so give it a fresh one.
+
+    Also returns, for each scan that checks TDO, the read (1-based, in step order) each
+    of its DR bits belongs to, 0 for a bit it doesn't check: one scan can check several
+    controllers, and a failure has to name the right one."""
     ops: list[Any] = []
+    checks: list[list[int]] = []
     selected: str | None = None
-    pending: PdlStep | None = None
+    pending: dict[str, tuple[PdlStep, int]] = {}  # instrument -> its step, and its number if a read
+    reads = 0
     for step in steps:
         if step.kind in ("write", "read"):
-            if pending is not None:
-                raise TestbenchError(f"{pending.kind} of {pending.instrument} is not applied before the next one")
-            pending = step
+            if step.instrument in pending:
+                raise TestbenchError(f"{step.kind} of {step.instrument}: it already has one before the same apply")
+            if any(other.kind != step.kind for other, _ in pending.values()):
+                raise TestbenchError(f"{step.kind} of {step.instrument}: one apply can't both write and read")
+            reads += step.kind == "read"
+            pending[step.instrument] = (step, reads if step.kind == "read" else 0)
         elif step.kind == "apply":
-            if pending is None:
-                continue
-            register = register_of[pending.instrument]
-            if register != selected:
-                ops += tdr.select(register)
-                selected = register
-            if pending.kind == "write":
-                ops += tdr.write(register, {pending.instrument: pending.value})
-            else:
-                ops += tdr.read(register, {pending.instrument: pending.value})
-            pending = None
+            registers: dict[str, dict[str, int]] = {}
+            for name, (queued, _) in pending.items():
+                registers.setdefault(register_of[name], {})[name] = queued.value
+            for register, values in registers.items():
+                if register != selected:
+                    ops += tdr.select(register)
+                    selected = register
+                if any(pending[name][1] for name in values):
+                    ops += tdr.read(register, values)
+                    checks.append([pending[name][1] if name in values else 0 for name, _ in tdr.layout(register)])
+                else:
+                    ops += tdr.write(register, values)
+            pending = {}
         elif step.kind == "runloop":
             from warptap.tap_ir import PulsePin
 
             ops.append(PulsePin(step.clock, step.count))
         else:
             raise ValueError(f"unknown step {step.kind!r}")
-    if pending is not None:
-        raise TestbenchError(f"{pending.kind} of {pending.instrument} is never applied")
-    return ops
+    if pending:
+        raise TestbenchError(f"{', '.join(pending)}: never applied")
+    return ops, checks
 
 
 def retarget(graph: Any, root: Any, steps: list[PdlStep], *, access: NetworkAccess) -> list[Vector]:
@@ -340,9 +353,11 @@ def retarget(graph: Any, root: Any, steps: list[PdlStep], *, access: NetworkAcce
     return vectors_from_ops(run_mbist_ops(graph, root, steps, access=access), steps)
 
 
-def vectors_from_ops(ops: list[Any], steps: list[PdlStep], clocks: tuple[str, ...] = (SYSTEM_CLOCK,)) -> list[Vector]:
+def vectors_from_ops(ops: list[Any], steps: list[PdlStep], clocks: tuple[str, ...] = (SYSTEM_CLOCK,),
+                     checks: list[list[int]] | None = None) -> list[Vector]:
     """One vector per TCK cycle of ``ops`` (from :func:`run_mbist_ops`), and one per
-    run of a functional clock, by its place in ``clocks``."""
+    run of a functional clock, by its place in ``clocks``. ``checks`` is
+    :func:`tdr_ops`'s; without it each checked scan is one read."""
     from warptap.tap_fsm import TapState, next_state
     from warptap.tap_ir import GotoState, PulsePin, Runtest, ShiftDR, ShiftIR, bits_from_int
     from warptap.tap_ir_play import navigation_tms, shift_tms
@@ -361,15 +376,15 @@ def vectors_from_ops(ops: list[Any], steps: list[PdlStep], clocks: tuple[str, ..
             # bits it checks: bit i of both belongs to the i-th shift cycle.
             expected = [0] * op.bits
             care = [0] * op.bits
-            read = 0
+            read = [0] * op.bits
             if isinstance(op, ShiftDR) and op.tdo is not None:
+                read = checks[reads] if checks is not None else [reads + 1] * op.bits
                 reads += 1
-                read = reads
                 expected = bits_from_int(op.tdo, op.bits)
                 care = bits_from_int((1 << op.bits) - 1 if op.mask is None else op.mask, op.bits)
             for i, tms in enumerate(shift_tms(op.bits)):
                 vectors.append(Vector("tck", tms=tms, tdi=tdi[i], tdo=expected[i] if care[i] else 0,
-                                      read=read if care[i] else 0))
+                                      read=read[i] if care[i] else 0))
                 state = next_state(state, tms)
         elif isinstance(op, Runtest):
             vectors.extend(Vector("tck") for _ in range(op.count))
@@ -379,11 +394,10 @@ def vectors_from_ops(ops: list[Any], steps: list[PdlStep], clocks: tuple[str, ..
             vectors.append(Vector("sck", count=op.count, clock=clocks.index(op.port)))
         else:
             raise TestbenchError(f"can't retarget {op!r} to vectors")
-    if reads != sum(1 for s in steps if s.kind == "read"):
-        raise TestbenchError(
-            f"retargeting produced {reads} checked shifts for "
-            f"{sum(1 for s in steps if s.kind == 'read')} reads"
-        )
+    checked = {v.read for v in vectors if v.read}
+    wanted = sum(1 for s in steps if s.kind == "read")
+    if checked != set(range(1, wanted + 1)):
+        raise TestbenchError(f"retargeting checks {len(checked)} reads at TDO, and the procedure has {wanted}")
     if state != TapState.RUN_TEST_IDLE:
         raise TestbenchError(f"retargeted vectors end in {state}, not Run-Test/Idle")
     return vectors
@@ -560,7 +574,7 @@ def render_stil(
             f"// Then loads {access.instruction} (IR {access.opcode_bits}), the instruction that selects the IJTAG network."
         )
     elif plain_jtag:
-        header.append("// Plain JTAG: each controller's data register has its own instruction (see the BSDL).")
+        header.append("// Plain JTAG: each data register has its own instruction (see the BSDL).")
     return "\n".join(header) + "\n" + stil
 
 
@@ -644,11 +658,12 @@ def render_jtag_bist(
     out = Path(out)
     texts: dict[Path, str] = {}
     pdl: Path | None = None
+    checks: list[list[int]] | None = None
     if tdr is not None:
         absent = sorted(used - set(register_of or {}))
         if absent:
             raise TestbenchError(f"no JTAG data register holds {', '.join(absent)}")
-        ops = tdr_ops(tdr, steps, register_of or {})
+        ops, checks = tdr_ops(tdr, steps, register_of or {})
     else:
         from warptap.icl_emit import INSTRUMENT_MODULE_PREFIX
 
@@ -661,7 +676,7 @@ def render_jtag_bist(
         texts[pdl] = render_pdl(top, steps, widths=widths, register_path=register_path, icl_file=icl_file,
                                 access=access, bist_cycles=bist_cycles, bsdl_file=bsdl_file, tool=tool)
         ops = run_mbist_ops(graph, root, steps, access=access)
-    vectors = vectors_from_ops(ops, steps, tuple(c for c, _ in clocks) if clocks else (SYSTEM_CLOCK,))
+    vectors = vectors_from_ops(ops, steps, tuple(c for c, _ in clocks) if clocks else (SYSTEM_CLOCK,), checks)
     vec = out / f"{top}_run_mbist.vec"
     texts[vec] = "".join(v.line() + "\n" for v in vectors)
 

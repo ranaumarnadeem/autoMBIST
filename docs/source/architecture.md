@@ -225,15 +225,16 @@ and runs scan ATPG on the controller logic, with the memory blackboxed.
 For each branch it collects its controllers' control and status ports from
 their `config.yml` snapshots (`testaccess.controller_ports`, prefixed
 `<controller>_` as on the MBIST top), then calls warptap through
-`testaccess.py` to insert an IEEE 1149.1 TAP and an IEEE 1687 network: one SIB
-per branch, and inside it one SIB and one TDR per port. warptap runs Yosys and
-Icarus. `jtag_bist.py` writes the `run_mbist` PDL procedure once as data and
-derives the TCK vectors, the JTAG testbench and the STIL pattern from the same
+`testaccess.py` to insert an IEEE 1149.1 TAP. With `access: ijtag` an IEEE 1687
+network sits behind it: one SIB per branch, and inside it one SIB and one TDR per
+port. warptap runs Yosys and Icarus. `jtag_bist.py` writes the `run_mbist` procedure once as data and
+derives the PDL, the TCK vectors, the JTAG testbench and the STIL pattern from the same
 operation list, one schedule group after another. `add_jtag` records the
 SHA-256 of the netlist, ICL and BSDL in `chip.json`; `patterns` rebuilds the
 network from the same build, refuses if a hash differs, and renders new
-patterns from `test.yml`. With `access: jtag`, each branch is a data register behind
-an instruction of its own, and there is no ICL or PDL. `add_jtag` also defines
+patterns from `test.yml`. With `access: jtag`, `jtag_flow.split_registers` puts the ports in
+data registers, each behind an instruction of its own, `jtag_bist.tdr_ops` turns
+the same steps into scans of them, and there is no ICL or PDL. `add_jtag` also defines
 `AUTOMBIST_JTAG` in its copy of the MBIST top, which turns on the synchronizers
 for the control pins. Files and options are in {doc}`test-access`.
 

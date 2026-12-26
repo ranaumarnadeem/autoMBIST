@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from jtag_access import use_ijtag
 from typer.testing import CliRunner
 
 from autombist import pmbist
@@ -48,6 +49,7 @@ def _generate(tmp_path: Path, config: dict = BASE) -> Path:
     out = tmp_path / "out"
     result = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert result.exit_code == 0, result.output
+    use_ijtag(out)
     return out
 
 

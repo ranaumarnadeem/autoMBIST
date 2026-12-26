@@ -64,9 +64,7 @@ def _synchronized(netlist: Path) -> dict[str, str]:
 @pytest.mark.parametrize("access", ["ijtag", "jtag"])
 def test_every_one_bit_control_has_a_synchronizer_on_its_controllers_clock(tmp_path, access):
     out, build = _generate(tmp_path, _rich(apb=True, power_on=True))
-    if access == "jtag":
-        yml = out / "jtag.yml"
-        yml.write_text(yml.read_text() + "\naccess: jtag\n")
+    _choose(out, access)
     one, wide = _controls(out, build)
     assert {"mbist1_test_mode", "mbist2_bist_start", "mbist1_prog_en", "mbist1_field_stop", "mbist3_self_repair_start",
             "mbist3_repair_load"} <= set(one)
@@ -104,15 +102,17 @@ def test_without_jtag_the_pins_are_wires(tmp_path):
     assert cells() == off
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("reset", ["async", "sync"])
 @pytest.mark.parametrize("clk, cpu", [(10, 3.7), (130, 70), (3, 170)], ids=["fast", "slower_than_tck", "far_apart"])
-def test_jtag_runs_with_the_clocks_running(tmp_path, clk, cpu, reset):
+def test_jtag_runs_with_the_clocks_running(tmp_path, clk, cpu, reset, access):
     """TCK is 50 ns in the testbench. Both memories good, then each one bad."""
     clocks = {"clk": {"period_ns": clk}, "cpu_clk": {"period_ns": cpu}}
     for bad, models in (("", {}), ("mbist1", {"model1": "sram_1rw_stuck_bit.v"}),
                         ("mbist2", {"model2": "sram_2rw_dut_stuck_bit.v"})):
         data = _data(clocks, reset=reset, **models)
         out, _ = _generate(tmp_path / f"bad_{bad}", data)
+        _choose(out, access)
         run = _run(_add_jtag(out), _models(data))
         printed = run.stdout + run.stderr
         if bad:
@@ -124,11 +124,16 @@ def test_jtag_runs_with_the_clocks_running(tmp_path, clk, cpu, reset):
 
 def _runs_steps(monkeypatch, steps: list[PdlStep]) -> None:
     """Make add_jtag write ``steps`` as its run procedure."""
-    monkeypatch.setattr(jtag_bist, "schedule_steps", lambda groups: steps)
+    monkeypatch.setattr(jtag_bist, "schedule_steps", lambda groups, **_: steps)
 
 
+def _choose(out: Path, access: str) -> None:
+    (out / "jtag.yml").write_text(f"build: build.json\naccess: {access}\n")
+
+
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("model, spares, fail", [("sram_spares_tiny.v", 2, 0), ("sram_spares_tiny_2defect.v", 1, 1)])
-def test_self_repair_over_jtag(tmp_path, monkeypatch, model, spares, fail):
+def test_self_repair_over_jtag(tmp_path, monkeypatch, model, spares, fail, access):
     """self_repair_start from TCK, on the other clock: a stuck cell is repaired, and
     a memory with more faults than spares says so."""
     data = _rich()
@@ -141,18 +146,43 @@ def test_self_repair_over_jtag(tmp_path, monkeypatch, model, spares, fail):
         PdlStep("read", "mbist3_self_repair_done", 1), APPLY, PdlStep("read", "mbist3_self_repair_fail", fail), APPLY,
         PdlStep("write", "mbist3_self_repair_start", 0), APPLY])
     out, _ = _generate(tmp_path, data)
+    _choose(out, access)
     jtag = _add_jtag(out)
     run = _run(jtag, _models(data))
     assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
     assert _replay(jtag, _models(data), tmp_path / "replay").passed
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
+@pytest.mark.parametrize("row, fail", [(3, 0), (2, 1)], ids=["the bad row", "another row"])
+def test_a_repair_loaded_over_jtag(tmp_path, monkeypatch, row, fail, access):
+    """The fuse values, then repair_load, which plain JTAG has in another register.
+    Row 3 has the stuck cell: repairing another one leaves the BIST failing."""
+    data = _rich()
+    data["controllers"].pop("mbist4")
+    data["memories"].pop("fix1")
+    _runs_steps(monkeypatch, [
+        PdlStep("write", "mbist3_fuse_row_repair_en", 1), APPLY, PdlStep("write", "mbist3_fuse_faulty_row_addr", row), APPLY,
+        PdlStep("write", "mbist3_repair_load", 1), APPLY, PdlStep("runloop", count=50, clock="cpu_clk"),
+        PdlStep("read", "mbist3_repair_load_done", 1), APPLY, PdlStep("write", "mbist3_repair_load", 0), APPLY,
+        PdlStep("write", "mbist3_test_mode", 1), APPLY, PdlStep("write", "mbist3_bist_start", 1), APPLY,
+        PdlStep("runloop", count=1000, clock="cpu_clk"),
+        PdlStep("read", "mbist3_bist_done", 1), APPLY, PdlStep("read", "mbist3_bist_fail", fail), APPLY,
+        PdlStep("write", "mbist3_bist_start", 0), APPLY, PdlStep("write", "mbist3_test_mode", 0), APPLY])
+    out, _ = _generate(tmp_path, data)
+    _choose(out, access)
+    run = _run(_add_jtag(out), _models(data))
+    assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
+
+
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("model, fail", [("sram_1rw.v", 0), ("sram_1rw_stuck_bit.v", 1)])
-def test_the_in_field_test_over_jtag(tmp_path, monkeypatch, model, fail):
+def test_the_in_field_test_over_jtag(tmp_path, monkeypatch, model, fail, access):
     """field_pattern, wide, then field_start from TCK; bit 0 is the stuck one."""
     data = _data(model1=model)
     data["controllers"]["mbist1"]["in_field"] = True
     out, build = _generate(tmp_path, data)
+    _choose(out, access)
     cycles = build["controllers"][0]["in_field"]["cycles"]
     _runs_steps(monkeypatch, [
         # The BIST first: a simulated memory holds X until it is written.
@@ -167,12 +197,14 @@ def test_the_in_field_test_over_jtag(tmp_path, monkeypatch, model, fail):
     assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
 
 
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 @pytest.mark.parametrize("pin, stopped, edges", [("trst_n", False, 2), ("trst_n", True, None), ("rst_n", True, 0)])
-def test_a_reset_in_the_middle_of_a_jtag_run(tmp_path, pin, stopped, edges):
+def test_a_reset_in_the_middle_of_a_jtag_run(tmp_path, pin, stopped, edges, access):
     """TRST: the controller leaves test mode on its clock's second edge, and not
     while that clock is stopped. rst_n: at once, clock or not."""
     data = _data()
     out, _ = _generate(tmp_path, data)
+    _choose(out, access)
     jtag = _add_jtag(out)
     tb = jtag / f"tb_{TOP}_jtag.sv"
     text = tb.read_text()

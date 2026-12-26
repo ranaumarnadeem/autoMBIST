@@ -11,7 +11,7 @@ What it writes under ``out``::
                                        self-test block (autombist.power_on)
     <name>_store.v                     with repair_store: in the spec, the repair
                                        store (autombist.repair_store)
-    jtag.yml                           the proposed JTAG/IJTAG network, to review
+    jtag.yml                           the proposed JTAG access, to review
     build.json                         the record add_jtag reads
     report.txt                         memory -> controller -> test, and area
 
@@ -428,24 +428,27 @@ def render_jtag_yml(spec: Spec, build_file: str) -> str:
         period = ("# clk_period_ns: 10         # clk's period in the STIL, instead of the one in clocks:\n"
                   if MAIN_CLOCK in spec.clocks else "")
     return (
-        f"# JTAG/IJTAG network for {spec.name}, written by `autombist generate`.\n"
+        f"# JTAG access for {spec.name}, written by `autombist generate`.\n"
         "# Review it, edit it if needed, then run:\n"
         "#   autombist add_jtag jtag.yml\n"
-        "#\n"
-        "# network: one branch (a SIB) per controller by default, in this order. A branch\n"
-        "# can hold several controllers:  - { branch: cpu, controllers: [mbist1, mbist2] }\n"
         f"build: {build_file}\n"
-        "# access: jtag              # plain JTAG for a small chip: each branch gets its own\n"
-        "#                           # instruction and data register, no IJTAG network (up to 12)\n"
+        "#\n"
+        "# How a tester reaches the controllers. Keep one of these two:\n"
+        "access: jtag                # plain JTAG: an instruction per data register, no SIBs, no ICL or PDL\n"
+        "# access: ijtag             # IJTAG: two levels of SIBs, with an ICL and PDL for IJTAG tools\n"
+        "#\n"
         "# idcode: 0x00000001        # a 32-bit IDCODE register (bit 0 must be 1); off: none\n"
         "# tck_max_freq_mhz: 10      # TCK limit, written into the BSDL and the STIL\n"
         f"{period}"
-        "# access_instruction: ijtag-access   # or extest\n"
+        "# access_instruction: ijtag-access   # or extest; with access: ijtag only\n"
         "#\n"
         f"# To insert into your own design (RTL or a synthesized netlist) instead of {spec.name}:\n"
         "# its top must have the MBIST top's test pins as ports, with the same names.\n"
         "# top: chip_top\n"
         "# sources: [chip_top.v, controllers/<controller>/<memory>/<memory>_bbox.v]\n"
+        "#\n"
+        "# One branch per controller, in this order. A branch can hold several controllers:\n"
+        "#   - { branch: cpu, controllers: [mbist1, mbist2] }\n"
         "network:\n"
         f"{branches}\n"
     )

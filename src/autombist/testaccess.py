@@ -152,18 +152,18 @@ MIN_WARPTAP = (0, 0, 7)
 _MIN_WARPTAP_TEXT = ".".join(map(str, MIN_WARPTAP))
 
 
-def warptap_version_problem() -> str | None:
-    """Why the installed warptap is too old, or ``None`` if it is not (or if warptap
-    isn't installed at all, which :func:`_require_warptap` reports by itself)."""
+def warptap_version_problem(oldest: tuple[int, ...] = MIN_WARPTAP) -> str | None:
+    """Why the installed warptap is older than ``oldest``, or ``None`` if it is not (or if
+    warptap isn't installed at all, which :func:`_require_warptap` reports by itself)."""
     try:
         import warptap
     except ImportError:
         return None
     found = getattr(warptap, "__version__", "")
     version = tuple(int(n) for n in re.findall(r"\d+", found)[:3])
-    if version and version < MIN_WARPTAP:
+    if version and version < oldest:
         return (
-            f"test access needs warptap {_MIN_WARPTAP_TEXT} or later (installed: {found}) -- "
+            f"test access needs warptap {'.'.join(map(str, oldest))} or later (installed: {found}) -- "
             "upgrade warptap, or use the Nix package or dev shell, which pin one"
         )
     return None
@@ -420,6 +420,25 @@ def controller_ports(prefix: str, **kwargs: Any) -> list[TestAccessPort]:
     """One controller's ports (classify_test_access_ports) as an MBIST top names
     them: ``<prefix><port>``, e.g. ``mbist1_bist_start``."""
     return [TestAccessPort(f"{prefix}{p.name}", p.role, p.width) for p in classify_test_access_ports(**kwargs)]
+
+
+#: The one-bit controls and results every run uses. With plain JTAG they get a short
+#: register of their own; a port missing here goes with the data, where it still works
+#: and only takes a longer scan.
+_CONTROL_PORTS = frozenset({
+    "test_mode", "bist_start", "bist_done", "bist_fail", "bist_pausing", "prog_en",
+    "self_repair_start", "self_repair_done", "self_repair_fail", "self_repair_busy",
+    "repair_load", "repair_load_done",
+    "field_start", "field_stop", "field_busy", "field_done", "field_fail", "field_stopped",
+})
+
+
+def split_controller_ports(prefix: str, **kwargs: Any) -> tuple[list[TestAccessPort], list[TestAccessPort]]:
+    """:func:`controller_ports` in two lists: the controls and results a run scans over and
+    over (:data:`_CONTROL_PORTS`), and the data it writes or reads once, if at all."""
+    ports = controller_ports(prefix, **kwargs)
+    control = [p for p in ports if p.name[len(prefix):] in _CONTROL_PORTS]
+    return control, [p for p in ports if p not in control]
 
 
 def insert_test_access_network(

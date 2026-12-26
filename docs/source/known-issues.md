@@ -33,8 +33,8 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
 - **External tools by command:** `generate` needs Yosys; `simulate` and `run`
   need make, Icarus and cocotb; `test` needs Verilator; `grade-controller`
   needs Yosys and a FaultFlow checkout (`FAULTFLOW_HOME`); `add_jtag` and
-  `patterns` need warptap 0.0.7 or later (0.0.9 for `access: jtag` and
-  `idcode: off`), Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
+  `patterns` need warptap 0.0.9 or later (0.0.7 is enough for `access: ijtag` with
+  an IDCODE), Yosys and Icarus; `harden --run` needs Nix; `macro-signoff`
   needs bash, Magic, Netgen and the sky130 PDK. `autombist doctor` checks the
   tools, not the PDK.
 - **Paths with whitespace:** `simulate` refuses a memory model or output
@@ -87,6 +87,10 @@ Other limits of the generated RTL:
   `REGISTER_ACCESS` entry, so UrJTAG drops that instruction; the network is
   reached through the ICL and PDL. With `access_instruction: extest` in `jtag.yml`,
   EXTEST, SAMPLE and PRELOAD default to an undeclared boundary register.
+- With `access: jtag` the controllers of a schedule group start on the same TCK edge.
+  If that draws too much current, put them in more groups in `test.yml`.
+- With `access: jtag` and more than 12 data registers, one register, `mbist_control`,
+  holds every controller's controls. A fault in its chain blocks them all.
 - `add_jtag` does not insert a boundary-scan register.
 - The STIL pattern is replayed against the wrapped RTL in simulation. It has
   not been run on a tester.

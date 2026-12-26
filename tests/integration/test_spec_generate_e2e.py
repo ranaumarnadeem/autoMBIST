@@ -26,6 +26,9 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from autombist.cli import app  # noqa: E402
+from autombist.jtag_flow import JtagFlowError, load_jtag_spec  # noqa: E402
+
+from jtag_access import use_ijtag  # noqa: E402
 
 HW = REPO_ROOT / "tests" / "hardware"
 pytestmark = pytest.mark.skipif(
@@ -142,6 +145,20 @@ def test_generate_writes_the_top_jtag_spec_build_record_and_report(tmp_path):
     assert area["cells"] > area["fixed_cells"] > 0
     pins = {p["top"] for c in build["controllers"] for p in c["pins"]}
     assert {"clk", "rst_n", "mbist1_bist_start", "mbist1_prog_data", "ram0_addr", "rf0_dout", "mbist2_bist_fail"} <= pins
+
+
+def test_the_jtag_spec_offers_plain_jtag_and_ijtag(tmp_path):
+    out, _ = _generate(tmp_path)
+    path = out / "jtag.yml"
+    written = path.read_text()
+    assert load_jtag_spec(path).access == "jtag"
+    use_ijtag(out)
+    assert load_jtag_spec(path).access == "ijtag"
+    path.write_text(written.replace("\n# access: ijtag ", "\naccess: ijtag "))
+    with pytest.raises(JtagFlowError, match=r"jtag.yml: duplicate key 'access' \(line \d+, column 1\)"):
+        load_jtag_spec(path)
+    path.write_text(written.replace("\naccess: jtag ", "\n# access: jtag "))  # no access: named, as before 0.9.4
+    assert load_jtag_spec(path).access == "ijtag"
 
 
 def test_a_reviewed_jtag_spec_is_never_overwritten(tmp_path):

@@ -21,6 +21,7 @@ from autombist.manifest import _memory_connection_widths, _redundancy_flags
 from autombist.memory_model import render_memory_model
 from autombist.testaccess import warptap_version_problem
 from autombist.testbench import bist_cycle_bound
+from jtag_access import use_ijtag
 from wrapper_bench import compile_bench, generate, run_bench
 
 pytestmark = pytest.mark.skipif(
@@ -116,9 +117,11 @@ def test_the_mbist_top_has_the_pins_and_add_jtag_leaves_them_alone(tmp_path: Pat
         "controllers": {"mbist1": {"memories": ["ram0", "ram1"], "fail_ports": True}},
     }, sort_keys=False))
     out = tmp_path / "out"
-    for command in (["generate", str(spec), "--out", str(out)], ["add_jtag", str(out / "jtag.yml")]):
-        result = CliRunner().invoke(app, command)
-        assert result.exit_code == 0, result.output
+    result = CliRunner().invoke(app, ["generate", str(spec), "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    use_ijtag(out)  # the ICL lists the pins the network reaches
+    result = CliRunner().invoke(app, ["add_jtag", str(out / "jtag.yml")])
+    assert result.exit_code == 0, result.output
 
     pins = {"mbist1_bist_fail_valid_ram0": 1, "mbist1_bist_fail_valid_ram1": 1,
             "mbist1_bist_fail_addr": 4, "mbist1_bist_fail_bitmask": 8}

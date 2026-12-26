@@ -158,7 +158,7 @@ autombist patterns out/test.yml
 | `background` | The data background, a number such as `0x55`; default 0. One per program; a fixed controller can run several in one BIST ([Data backgrounds](configuring.md#data-backgrounds)) |
 | `pause_cycles` | The pause length in cycles of the controller's clock; default the program's own `t<N>`, else 0 |
 
-The `run_mbist` PDL, the vectors, the JTAG testbench and the STIL all write
+The vectors, the JTAG testbench, the STIL and, for IJTAG, the PDL all write
 the program registers and set `prog_en` before starting the BIST, clear
 `prog_en` at the end, and size the run loop for the loaded program.
 `patterns` refuses a test on a controller that is not programmable, and a

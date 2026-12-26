@@ -31,6 +31,7 @@ from autombist.jtag_bist import _bit_names, parse_netlist_ports
 from autombist.spec import convert_config
 from autombist.testaccess import warptap_version_problem
 
+from jtag_access import use_ijtag
 from stil_replay import replay_stil
 
 
@@ -81,6 +82,7 @@ def _generate(tmp_path: Path, config: dict) -> tuple[Path, Path]:
     out = tmp_path / "out"
     made = runner.invoke(app, ["generate", str(spec), "--out", str(out)])
     assert made.exit_code == 0, made.output
+    use_ijtag(out)
     build = json.loads((out / "build.json").read_text(encoding="utf-8"))
     return out, (out / build["controllers"][0]["config"]).parent
 

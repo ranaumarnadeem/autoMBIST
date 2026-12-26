@@ -34,6 +34,8 @@ from autombist.cli import app  # noqa: E402
 from autombist.in_field import field_cycles, field_patterns, pattern_bits, stop_cycles  # noqa: E402
 from autombist.spec import SpecError, spec_from_data  # noqa: E402
 
+from jtag_access import use_ijtag  # noqa: E402
+
 HW = REPO_ROOT / "tests" / "hardware"
 ENGINE = SRC_ROOT / "autombist" / "engine"
 runner = CliRunner()
@@ -474,6 +476,7 @@ def test_apb_jtag_and_reports(tmp_path: Path) -> None:
     assert [i["parameters"]["PATTERN_BITS"] for i in manifest["instances"] if i["module_type"] == "march_field"] == [3]
     assert "negedge rst_n" not in next(out.rglob("march_field.sv")).read_text()
 
+    use_ijtag(out)  # the ICL lists the pins the network reaches
     result = runner.invoke(app, ["add_jtag", str(out / "jtag.yml")])
     assert result.exit_code == 0, result.output
     icl = next((out / "jtag").glob("*.icl")).read_text()

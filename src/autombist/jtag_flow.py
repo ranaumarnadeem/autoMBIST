@@ -30,12 +30,16 @@ from typing import Any
 import yaml
 
 from .clocks import JTAG_MACRO
+from .yaml_io import describe_yaml_error, load_user_yaml
 
 CHIP_FORMAT = "autombist-chip"
 CHIP_SCHEMA = 1
 _JTAG_KEYS = ("build", "top", "sources", "access", "idcode", "tck_max_freq_mhz", "clk_period_ns",
               "access_instruction", "network")
 ACCESS_MODES = ("ijtag", "jtag")
+SPLIT = "split"          # chip.json's jtag.registers: control and data in registers of their own
+MAX_REGISTERS = 12       # plain JTAG: the opcodes warptap's 4-bit instruction register has free
+CONTROL_REGISTER = "mbist_control"  # every branch's controls, when there are too many registers
 _TEST_KEYS = ("test", "schedule", "background", "pause_cycles")
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -55,7 +59,8 @@ class JtagSettings:
     tck_max_freq_mhz: float | None = None
     clk_period_ns: float | None = None
     access_instruction: str = "ijtag-access"
-    access: str = "ijtag"               # jtag.yml access: ijtag (SIB network) or jtag (one instruction per branch)
+    access: str = "ijtag"               # jtag.yml access: ijtag (SIB network) or jtag (an instruction per register)
+    split: bool = False                 # plain JTAG: split_registers; False rebuilds a chip from before 0.9.4
     has_idcode: bool = True             # jtag.yml idcode: off leaves the IDCODE register out
     design_top: str | None = None       # jtag.yml top: insert into this module instead
     design_sources: list[Path] = field(default_factory=list)  # jtag.yml sources: its files
@@ -81,7 +86,7 @@ class JtagSettings:
         return yaml.safe_load((self.out / self.controller(name)["config"]).read_text(encoding="utf-8"))
 
     def as_record(self, base: Path) -> dict[str, Any]:
-        return {
+        record = {
             "build": _rel(self.build_path, base),
             "top": self.design_top,
             "sources": [_rel(p, base) for p in self.design_sources] or None,
@@ -92,6 +97,9 @@ class JtagSettings:
             "access_instruction": self.access_instruction if self.access == "ijtag" else None,
             "network": [{"branch": b, "controllers": c} for b, c in self.branches],
         }
+        if self.split:
+            record["registers"] = SPLIT
+        return record
 
 
 def _rel(path: Path, base: Path) -> str:
@@ -128,12 +136,14 @@ def _load_build(path: Path) -> dict[str, Any]:
     return build
 
 
-def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
-    """jtag.yml's (or chip.json's ``jtag``) contents, checked against the build."""
+def settings_from_data(data: Any, base: Path, where: str, *, recorded: bool = False) -> JtagSettings:
+    """jtag.yml's contents, or chip.json's ``jtag`` (``recorded``), checked against the build.
+    A new chip with plain JTAG gets :func:`split_registers`. A recorded one gets what its
+    record says: before 0.9.4 there was one register per branch, and no ``registers`` key."""
     from autombist.testaccess import ACCESS_INSTRUCTIONS
 
     data = _mapping(data, where)
-    _unknown(data, _JTAG_KEYS, where)
+    _unknown(data, (*_JTAG_KEYS, "registers") if recorded else _JTAG_KEYS, where)
     if "build" not in data:
         raise JtagFlowError(f"{where}: build: names the build.json `generate` wrote")
     build_path = (base / str(data["build"])).resolve()
@@ -170,18 +180,18 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
     mode = data.get("access", "ijtag")
     if mode not in ACCESS_MODES:
         raise JtagFlowError(f"{where}: access must be ijtag (an IJTAG network: a SIB per branch) or jtag (plain "
-                            f"JTAG: one instruction per branch, smaller), got {mode!r}")
+                            f"JTAG: an instruction per register, no SIBs), got {mode!r}")
     if mode == "jtag" and data.get("access_instruction") is not None:
-        raise JtagFlowError(f"{where}: access_instruction is for access: ijtag; with access: jtag each branch "
-                            "has an instruction of its own")
+        raise JtagFlowError(f"{where}: access_instruction is for access: ijtag; with access: jtag each "
+                            "register has an instruction of its own")
     access = str(data.get("access_instruction") or "ijtag-access")
     if access not in ACCESS_INSTRUCTIONS:
         raise JtagFlowError(f"{where}: access_instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}")
-    if mode == "jtag" and len(branches) > 12:
-        raise JtagFlowError(f"{where}: access: jtag has 12 free instructions, one per branch, and the network has "
-                            f"{len(branches)} branches: put several controllers in one branch (controllers: [...])")
+    registers = data.get("registers")
+    if registers not in (None, SPLIT):
+        raise JtagFlowError(f"{where}: registers: {registers!r} is not a layout this autombist knows; a later one wrote it")
     settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access,
-                            access=mode)
+                            access=mode, split=mode == "jtag" and (registers == SPLIT or not recorded))
     if data.get("idcode") is False:  # idcode: off (YAML reads off/false as False)
         settings.has_idcode = False
         data = {k: v for k, v in data.items() if k != "idcode"}
@@ -217,8 +227,10 @@ def settings_from_data(data: Any, base: Path, where: str) -> JtagSettings:
 def load_jtag_spec(path: Path) -> JtagSettings:
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        data = load_user_yaml(path)  # refuses two access: lines
+    except yaml.YAMLError as exc:
+        raise JtagFlowError(f"{path}: {describe_yaml_error(exc)}") from None
+    except OSError as exc:
         raise JtagFlowError(f"{path}: {exc}") from None
     return settings_from_data(data or {}, path.parent, str(path))
 
@@ -290,9 +302,10 @@ class Inserted:
     bsdl: str
     tap: dict[str, Any]
     tdr: Any = None  # warptap's TdrAccess, for plain JTAG
+    registers: list[tuple[str, list[str]]] = field(default_factory=list)  # its registers, and whose ports each holds
 
     def register_of(self) -> dict[str, str]:
-        """Each instrument and the data register (branch) holding it, for plain JTAG."""
+        """Each instrument and the data register holding it, for plain JTAG."""
         return {i.name: r.name for r in self.tdr.registers for i in r.instruments}
 
 
@@ -308,20 +321,30 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
         controller_ports,
         describe_test_access_tap,
         insert_test_access_network,
+        split_controller_ports,
         tap_facts,
         test_access_kwargs_from_config,
     )
 
-    branches = []
+    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
+    branches, split = [], []
+    owner: dict[str, str] = {}
     for branch, ctrls in settings.branches:
-        ports = []
+        ports, controls, data = [], [], []
         for ctrl in ctrls:
             kwargs = test_access_kwargs_from_config(settings.snapshot(ctrl))
-            ports += controller_ports(f"{ctrl}_", **kwargs)
+            own = controller_ports(f"{ctrl}_", **kwargs)
+            owner.update((p.name, ctrl) for p in own)
+            ports += own
+            for kept, part in zip((controls, data), split_controller_ports(f"{ctrl}_", **kwargs)):
+                kept += part
         branches.append((branch, ports))
-    tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
+        split.append((branch, controls, data))
     if settings.access == "jtag":
-        return _insert_plain_jtag(settings, sources, branches, tck_hz)
+        registers = split_registers(split) if settings.split else branches
+        inserted = _insert_plain_jtag(settings, sources, registers, tck_hz)
+        inserted.registers = [(name, list(dict.fromkeys(owner[p.name] for p in held))) for name, held in registers]
+        return inserted
     verilog, graph, root = insert_test_access_network(
         sources, settings.top, branches, idcode_value=settings.idcode,
         access_instruction=settings.access_instruction, has_idcode=settings.has_idcode,
@@ -336,13 +359,43 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
 
 
-def _insert_plain_jtag(settings: JtagSettings, sources: list[Path], branches: list[tuple[str, list[Any]]],
+def split_registers(branches: list[tuple[str, list[Any], list[Any]]]) -> list[tuple[str, list[Any]]]:
+    """Plain JTAG's data registers, ``(name, ports)``, for ``(branch, control ports, data
+    ports)``. A register is shifted whole on every scan, and a run scans only the controls
+    over and over, so the data gets registers of its own: ``<branch>`` and, if the branch
+    has data, ``<branch>_data``. When that is more than there are instructions, one
+    ``mbist_control`` holds every branch's controls, and with too many data registers left,
+    neighbouring branches share ``mbist_data1``, ``mbist_data2`` and so on."""
+    names = {b.lower(): b for b, _, _ in branches}
+    wide = [(b, data) for b, _, data in branches if data]
+    registers: list[tuple[str, list[Any]]] = []
+    if len(branches) + len(wide) <= MAX_REGISTERS:
+        for b, control, data in branches:
+            registers += [(b, control), *([(f"{b}_data", data)] if data else [])]
+        made = [f"{b}_data" for b, _ in wide]
+    else:
+        registers.append((CONTROL_REGISTER, [p for _, control, _ in branches for p in control]))
+        left = MAX_REGISTERS - 1
+        if len(wide) <= left:
+            registers += [(f"{b}_data", data) for b, data in wide]
+        else:
+            shared = [wide[k * len(wide) // left:(k + 1) * len(wide) // left] for k in range(left)]
+            registers += [(f"mbist_data{k}", [p for _, data in some for p in data]) for k, some in enumerate(shared, 1)]
+        made = [name for name, _ in registers]
+    for name in made:
+        if name.lower() in names:
+            raise JtagFlowError(f"network: rename branch {names[name.lower()]}: with access: jtag, {name} is the name "
+                                "of a data register add_jtag makes")
+    return registers
+
+
+def _insert_plain_jtag(settings: JtagSettings, sources: list[Path], registers: list[tuple[str, list[Any]]],
                        tck_hz: float) -> Inserted:
-    """access: jtag: one data register per branch, each behind its own instruction."""
+    """access: jtag: one data register per ``(name, ports)``, each behind its own instruction."""
     from autombist.testaccess import describe_tdr_tap, insert_tdr_network_access
 
     verilog, access = insert_tdr_network_access(
-        sources, settings.top, branches, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
+        sources, settings.top, registers, idcode_value=settings.idcode, has_idcode=settings.has_idcode,
     )
     bsdl, entity = describe_tdr_tap(access, settings.top, tck_max_freq_hz=tck_hz)
     tap = {
@@ -422,7 +475,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
     settings = inserted.settings
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     top = settings.top
-    steps = schedule_steps(_runs_for(settings, runs))
+    steps = schedule_steps(_runs_for(settings, runs), together=inserted.tdr is not None)
     # The STIL's and the testbench's period of clk when nothing gives one.
     clocks = stil_clocks = None
     if settings.clocks:
@@ -468,6 +521,7 @@ class JtagOutput:
     files: Any
     settings: JtagSettings
     tap: dict[str, Any] = field(default_factory=dict)
+    registers: list[tuple[str, list[str]]] = field(default_factory=list)  # plain JTAG: each register's controllers
 
 
 def default_runs(settings: JtagSettings) -> list[TestRun]:
@@ -541,7 +595,7 @@ def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
     test = settings.out / "test.yml"
     if not test.exists():  # an edited test.yml is the user's; never overwritten
         test.write_text(render_test_yml(settings, _rel(chip, test.parent)), encoding="utf-8")
-    return JtagOutput(out, verilog, icl, bsdl, chip, test, files, settings, inserted.tap)
+    return JtagOutput(out, verilog, icl, bsdl, chip, test, files, settings, inserted.tap, inserted.registers)
 
 
 # --- patterns ---------------------------------------------------------------------
@@ -640,7 +694,7 @@ def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
 
     test_path = Path(test_path)
     chip_path, chip, runs = load_test_yml(test_path)
-    settings = settings_from_data(chip["jtag"], chip_path.parent, f"{chip_path}: jtag")
+    settings = settings_from_data(chip["jtag"], chip_path.parent, f"{chip_path}: jtag", recorded=True)
     inserted = insert(settings)
     for kind, text in (("verilog", inserted.verilog), ("icl", inserted.icl), ("bsdl", inserted.bsdl)):
         if (text is None) != (kind not in chip["files"]):

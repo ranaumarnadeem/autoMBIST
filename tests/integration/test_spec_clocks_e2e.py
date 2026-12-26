@@ -28,6 +28,7 @@ from autombist.cli import app  # noqa: E402
 from autombist.jtag_bist import parse_netlist_ports  # noqa: E402
 from autombist.spec_flow import run_yosys  # noqa: E402
 
+from jtag_access import use_ijtag  # noqa: E402
 from stil_replay import parse_signals, parse_tables, replay_stil  # noqa: E402
 
 HW = REPO_ROOT / "tests" / "hardware"
@@ -215,28 +216,32 @@ def test_both_controllers_pass_in_the_testbench_and_the_stil(tmp_path, access, c
     assert [k for _, _, k, *_ in loops] == ["0", "1"]
     replay = _replay(jtag, _models(data), tmp_path / "replay")
     assert replay.passed, replay.output
-    assert [c.expected for c in replay.compares] == [1, 0, 1, 0]
+    # each controller's done and fail; plain JTAG reads both in one scan, fail out first
+    assert [c.expected for c in replay.compares] == ([1, 0, 1, 0] if access == "ijtag" else [0, 1, 0, 1])
 
 
 @needs_jtag
-def test_a_stuck_bit_fails_the_controller_on_its_clock(tmp_path):
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
+def test_a_stuck_bit_fails_the_controller_on_its_clock(tmp_path, access):
     for name, changes, who in (("one", {"model1": "sram_1rw_stuck_bit.v"}, "mbist1"),
                                ("two", {"model2": "sram_2rw_dut_stuck_bit.v"}, "mbist2")):
         data = _data(**changes)
-        jtag = _add_jtag(_generate(tmp_path / name, data)[0])
+        jtag = _add_jtag(_generate(tmp_path / name, data, f"build: build.json\naccess: {access}\n")[0])
         bad = _run(jtag, _models(data))
         assert bad.returncode != 0
         assert f"TDO did not read back {who}_bist_fail = 0 (1 bit(s) differ)" in bad.stdout + bad.stderr
         replay = _replay(jtag, _models(data), tmp_path / name / "replay")
         assert [replay.compares[i].expected for i in replay.mismatches] == [0]
-        assert replay.mismatches == [{"mbist1": 1, "mbist2": 3}[who]]
+        fails = {"mbist1": 1, "mbist2": 3} if access == "ijtag" else {"mbist1": 0, "mbist2": 2}
+        assert replay.mismatches == [fails[who]]
 
 
 @needs_jtag
-def test_a_run_loop_on_the_wrong_clock_reads_done_low(tmp_path):
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
+def test_a_run_loop_on_the_wrong_clock_reads_done_low(tmp_path, access):
     """The control for the vector's clock index: both loops counting clk."""
     data = _data()
-    jtag = _add_jtag(_generate(tmp_path, data)[0])
+    jtag = _add_jtag(_generate(tmp_path, data, f"build: build.json\naccess: {access}\n")[0])
     stil = (jtag / f"{TOP}_run_mbist.stil").read_text()
     good = _replay(jtag, _models(data), tmp_path / "good", stil)
     assert good.passed
@@ -252,13 +257,15 @@ def test_a_run_loop_on_the_wrong_clock_reads_done_low(tmp_path):
     # the V in it pulses cpu_clk; pulse clk instead
     wrong = wrong[:at] + re.sub(r"\bcpu_clk\b", "clk", loop, count=1)
     replay = _replay(jtag, _models(data), tmp_path / "wrong", wrong)
-    assert 2 in replay.mismatches, replay.output  # mbist2's done
+    assert (2 if access == "ijtag" else 3) in replay.mismatches, replay.output  # mbist2's done
 
 
 @needs_jtag
 def test_the_icl_the_pdl_and_the_stil_name_every_clock(tmp_path):
     data = _data()
-    jtag = _add_jtag(_generate(tmp_path, data)[0])
+    out, _ = _generate(tmp_path, data)
+    use_ijtag(out)
+    jtag = _add_jtag(out)
     icl = (jtag / f"{TOP}_test_access.icl").read_text()
     assert re.findall(r"ClockPort (\w+);", icl)[:2] == ["clk", "cpu_clk"]
     pdl = (jtag / f"{TOP}_run_mbist.pdl").read_text()
@@ -278,6 +285,7 @@ def test_a_schedule_across_clocks(tmp_path):
     data["memories"]["ram1"] = dict(data["memories"]["ram0"])
     data["controllers"]["mbist3"] = {"memories": ["ram1"], "test": "march-ss", "clock": "cpu_clk"}
     out, _ = _generate(tmp_path, data)
+    use_ijtag(out)  # the loops are read from the PDL
     jtag = _add_jtag(out)
     assert _run(jtag, _models(data)).returncode == 0
 
@@ -604,6 +612,7 @@ def test_jtag_runs_a_top_with_the_blocks_and_every_controller_off_clk(tmp_path):
     out, build = _generate(tmp_path, data)
     assert list(build["clocks"]) == ["clk", "cpu_clk"]
     assert "//   clk: this top only" in (out / f"{TOP}.v").read_text()
+    use_ijtag(out)  # the loops are read from the PDL
     jtag = _add_jtag(out)
     run = _run(jtag, _models(data))
     assert run.returncode == 0 and "MBIST RESULT: PASS" in run.stdout, run.stdout + run.stderr
