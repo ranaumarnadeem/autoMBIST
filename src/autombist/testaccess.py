@@ -422,6 +422,25 @@ def controller_ports(prefix: str, **kwargs: Any) -> list[TestAccessPort]:
     return [TestAccessPort(f"{prefix}{p.name}", p.role, p.width) for p in classify_test_access_ports(**kwargs)]
 
 
+#: The one-bit controls and results every run uses. With plain JTAG they get a short
+#: register of their own; a port missing here goes with the data, where it still works
+#: and only takes a longer scan.
+_CONTROL_PORTS = frozenset({
+    "test_mode", "bist_start", "bist_done", "bist_fail", "bist_pausing", "prog_en",
+    "self_repair_start", "self_repair_done", "self_repair_fail", "self_repair_busy",
+    "repair_load", "repair_load_done",
+    "field_start", "field_stop", "field_busy", "field_done", "field_fail", "field_stopped",
+})
+
+
+def split_controller_ports(prefix: str, **kwargs: Any) -> tuple[list[TestAccessPort], list[TestAccessPort]]:
+    """:func:`controller_ports` in two lists: the controls and results a run scans over and
+    over (:data:`_CONTROL_PORTS`), and the data it writes or reads once, if at all."""
+    ports = controller_ports(prefix, **kwargs)
+    control = [p for p in ports if p.name[len(prefix):] in _CONTROL_PORTS]
+    return control, [p for p in ports if p not in control]
+
+
 def insert_test_access_network(
     sources: list[Path | str],
     top_module: str,

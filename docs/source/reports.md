@@ -156,9 +156,9 @@ chip that was built. Keep it with the tape-out data; `patterns` reads it.
 |---|---|
 | `format`, `schema_version` | `"autombist-chip"`, `1` |
 | `name` | The top the network was inserted into |
-| `jtag` | The `jtag.yml` settings used: `build`, `top`, `sources`, `access` (`ijtag` or `jtag`), `idcode` (`false` for `idcode: off`), `tck_max_freq_mhz`, `clk_period_ns`, `access_instruction` (`null` with `access: jtag`), `network` (each branch with its `controllers`). Paths are relative to `chip.json` |
+| `jtag` | The `jtag.yml` settings used: `build`, `top`, `sources`, `access` (`ijtag` or `jtag`), `idcode` (`false` for `idcode: off`), `tck_max_freq_mhz`, `clk_period_ns`, `access_instruction` (`null` with `access: jtag`), `network` (each branch with its `controllers`), and with `access: jtag` `registers`: `split` for control and data registers ([Plain JTAG](test-access.md#plain-jtag)); without it, as before 0.9.4, each branch has one register. Paths are relative to `chip.json` |
 | `files` | `verilog`, `icl` (not with `access: jtag`), `bsdl`: each `{"path", "sha256"}` |
-| `tap` | `access`, `idcode` (`null` with `idcode: off`), `idcode_is_placeholder`, `instruction_length`, `bsdl_entity`, `tck_max_freq_hz`; with `access: ijtag` also `network_access_instruction`, `network_access_opcode`; with `access: jtag` `instructions` (each branch's instruction and opcode) |
+| `tap` | `access`, `idcode` (`null` with `idcode: off`), `idcode_is_placeholder`, `instruction_length`, `bsdl_entity`, `tck_max_freq_hz`; with `access: ijtag` also `network_access_instruction`, `network_access_opcode`; with `access: jtag` `instructions` (each data register's instruction and opcode) |
 | `controllers` | Each controller: `name`, `test` (its built-in test), `memories`, and `programmable` (the programmable controller's size and shape, or `null` for a fixed controller) |
 
 `patterns` rebuilds the netlist, ICL and BSDL from the build `jtag.build`

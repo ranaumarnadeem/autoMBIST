@@ -13,7 +13,6 @@ changes of each release are in
   tests), address windows, 2^i and address-complement counting, and the
   adjacent-row and adjacent-column relations between two ports. See
   {doc}`programmable`.
-- JTAG network trees deeper than one level of branches. See {doc}`spec-flow`.
 - A run loop longer than the computed one in `patterns`.
 - A controller of controllers on top of the shared bus.
 

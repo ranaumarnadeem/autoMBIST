@@ -215,7 +215,8 @@ def test_both_controllers_pass_in_the_testbench_and_the_stil(tmp_path, access, c
     assert [k for _, _, k, *_ in loops] == ["0", "1"]
     replay = _replay(jtag, _models(data), tmp_path / "replay")
     assert replay.passed, replay.output
-    assert [c.expected for c in replay.compares] == [1, 0, 1, 0]
+    # each controller's done and fail; plain JTAG reads both in one scan, fail out first
+    assert [c.expected for c in replay.compares] == ([1, 0, 1, 0] if access == "ijtag" else [0, 1, 0, 1])
 
 
 @needs_jtag

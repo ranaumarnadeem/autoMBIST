@@ -232,8 +232,9 @@ derives the TCK vectors, the JTAG testbench and the STIL pattern from the same
 operation list, one schedule group after another. `add_jtag` records the
 SHA-256 of the netlist, ICL and BSDL in `chip.json`; `patterns` rebuilds the
 network from the same build, refuses if a hash differs, and renders new
-patterns from `test.yml`. With `access: jtag`, each branch is a data register behind
-an instruction of its own, and there is no ICL or PDL. `add_jtag` also defines
+patterns from `test.yml`. With `access: jtag`, `jtag_flow.split_registers` puts the ports in
+data registers, each behind an instruction of its own, `jtag_bist.tdr_ops` turns
+the same steps into scans of them, and there is no ICL or PDL. `add_jtag` also defines
 `AUTOMBIST_JTAG` in its copy of the MBIST top, which turns on the synchronizers
 for the control pins. Files and options are in {doc}`test-access`.
 

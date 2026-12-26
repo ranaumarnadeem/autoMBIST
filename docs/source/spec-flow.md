@@ -200,9 +200,10 @@ period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
 `access_instruction`, and inserting into your own design instead of the MBIST
 top (`top`, `sources`), are in [the CLI reference](cli-reference.md#add_jtag).
 
-For a small chip, `access: jtag` gives each branch a plain JTAG instruction
-instead of an IJTAG network, and `idcode: off` leaves out the IDCODE register;
-see [Plain JTAG for small chips](test-access.md#plain-jtag-for-small-chips).
+`access: jtag` gives each branch plain JTAG instructions instead of an IJTAG
+network, which is smaller and usually faster, but comes without ICL and PDL.
+`idcode: off` leaves out the IDCODE register. See
+[Plain JTAG](test-access.md#plain-jtag).
 
 ```bash
 autombist add_jtag out/jtag.yml
@@ -253,11 +254,11 @@ a program with more elements or ops than the controller holds.
 
 The schedule is in the patterns, not in the hardware: the tester starts a
 group, waits for it, then starts the next. Within a group the controllers
-start a few TCK cycles apart, one register write each.
+start a few TCK cycles apart, or on the same TCK edge with `access: jtag`.
 
 ## Limits
 
 - A controller has one clock, for all its memories and both ports of a
   two-port memory.
-- The network has one level of branches.
+- An IJTAG network has one level of branches.
 - Patterns are proven in RTL simulation and STIL replay, not on a tester.

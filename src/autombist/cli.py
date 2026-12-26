@@ -1128,7 +1128,7 @@ def add_jtag_cmd(
     netlist, ICL, BSDL, the run procedure as PDL, its vectors, a self-checking
     JTAG testbench and STIL; plus chip.json, the record of what was built, and
     test.yml, which `patterns` reads after tape-out. With `access: jtag` in
-    jtag.yml, plain JTAG instead: one instruction per branch, no ICL or PDL.
+    jtag.yml, plain JTAG instead: an instruction per data register, no ICL or PDL.
 
     Examples:
       autombist add_jtag out/jtag.yml
@@ -1147,9 +1147,9 @@ def add_jtag_cmd(
     plain = result.settings.access == "jtag"
     typer.echo(f"Inserted a JTAG TAP {'(plain JTAG, no IJTAG network)' if plain else 'and IJTAG network'} "
                f"into {result.settings.top}:")
-    for branch, ctrls in result.settings.branches:
-        opcode = f" (instruction {branch.upper()}, {result.tap['instructions'][branch.upper()]})" if plain else ""
-        typer.echo(f"  {'register' if plain else 'branch'} {branch}: {', '.join(ctrls)}{opcode}")
+    for name, ctrls in result.registers if plain else result.settings.branches:
+        opcode = f" (instruction {name.upper()}, {result.tap['instructions'][name.upper()]})" if plain else ""
+        typer.echo(f"  {'register' if plain else 'branch'} {name}: {', '.join(ctrls)}{opcode}")
     for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
                         ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
                         ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):

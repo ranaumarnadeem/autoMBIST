@@ -1,7 +1,7 @@
-"""``access: jtag`` in jtag.yml: plain JTAG for a small chip. Each branch gets
-an instruction of its own that puts its controllers' test bits between TDI and
-TDO; there is no IJTAG network, so no ICL or PDL. ``idcode: off`` leaves the
-IDCODE register out, in either mode.
+"""``access: jtag`` in jtag.yml: plain JTAG. Each branch gets an instruction of its
+own that puts its controllers' controls and results between TDI and TDO, and another
+for their data; there is no IJTAG network, so no ICL or PDL. ``idcode: off`` leaves
+the IDCODE register out, in either mode.
 
 The spec is the one test_spec_jtag_e2e.py uses: three single-port memories on
 one programmable controller and a two-read/write memory on another. Every check
@@ -101,15 +101,17 @@ def test_plain_jtag_writes_no_icl_or_pdl_and_gives_each_controller_an_instructio
     assert not (jtag / f"{TOP}_test_access.icl").exists() and not (jtag / f"{TOP}_run_mbist.pdl").exists()
     assert "plain JTAG" in output
     assert "register mbist1: mbist1 (instruction MBIST1, 0011)" in output
-    assert "register mbist2: mbist2 (instruction MBIST2, 0100)" in output
+    assert "register mbist1_data: mbist1 (instruction MBIST1_DATA, 0100)" in output
+    assert "register mbist2: mbist2 (instruction MBIST2, 0101)" in output
+    assert "mbist2_data" not in output  # not programmable: no data
 
     bsdl = (jtag / f"{TOP}_test_access.bsd").read_text()
-    assert re.search(r"MBIST1\s*\(0011\)", bsdl) and re.search(r"MBIST2\s*\(0100\)", bsdl)
+    assert re.search(r"MBIST1\s*\(0011\)", bsdl) and re.search(r"MBIST2\s*\(0101\)", bsdl)
     assert "IDCODE_REGISTER" in bsdl  # on unless idcode: off
 
     chip = json.loads((jtag / "chip.json").read_text())
     assert chip["jtag"]["access"] == "jtag" and set(chip["files"]) == {"verilog", "bsdl"}
-    assert chip["tap"]["instructions"] == {"MBIST1": "0011", "MBIST2": "0100"}
+    assert chip["tap"]["instructions"] == {"MBIST1": "0011", "MBIST1_DATA": "0100", "MBIST2": "0101"}
     netlist = (jtag / f"{TOP}_test_access.v").read_text()
     assert "sib_cell" not in netlist
 
@@ -136,13 +138,14 @@ def test_the_plain_jtag_stil_replays_against_the_rtl(tmp_path):
     replay = replay_stil((jtag / f"{TOP}_run_mbist.stil").read_text(), [netlist, *GOOD], TOP, ports,
                          tmp_path / "replay")
     assert replay.passed, replay.output
-    assert [c.expected for c in replay.compares] == [1, 0, 1, 0]  # each controller: done=1, fail=0
+    assert [c.expected for c in replay.compares] == [0, 1, 0, 1]  # each controller: fail=0, then done=1
 
 
-def test_one_register_can_hold_both_controllers_and_idcode_off_drops_the_idcode(tmp_path):
+def test_one_branch_can_hold_both_controllers_and_idcode_off_drops_the_idcode(tmp_path):
     out = _build(tmp_path, PLAIN + "idcode: off\nnetwork:\n  - { branch: mem, controllers: [mbist2, mbist1] }\n")
     output = _add_jtag(out)
-    assert "register mem: mbist2, mbist1 (instruction MEM, 0011)" in output and "IDCODE:      none" in output
+    assert "register mem: mbist2, mbist1 (instruction MEM, 0011)" in output
+    assert "register mem_data: mbist1 (instruction MEM_DATA, 0100)" in output and "IDCODE:      none" in output
     bsdl = (out / "jtag" / f"{TOP}_test_access.bsd").read_text()
     assert "IDCODE_REGISTER" not in bsdl and not re.search(r"\bIDCODE\s*\(", bsdl)
     run = _run(out / "jtag", GOOD)

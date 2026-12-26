@@ -383,8 +383,8 @@ autombist add_jtag JTAG_YML [--out PATH]
 `jtag.yml` keys: `build` (the `build.json` it was written for), `network`
 (a list of `branch:` entries, each with an optional `controllers:` list; every
 controller in exactly one branch), and optionally `access` (`ijtag`, the
-default, or `jtag`: plain JTAG, one instruction and data register per branch,
-no ICL or PDL; see [test access](test-access.md#plain-jtag-for-small-chips)),
+default, or `jtag`: plain JTAG, an instruction per data register, no ICL or PDL; see
+[test access](test-access.md#plain-jtag)),
 `idcode` (a 32-bit value, or `off` for no IDCODE register),
 `tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL,
 default 100, or the one in the spec's `clocks:`) and `access_instruction`
