@@ -16,12 +16,22 @@ that has programs, repair values, a diagnosis log or an in-field pattern. Keep t
 `generate` now switches on `access: jtag` in a new `jtag.yml`. For the IJTAG network
 with its ICL and PDL, change that line to `access: ijtag`. A `jtag.yml` you already have
 is not touched, and without an `access:` line it still means IJTAG.
+A `mbist.yml`, `jtag.yml` or `test.yml` with a name given twice is now refused. If yours is,
+the first of the two was never used: rename one and run the command again.
+
+### Fixed
+
+- Two memories with the same name in `mbist.yml` are refused, with the line number.
+  `generate` used to keep the last one and leave the first out of the MBIST without a
+  word. The same goes for any other key given twice in `mbist.yml`, `jtag.yml` or
+  `test.yml`.
+- An unfilled template such as `name: {{ chip }}` in `jtag.yml`, `openram.yml` or an old
+  config is reported as a YAML error with its line. It used to end in a Python traceback.
 
 ### Changed
 
 - The `jtag.yml` that `generate` writes offers plain JTAG and the IJTAG network, with
   plain JTAG switched on. The IJTAG network itself is unchanged.
-- `add_jtag` refuses a `jtag.yml` with a key given twice. It used the last one.
 - `autombist doctor` warns about a warptap older than 0.0.9, which plain JTAG needs.
 - Plain JTAG (`access: jtag`) is much faster. A branch's one-bit controls and results are
   in a register of their own, apart from its data, and one scan serves a whole schedule

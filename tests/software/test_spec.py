@@ -245,6 +245,34 @@ def test_bad_yaml_and_a_missing_file(tmp_path):
         load_spec(bad, read=fake_read)
 
 
+@pytest.mark.parametrize(("text", "said"), [
+    ("memories:\n  ram0: {model: sram.v}\n  ram0: {model: big.v}\n", r"duplicate key 'ram0' \(line 3, column 3\)"),
+    ("memories: {ram0: {model: sram.v}, ram1: {model: big.v}}\ncontrollers:\n  cpu: {memories: [ram0]}\n"
+     "  cpu: {memories: [ram1]}\n", r"duplicate key 'cpu' \(line 4, column 3\)"),
+    ("memories:\n  ram0: {model: sram.v}\nmemories:\n  ram1: {model: big.v}\n",
+     r"duplicate key 'memories' \(line 3, column 1\)"),
+    ("memories: {ram0: {model: sram.v, model: big.v}}\n", "duplicate key 'model'"),
+    ("name: {{ chip }}\nmemories: {ram0: {model: sram.v}}\n", r"found unhashable key \(line 1, column 8\)"),
+])
+def test_a_name_given_twice_is_refused_on_one_line(tmp_path, text, said):
+    """The first of two memories with one name used to be dropped, untested, without a word."""
+    path = tmp_path / "mbist.yml"
+    path.write_text(text)
+    with pytest.raises(SpecError, match=rf"mbist\.yml: not valid YAML: {said}") as caught:
+        load_spec(path, read=fake_read)
+    assert "\n" not in str(caught.value)
+
+
+def test_memories_can_still_share_their_settings_with_merge_keys(tmp_path):
+    path = tmp_path / "mbist.yml"
+    path.write_text("memories:\n  ram0: &small {model: sram.v, read_latency: 0}\n  ram1: &slow {<<: *small, read_latency: 2}\n"
+                    "  ram2: {<<: *slow, model: big.v}\n  ram3: *small\n")
+    memories = load_spec(path, read=fake_read).memories
+    assert {n: (m.module, m.read_latency) for n, m in memories.items()} == {
+        "ram0": ("sram_1rw", 0), "ram1": ("sram_1rw", 2), "ram2": ("sram_big", 2), "ram3": ("sram_1rw", 0),
+    }
+
+
 # --- clocks ----------------------------------------------------------------------------
 
 

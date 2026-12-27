@@ -224,15 +224,19 @@ def settings_from_data(data: Any, base: Path, where: str, *, recorded: bool = Fa
     return settings
 
 
-def load_jtag_spec(path: Path) -> JtagSettings:
-    path = Path(path)
+def _read_yaml(path: Path) -> Any:
+    """jtag.yml or test.yml; a key given twice, such as two access: lines, is refused."""
     try:
-        data = load_user_yaml(path)  # refuses two access: lines
+        return load_user_yaml(path) or {}
     except yaml.YAMLError as exc:
         raise JtagFlowError(f"{path}: {describe_yaml_error(exc)}") from None
     except OSError as exc:
         raise JtagFlowError(f"{path}: {exc}") from None
-    return settings_from_data(data or {}, path.parent, str(path))
+
+
+def load_jtag_spec(path: Path) -> JtagSettings:
+    path = Path(path)
+    return settings_from_data(_read_yaml(path), path.parent, str(path))
 
 
 def _sources(settings: JtagSettings) -> list[Path]:
@@ -613,11 +617,7 @@ def _load_chip(path: Path) -> dict[str, Any]:
 
 def load_test_yml(path: Path) -> tuple[Path, dict[str, Any], list[TestRun]]:
     path = Path(path)
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise JtagFlowError(f"{path}: {exc}") from None
-    data = _mapping(data or {}, str(path))
+    data = _mapping(_read_yaml(path), str(path))
     _unknown(data, ("chip", "controllers"), str(path))
     if "chip" not in data:
         raise JtagFlowError(f"{path}: chip: names the chip.json `autombist add_jtag` wrote")

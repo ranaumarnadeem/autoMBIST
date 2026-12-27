@@ -36,6 +36,8 @@ Rules for the whole file:
 
 - An unknown key is refused, with a suggestion when one is close. The same
   holds in every block below.
+- A key or name given twice, such as two memories called `ram0`, is refused with
+  its line number. `jtag.yml` and `test.yml` follow the same rule.
 - Every memory is tested by exactly one controller.
 - `algo`, `fault_type`, `topology` and `repair_ports` are not spec keys. The
   test is a controller's `test:`; the fault type is `generate --fault-type`;
