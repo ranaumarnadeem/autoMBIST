@@ -11,6 +11,8 @@ What it writes under ``out``::
                                        self-test block (autombist.power_on)
     <name>_store.v                     with repair_store: in the spec, the repair
                                        store (autombist.repair_store)
+    <name>.sdc                         when each clock has a period, the clocks as
+                                       timing constraints (autombist.constraints)
     jtag.yml                           the proposed JTAG access, to review
     build.json                         the record add_jtag reads
     report.txt                         memory -> controller -> test, and area
@@ -58,6 +60,7 @@ from autombist.clocks import (
     stored_on_main,
     sync_module,
 )
+from autombist.constraints import no_period, render_sdc, write_sdc
 from autombist.in_field import field_cycles, field_patterns, stop_cycles
 from autombist.macro_reader import MacroReadError, Pin, module_ports
 from autombist.spec import ControllerBuild, Spec, SpecError, controller_builds, load_spec
@@ -105,6 +108,7 @@ class SpecOutput:
     power_on_plan: Any = None       # autombist.power_on.PowerOnPlan
     repair_store: Path | None = None  # <name>_store.v, with repair_store: in the spec
     repair_store_plan: Any = None   # autombist.repair_store.StorePlan
+    sdc: Path | None = None         # <name>.sdc, when each clock has a period
 
 
 @dataclass(frozen=True)
@@ -568,6 +572,8 @@ def generate_spec(spec_path: Path, out: Path, *, area: bool = True, faults: Faul
     result.top.write_text(render_top(spec.name, spec_file, result.controllers, result.apb_map, result.power_on_plan,
                                      result.repair_store_plan, spec.reset),
                           encoding="utf-8")
+    result.sdc = write_sdc(out / f"{spec.name}.sdc",
+                           render_sdc(spec.name, spec.clocks, command=f"autombist generate {spec_file}"))
     if not result.jtag.exists():  # a reviewed jtag.yml is the user's; never overwritten
         result.jtag.write_text(render_jtag_yml(spec, result.build.name), encoding="utf-8")
     result.build.write_text(json.dumps(build_record(result, spec_path), indent=2) + "\n", encoding="utf-8")
@@ -828,6 +834,7 @@ def render_report(result: SpecOutput) -> str:
             on = [c.build.name for c in result.controllers if c.build.clock == clock]
             lines.append(f"  {clock}{'' if period is None else f' ({period:g} ns)'}: "
                          f"{', '.join(on) or 'no controller, only the MBIST top'}")
+    lines += ["", f"Timing constraints: {no_period(result.spec.clocks) or f'{result.spec.name}.sdc'}"]
     fields = [(c.build.name, c.build.clock, numbers) for c in result.controllers if (numbers := _in_field_numbers(c))]
     if fields:
         lines += ["", "In-field test, keeps the memory's contents:"]

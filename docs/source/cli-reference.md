@@ -83,6 +83,8 @@ autombist generate SPEC [OPTIONS]
   and a memory's functional pins `<memory>_<pin>` (`ram0_addr`).
 - `jtag.yml`: the proposed JTAG access, one branch per controller, to
   review before `add_jtag`. An existing `jtag.yml` is never overwritten.
+- `<name>.sdc`: the clocks as [timing constraints](spec-flow.md#timing-constraints),
+  when `clocks:` gives each one's period.
 - `build.json`: the record of what was built, which `add_jtag` reads.
 - `report.txt`: which memory each controller tests and with which test, and
   each programmable controller's area next to the fixed controller's.
@@ -367,7 +369,8 @@ into your own design, see `top` below), in front of the controllers' test pins.
 `jtag.yml` describes it: plain JTAG data registers or an IEEE 1687 (IJTAG) network,
 with one branch per `network` entry. Writes, under `--out`: the inserted netlist,
 BSDL, the run procedure as vectors, a self-checking JTAG testbench with
-`run_tb_jtag.sh`, and STIL; with `access: ijtag` also the ICL and PDL. Also
+`run_tb_jtag.sh`, and STIL; with `access: ijtag` also the ICL and PDL; and, when the
+spec gives each clock a period, the [timing constraints](spec-flow.md#timing-constraints). Also
 writes `chip.json`, the record of what was built (keep it with the tape-out
 data), and, next to `build.json`, a `test.yml` that `patterns` reads. An
 existing `test.yml` is never overwritten.

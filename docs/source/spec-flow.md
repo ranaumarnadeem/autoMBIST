@@ -16,8 +16,8 @@ Each step writes a file the next one reads:
 | Step | Reads | Writes |
 |---|---|---|
 | `init --memory` | your memories' Verilog models | `mbist.yml`, to check and edit |
-| `generate mbist.yml` | `mbist.yml` | every controller, the MBIST top, `jtag.yml` to review, `build.json`, `report.txt` |
-| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the netlist with JTAG, BSDL, STIL, a JTAG testbench, `chip.json`, `test.yml`; for IJTAG also ICL and PDL |
+| `generate mbist.yml` | `mbist.yml` | every controller, the MBIST top, `jtag.yml` to review, `build.json`, `report.txt`; with clock periods also an `.sdc` |
+| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the netlist with JTAG, BSDL, STIL, a JTAG testbench, `chip.json`, `test.yml`; for IJTAG also ICL and PDL; with clock periods also an `.sdc` |
 | `patterns test.yml` | `test.yml`, `chip.json` | new PDL, vectors, STIL and JTAG testbench |
 
 An old one-controller config converts with `autombist convert config.yml`.
@@ -112,8 +112,10 @@ controllers:
 - Over JTAG, controllers of one schedule group still run together in the
   testbench. In the STIL, one clock runs after the other, so such a group takes
   the sum of its clocks' run loops, not the longest.
-- Your timing constraints must treat the clocks as asynchronous to each other,
-  and `rst_n` into `<name>_reset_sync` as an asynchronous input.
+- The clocks are unrelated to each other and to TCK, and your timing constraints must
+  say so. When each clock has a period, `generate` and `add_jtag` write them
+  ([Timing constraints](#timing-constraints)). `rst_n` into `<name>_reset_sync` is an
+  asynchronous input.
 - The `apb:`, `power_on:` and `repair_store:` blocks stay on `clk`. With a
   controller on another clock, the APB and power-on signals to and from it go
   through synchronizers in the MBIST top (`<name>_sync`): one flop on the
@@ -125,6 +127,33 @@ controllers:
 - `repair_store:` reaches a controller on another clock through a block of its own
   (`<name>_store_link`). Its clock must run after reset, or `store_ready` never
   rises. See {doc}`repair-store`.
+
+### Timing constraints
+
+With a period for every clock in use, `clk` included, `generate` writes `out/<name>.sdc`
+and `add_jtag` writes `out/jtag/<top>_test_access.sdc`, which has TCK too:
+
+```tcl
+create_clock -name clk -period 10 [get_ports clk]
+create_clock -name cpu_clk -period 2 [get_ports cpu_clk]
+create_clock -name tck -period 100 [get_ports tck]
+set_clock_groups -asynchronous -group [get_clocks clk] -group [get_clocks cpu_clk] -group [get_clocks tck]
+```
+
+- Use the one that belongs to the netlist you synthesize or time. Keep your own additions
+  in a file of their own: these two are written again on every run.
+- It has only the clocks. Input and output delays, uncertainty, drive and load depend
+  on your chip, so add your own.
+- The last line stops timing between the clocks. Two things are then yours to check:
+  keep the delay of signals wider than one bit below two cycles of the receiving clock,
+  and don't let synthesis change the synchronizers ([known issues](known-issues.md#several-clocks)).
+- Inside a larger chip the clocks don't start at these ports. Define them where your
+  chip makes them, and copy the last line with your clock names.
+- A clock without a period means no file, and the command says what to add. A design on
+  `clk` alone gets the file from `clocks: { clk: { period_ns: 10 } }`. That changes no
+  hardware, but the STIL then runs `clk` at this period instead of 100 ns. For a slower
+  tester, set `clk_period_ns` in `jtag.yml`.
+- TCK's period comes from `tck_max_freq_mhz` in `jtag.yml`, 100 ns if it isn't set.
 
 ### Errors and starter file
 
@@ -150,6 +179,8 @@ It builds each controller under `out/controllers/<controller>/` (see
   `clocks:` adds an input per clock. Each controller's test pins are named
   `<controller>_<pin>` (`mbist1_bist_start`, `mbist1_bist_done`) and each
   memory's functional pins `<memory>_<pin>` (`ram0_addr`).
+- **`out/<name>.sdc`.** The clocks as [timing constraints](#timing-constraints), when
+  `clocks:` gives each one's period.
 - **`out/report.txt`.** Which memory each controller tests and with which
   test. For a programmable controller, its area next to the same controller
   fixed, so you see what flexibility costs before tape-out:

@@ -103,9 +103,12 @@ Details are in {doc}`test-access`.
 - RTL simulation can't show metastability, in these synchronizers or in those on the
   JTAG status reads. The tests run them at unrelated periods and with results that
   arrive a cycle late; they do not prove the crossings. Run your own clock-domain check on the MBIST top.
-- No timing constraints are written. Treat the clocks as asynchronous to each
-  other, and don't let synthesis or retiming change the flops of `<name>_sync`,
-  `<name>_jtag_sync`, `<name>_reset_sync` and `<name>_store_link`. TCK is asynchronous to them too.
+- The `.sdc` files hold only the clocks and say that they are unrelated, TCK included
+  ([timing constraints](spec-flow.md#timing-constraints)). They have nothing about the
+  crossings, so two rules are yours to keep. Don't let synthesis or retiming change the
+  flops of `<name>_sync`, `<name>_jtag_sync`, `<name>_reset_sync` and `<name>_store_link`.
+  And a signal wider than one bit, such as a program or a repair, crosses without a
+  synchronizer: keep its delay below two cycles of the receiving clock.
 - With `repair_store:` and a controller on another clock, the repair goes straight
   between the clocks, both ways: `store_*_fuse_*` from the store to the controller, and
   `link_*_repaired_*` from the link to the store. So does `copy_ok` inside the link. These

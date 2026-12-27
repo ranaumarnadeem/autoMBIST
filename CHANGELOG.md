@@ -42,6 +42,9 @@ the first of the two was never used: rename one and run the command again.
 
 ### Added
 
+- Timing constraints: `generate` writes `<name>.sdc` and `add_jtag`
+  `<top>_test_access.sdc`, with each clock, TCK, and a line saying that they are unrelated.
+  They need a period for every clock in `clocks:`. A design on `clk` alone can list it there.
 - `access: jtag` takes any number of branches. The limit was 12. When the TAP's 12 free
   instructions are too few, one register holds every controller's controls, and
   neighbouring branches share data registers.

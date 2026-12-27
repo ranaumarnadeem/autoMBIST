@@ -9,6 +9,8 @@ self-checking JTAG testbench and STIL. It also writes:
 - ``chip.json``: the record of what was built (the netlist's, ICL's and BSDL's
   SHA-256, each controller's size). Kept with the tape-out data.
 - ``test.yml``: which test each controller runs, and in which schedule group.
+- ``<top>_test_access.sdc``: the clocks and TCK as timing constraints, when mbist.yml
+  gives each clock a period (:mod:`autombist.constraints`).
 
 ``patterns`` reads an edited test.yml, rebuilds the network from the saved
 build, refuses if it isn't the recorded one, and writes new PDL, vectors,
@@ -30,6 +32,7 @@ from typing import Any
 import yaml
 
 from .clocks import JTAG_MACRO
+from .constraints import render_sdc, write_sdc
 from .yaml_io import describe_yaml_error, load_user_yaml
 
 CHIP_FORMAT = "autombist-chip"
@@ -526,6 +529,7 @@ class JtagOutput:
     settings: JtagSettings
     tap: dict[str, Any] = field(default_factory=dict)
     registers: list[tuple[str, list[str]]] = field(default_factory=list)  # plain JTAG: each register's controllers
+    sdc: Path | None = None  # None when a clock has no period
 
 
 def default_runs(settings: JtagSettings) -> list[TestRun]:
@@ -554,6 +558,7 @@ def render_test_yml(settings: JtagSettings, chip_file: str) -> str:
 def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
     """Insert the network jtag.yml describes and write everything."""
     from autombist.jtag_bist import write_jtag_bist
+    from autombist.testaccess import DEFAULT_TCK_MAX_FREQ_HZ
 
     jtag_path = Path(jtag_path)
     settings = load_jtag_spec(jtag_path)
@@ -574,6 +579,11 @@ def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
         icl = None
     bsdl.write_text(inserted.bsdl, encoding="utf-8")
     files = write_jtag_bist(rendered)
+    sdc = write_sdc(out / f"{top}_test_access.sdc", render_sdc(
+        top, settings.clocks, command=f"autombist add_jtag {jtag_path.name}",
+        tck_ns=1e3 / (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6),
+        tck_assumed=settings.tck_max_freq_mhz is None,
+    ))
     chip = out / "chip.json"
     record = {
         "format": CHIP_FORMAT,
@@ -599,7 +609,7 @@ def add_jtag(jtag_path: Path, out: Path | None = None) -> JtagOutput:
     test = settings.out / "test.yml"
     if not test.exists():  # an edited test.yml is the user's; never overwritten
         test.write_text(render_test_yml(settings, _rel(chip, test.parent)), encoding="utf-8")
-    return JtagOutput(out, verilog, icl, bsdl, chip, test, files, settings, inserted.tap, inserted.registers)
+    return JtagOutput(out, verilog, icl, bsdl, chip, test, files, settings, inserted.tap, inserted.registers, sdc)
 
 
 # --- patterns ---------------------------------------------------------------------

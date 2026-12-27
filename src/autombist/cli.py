@@ -428,6 +428,8 @@ def _generate_spec(spec: Path, out: Path, faults=None, *, quiet: bool = False):
             typer.echo(f"Power-on:    {result.power_on}")
         if result.repair_store is not None:
             typer.echo(f"Repair store: {result.repair_store}")
+        if result.sdc is not None:  # else the report above says what is missing
+            typer.echo(f"Constraints: {result.sdc}")
         typer.echo(f"JTAG spec:   {result.jtag}")
         typer.echo(f"Report:      {result.report}")
         for name, path in result.fault_dirs.items():
@@ -457,6 +459,8 @@ def generate(
       - <name>.v: the MBIST top, one instance per controller
       - jtag.yml: the proposed JTAG access; review it, then run add_jtag
         (never overwritten once written)
+      - <name>.sdc: the clocks as timing constraints, when clocks: in the spec
+        gives each one's period
       - build.json and report.txt
       - \[with --test] faults/<controller>/<memory>/: the same controller with a
         fault-injection saboteur, fault masks and a Makefile; run it with
@@ -1129,11 +1133,13 @@ def add_jtag_cmd(
     branch of SIBs per entry of its network. Writes the inserted netlist, BSDL,
     the run procedure as vectors and STIL, and a self-checking JTAG testbench;
     plus chip.json, the record of what was built, and test.yml, which `patterns`
-    reads after tape-out. With `access: ijtag` also the ICL and PDL.
+    reads after tape-out. With `access: ijtag` also the ICL and PDL. With a period
+    for each clock in mbist.yml, also the clocks as timing constraints (.sdc).
 
     Examples:
       autombist add_jtag out/jtag.yml
     """
+    from autombist.constraints import no_period
     from autombist.jtag_bist import ProgramLoadError
     from autombist.jtag_flow import JtagFlowError, add_jtag
     from autombist.testaccess import TestAccessUnavailable
@@ -1153,11 +1159,14 @@ def add_jtag_cmd(
         typer.echo(f"  {'register' if plain else 'branch'} {name}: {', '.join(ctrls)}{opcode}")
     for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
                         ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
+                        ("Constraints", result.sdc),
                         ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):
         if path is not None:
             typer.echo(f"  {label + ':':<13}{path}")
     if plain:
         typer.echo(f"  {'ICL, PDL:':<13}none (plain JTAG has no IJTAG network)")
+    if result.sdc is None:
+        typer.echo(f"  {'Constraints:':<13}{no_period(result.settings.clocks)}")
     if result.tap["idcode"] is None:
         typer.echo(f"  {'IDCODE:':<13}none (idcode: off)")
     else:

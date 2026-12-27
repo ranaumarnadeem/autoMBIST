@@ -310,6 +310,7 @@ adds one bit to a scan, where `mbist_control` always holds every controller's bi
 | `<top>_run_mbist.vec` | the run procedure as TCK-level vectors with expected TDO |
 | `tb_<top>_jtag.sv`, `run_tb_jtag.sh` | a self-checking testbench that plays the vectors; it compiles into `build/` |
 | `<top>_run_mbist.stil` | the same pattern as IEEE 1450 STIL |
+| `<top>_test_access.sdc` | when `mbist.yml` gives each clock a period: the clocks and TCK as [timing constraints](spec-flow.md#timing-constraints) |
 | `chip.json` | the record of what was built: the SHA-256 of the netlist, ICL and BSDL, the TAP, each controller and its size ([reports](reports.md#chipjson)) |
 
 It also writes `test.yml` next to `build.json`, unless one exists: each
