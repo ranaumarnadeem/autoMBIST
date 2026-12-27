@@ -1,5 +1,5 @@
-"""Loading the YAML files a user writes by hand (openram.yml, harden.yml, a
-yield-sweep config, a safety-report rates file).
+"""Loading the YAML files a user writes by hand (mbist.yml, jtag.yml, test.yml,
+openram.yml, harden.yml, a safety-report rates file).
 
 PyYAML's safe loader keeps the last of two equal keys without a word, and as a
 YAML 1.1 reader takes ``1e-9`` (no dot) for a string. Both bite in hand-written
@@ -10,6 +10,7 @@ config.yml has its own loader in generator.py with the same duplicate guard.
 from __future__ import annotations
 
 import re
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any, Callable
 
@@ -53,6 +54,10 @@ def construct_unique_mapping(
     own_keys: set[Any] = set()
     for position, (key_node, value_node) in enumerate(node.value):
         key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, Hashable):  # `{{ name }}`: PyYAML's own error, not a TypeError
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark, "found unhashable key", key_node.start_mark,
+            )
         if position >= merged_count:
             if key in own_keys:
                 raise on_duplicate(key, key_node)

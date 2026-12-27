@@ -54,6 +54,25 @@ def test_a_spec_that_is_not_yaml(tmp_path: Path) -> None:
     _one_error_line(runner.invoke(app, ["generate", str(spec), "--out", str(tmp_path / "out")]), "")
 
 
+@pytest.mark.parametrize(("command", "text", "said"), [
+    ("generate", "memories:\n  ram0: {model: a.v}\n  ram0: {model: b.v}\n",
+     ": not valid YAML: duplicate key 'ram0' (line 3, column 3)"),
+    ("add_jtag", "build: build.json\nbuild: other.json\n", ": duplicate key 'build' (line 2, column 1)"),
+    ("patterns", "chip: chip.json\ncontrollers:\n  cpu: {test: march-ss}\n  cpu: {schedule: 1}\n",
+     ": duplicate key 'cpu' (line 4, column 3)"),
+    # an unfilled template: YAML reads {{ x }} as a mapping used as a key
+    ("generate", "name: {{ chip }}\n", ": not valid YAML: found unhashable key (line 1, column 8)"),
+    ("add_jtag", "build: {{ build }}\n", ": found unhashable key (line 1, column 9)"),
+    ("patterns", "chip: {{ chip }}\n", ": found unhashable key (line 1, column 8)"),
+    ("convert", "memory_name: {{ ram }}\n", " is not valid YAML: while constructing a mapping"),
+])
+def test_a_repeated_or_impossible_key(tmp_path: Path, command: str, text: str, said: str) -> None:
+    path = tmp_path / "input.yml"
+    path.write_text(text, encoding="utf-8")
+    _one_error_line(runner.invoke(app, [command, str(path), "--out", str(tmp_path / "out")]), f"{path}{said}")
+    assert not (tmp_path / "out").exists()
+
+
 @pytest.mark.parametrize(("extra", "named"), [({True: 1}, "True"), ({"ports": {0: {"clk": "c"}}}, "0 in ports")])
 def test_a_config_key_that_is_not_a_name(tmp_path: Path, extra: dict, named: str) -> None:
     """`on: 1` is a boolean key in YAML 1.1, `0:` a number."""

@@ -1,5 +1,5 @@
-"""The loader for hand-written YAML (openram.yml, harden.yml, yield and rates
-files): duplicate keys refused, YAML 1.2 floats, and `<<:` merge keys as
+"""The loader for hand-written YAML (mbist.yml, jtag.yml, test.yml, openram.yml,
+harden.yml, a rates file): duplicate keys refused, YAML 1.2 floats, and `<<:` merge keys as
 PyYAML's safe loader reads them."""
 from __future__ import annotations
 
@@ -29,3 +29,10 @@ def test_an_own_key_written_twice_is_still_refused_beside_a_merge() -> None:
     text = "base: &b {word_size: 8}\nmine:\n  <<: *b\n  num_words: 16\n  num_words: 32\n"
     with pytest.raises(yaml.YAMLError, match="duplicate key 'num_words'"):
         load_user_yaml(text)
+
+
+@pytest.mark.parametrize("text", ["name: {{ chip }}\n", "? [a, b]\n: 1\n"])
+def test_a_key_that_cannot_be_one_is_a_yaml_error_as_in_safe_load(text: str) -> None:
+    for load in (yaml.safe_load, load_user_yaml):
+        with pytest.raises(yaml.YAMLError, match="found unhashable key"):
+            load(text)

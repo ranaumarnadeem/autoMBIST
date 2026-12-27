@@ -42,6 +42,7 @@ import yaml
 from autombist.clocks import MAIN_CLOCK, RESET
 from autombist.macro_reader import MacroReadError, MemoryShape, read_model
 from autombist.word_oriented import parse_backgrounds
+from autombist.yaml_io import describe_yaml_error, load_user_yaml
 
 
 class SpecError(ValueError):
@@ -446,9 +447,9 @@ def load_spec(path: Path, *, read: Callable[..., MemoryShape] = read_model) -> S
     if not path.is_file():
         raise SpecError(f"spec not found: {path}")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_user_yaml(path)  # refuses a memory or controller name given twice
     except yaml.YAMLError as exc:
-        raise SpecError(f"{path}: not valid YAML: {exc}") from None
+        raise SpecError(f"{path}: not valid YAML: {describe_yaml_error(exc)}") from None
     return spec_from_data(data or {}, base=path.parent, read=read, path=path)
 
 
