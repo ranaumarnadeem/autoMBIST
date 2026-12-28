@@ -347,6 +347,7 @@ class TclShell:
     def _generate_spec(self, spec: Path, out: Path, test: bool, faults: int, seed: int | None,
                        fault_type: str, pulse_width_ns: int) -> Any:
         from . import __version__
+        from .constraints import no_period
         from .spec import SpecError
         from .spec_flow import FaultBuild, generate_spec
 
@@ -363,12 +364,14 @@ class TclShell:
             self._puts(f"Power-on block: {result.power_on}")
         if result.repair_store is not None:
             self._puts(f"Repair store: {result.repair_store}")
+        self._puts(f"Constraints: {result.sdc or no_period(result.spec.clocks)}")
         self._puts(f"JTAG spec: {result.jtag}")
         for path in result.fault_dirs.values():
             self._puts(f"Fault build: {path}")
         return result
 
     def _cmd_add_jtag(self, *args: str) -> str:
+        from .constraints import no_period
         from .jtag_bist import ProgramLoadError
         from .jtag_flow import JtagFlowError, add_jtag
         from .testaccess import TestAccessUnavailable
@@ -383,6 +386,7 @@ class TclShell:
         except (JtagFlowError, TestAccessUnavailable, TestbenchError, ProgramLoadError, ValueError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         self._puts(f"Inserted netlist: {result.verilog}")
+        self._puts(f"Constraints: {result.sdc or no_period(result.settings.clocks)}")
         self._puts(f"Tests: {result.test}")
         return str(result.out)
 

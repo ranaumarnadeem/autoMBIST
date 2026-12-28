@@ -36,7 +36,7 @@ model no single macro exhibits.
 | Generated testbench | `testbench.py` (`tb/`, BIST length model), `memory_model.py` (behavioral memory for `tb/`) |
 | Simulation and reports | `runner.py` (drives `tests/hardware/Makefile`), `reporting.py`, `bira_input.py` (fail bitmap for repair analysis) |
 | Synthesis plan | `manifest.py` (`manifest.json`, memory blackbox stub) |
-| Clocks | `clocks.py` (which clock each controller runs on; the reset, status and JTAG control synchronizers; standard library only) |
+| Clocks | `clocks.py` (which clock each controller runs on; the reset, status and JTAG control synchronizers; standard library only), `constraints.py` (the clocks as an `.sdc`; standard library only) |
 | Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL), `apb.py` (the APB register map, block and C header; standard library only), `power_on.py` (the power-on self-test block; standard library only), `repair_store.py` (the repair store block; standard library only) |
 | Controller grading | `faultflow_flow.py` (FaultFlow bundle for `grade-controller`) |
 | Physical design | `signoff.py` (`harden`, `fix-lef-units`, `macro-signoff`), `openram_flow.py` (`ram-synth`, `init`) |
@@ -117,7 +117,8 @@ wrapper's ports with Yosys and writes the MBIST top (`render_top`, one instance
 `build.json` and `report.txt`. When the spec asks for them, it also writes
 `<name>_apb.v` and `.h`, `<name>_post.v` and `<name>_store.v`. With `clocks:`, the
 top gets a reset release and synchronizers for each clock, and `<name>_store.v` the
-link to a self-repair controller on another clock. For a programmable controller, `report.txt`
+link to a self-repair controller on another clock. When each clock has a period,
+`constraints.py` renders `<name>.sdc`, and `add_jtag` one with TCK. For a programmable controller, `report.txt`
 gives its Yosys cell count next to the same controller built fixed.
 
 ### The wrapper template

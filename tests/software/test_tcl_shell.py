@@ -140,6 +140,7 @@ def shell() -> TclShell:
 
 def _stub_generate_spec(
     monkeypatch, tmp_path: Path, *, calls: list[str] | None = None, captured: dict[str, object] | None = None,
+    sdc: Path | None = None,
 ) -> tuple[Path, Path]:
     """A stand-in for autombist.spec_flow.generate_spec (what the shell's generate
     and run call): one controller, mbist1, testing ram0, its module directory
@@ -161,9 +162,9 @@ def _stub_generate_spec(
             fault_dirs["mbist1"] = out / "faults" / "mbist1" / "sram_1rw"
             fault_dirs["mbist1"].mkdir(parents=True, exist_ok=True)
         return NS(
-            spec=NS(controllers={"mbist1": NS(memories=("ram0",))}, memories={"ram0": NS(model=None)}),
+            spec=NS(controllers={"mbist1": NS(memories=("ram0",))}, memories={"ram0": NS(model=None)}, clocks=None),
             out=out, top=out / "top.v", jtag=out / "jtag.yml", fault_dirs=fault_dirs, apb=None, power_on=None,
-        repair_store=None,
+            repair_store=None, sdc=sdc,
             controllers=[NS(build=NS(name="mbist1"), module_dir=module_dir)],
         )
 
@@ -186,6 +187,23 @@ def test_generate_command_calls_generate_spec(shell: TclShell, tmp_path: Path, m
     assert captured["out"] == tmp_path / "out"
     assert captured["faults"] is None  # no fault-injection build without -test
     assert captured["tool_version"] == __version__
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_generate_and_add_jtag_say_where_the_constraints_are(shell: TclShell, tmp_path: Path, monkeypatch, capsys, written) -> None:
+    from types import SimpleNamespace as NS
+
+    sdc = tmp_path / "chip.sdc" if written else None
+    said = f"Constraints: {sdc}\n" if written else "Constraints: none, clk has no period: add clocks: "
+    spec, _ = _stub_generate_spec(monkeypatch, tmp_path, sdc=sdc)
+    shell.eval(f"generate {_q(spec)}")
+    assert said in capsys.readouterr().out
+
+    result = NS(verilog=tmp_path / "chip.v", chip=tmp_path / "chip.json", test=tmp_path / "test.yml", out=tmp_path, sdc=sdc,
+                settings=NS(clocks=None))
+    monkeypatch.setattr("autombist.jtag_flow.add_jtag", lambda *args: result)
+    shell.eval(f"add_jtag {_q(tmp_path / 'jtag.yml')}")
+    assert said in capsys.readouterr().out
 
 
 def test_generate_command_test_flag_builds_for_fault_injection(shell: TclShell, tmp_path: Path, monkeypatch) -> None:
