@@ -64,10 +64,10 @@ These combinations are refused by `generate` with a message naming them:
 
 Other limits of the generated RTL:
 
-- A single-port controller runs at most 8 march elements of at most 8
+- A fixed single-port controller runs at most 8 march elements of at most 8
   operations, ascending elements first and then descending ones. It has no
-  pause, so data-retention tests run only in the algo engine, as do March B,
-  March Y and March RAW1, which have no RTL controller.
+  pause. For a data-retention test, or for March B, March Y or March RAW1, make
+  the controller programmable ({doc}`programmable`).
 - `march-ss` and `march-c-plus` exist for single-port memories only.
 - The on-chip 2D analyzer is a single-pass heuristic, not BIRA's exhaustive
   search. It can declare a repairable fail map unrepairable; it never passes
