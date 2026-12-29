@@ -8,7 +8,7 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
-## [Unreleased]
+## [0.9.4] - 2026-12-29
 
 **Upgrading:** `add_jtag` now makes other data registers for a design with `access: jtag`
 that has programs, repair values, a diagnosis log or an in-field pattern. Keep the
