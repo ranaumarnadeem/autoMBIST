@@ -133,7 +133,7 @@
 
         autombist = python.pkgs.buildPythonApplication {
           pname = "autombist";
-          version = "0.9.3";
+          version = "0.9.4";
           src = ./.;
           format = "pyproject";
 
