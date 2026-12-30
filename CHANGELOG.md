@@ -10,6 +10,12 @@ An entry that needs a change on your side says so at its top, whatever its numbe
 
 ## [Unreleased]
 
+### Added
+
+- The Tcl shell has `yield_sim`, `yield_sweep` and `yield_multiplier`, with the options of
+  the command-line versions. Each returns the path of its report, so
+  `yield_multiplier -report [yield_sweep ...]` works. (#85)
+
 ### Changed
 
 - `yield-sweep` runs several trials at once, with and without `--self-repair`. Each worker

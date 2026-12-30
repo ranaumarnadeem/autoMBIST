@@ -726,7 +726,7 @@ def _recording_progress(monkeypatch, calls: list) -> None:
         calls.append(("start", total, description))
         yield lambda completed, grand_total: calls.append((completed, grand_total))
 
-    monkeypatch.setattr(cli_mod, "fault_progress", fake_fault_progress)
+    monkeypatch.setattr("autombist.yield_flow.fault_progress", fake_fault_progress)
 
 
 def test_yield_sweep_self_repair_table_and_progress(tmp_path: Path, monkeypatch) -> None:
@@ -757,7 +757,7 @@ def test_yield_sweep_self_repair_table_and_progress(tmp_path: Path, monkeypatch)
                                        "cause": "analyzer"})
 
     calls: list = []
-    monkeypatch.setattr(cli_mod, "SelfRepairEngine", _FakeSelfRepairEngine)
+    monkeypatch.setattr("autombist.yield_flow.SelfRepairEngine", _FakeSelfRepairEngine)
     _recording_progress(monkeypatch, calls)
 
     result = _yield_sweep(tmp_path, "--self-repair", "--trials", "2")

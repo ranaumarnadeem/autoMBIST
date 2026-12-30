@@ -60,6 +60,9 @@ report is the same. Each `yield-sweep` worker builds its own simulation, the
 first in `out/yield_sweep_dut` and the others in `out/yield_sweep_dut_1` and up
 (`yield_selfrepair_dut` with `--self-repair`).
 
+The three commands are in the [Tcl shell](cli-reference.md#shell) too, as
+`yield_sim`, `yield_sweep` and `yield_multiplier`.
+
 ## Definitions
 
 Repair rate R(k)

@@ -589,9 +589,10 @@ autombist doctor
 
 ## shell
 
-Start the Tcl shell. Twelve commands are registered: `generate`, `simulate`,
+Start the Tcl shell. Fifteen commands are registered: `generate`, `simulate`,
 `run`, `add_jtag`, `patterns`, `test`, `harden`, `fix_lef_units`,
-`macro_signoff`, `grade_controller`, `ram_synth` and `doctor`. They take the CLI
+`macro_signoff`, `grade_controller`, `ram_synth`, `yield_sim`, `yield_sweep`,
+`yield_multiplier` and `doctor`. They take the CLI
 commands' long options, written `-flag value`, with the same defaults. There are no
 short forms, `-model` and `-controller` can be given once, and there is no `-json`: a
 command returns its result as a Tcl value. A command's file argument comes first
@@ -619,6 +620,14 @@ if {$cov < 90} { error "coverage too low" }
 
 Only a `-test` build reports coverage. For a clean build `simulate` returns an empty
 string.
+
+The yield commands return the path of the report they write. `-faults`, `-y0`, `-lam`
+and `-alpha` may be repeated or take a Tcl list:
+
+```tcl
+set sweep [yield_sweep mbist.yml -spare-rows 2 -faults {1..4 5} -trials 20]
+yield_multiplier -report $sweep -y0 {0.9 0.5}
+```
 
 ```bash
 autombist shell --file session.tcl

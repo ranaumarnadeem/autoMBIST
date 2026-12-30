@@ -41,7 +41,7 @@ model no single macro exhibits.
 | Controller grading | `faultflow_flow.py` (FaultFlow bundle for `grade-controller`) |
 | Physical design | `signoff.py` (`harden`, `fix-lef-units`, `macro-signoff`), `openram_flow.py` (`ram-synth`, `init`) |
 | Algo engine | `alg_spec.py`, `algos/*.alg`, `fault_primitives.py`, `fault_ram_gen.py`, `algo_engine.py`, `algo_shell.py`, `algo_reporting.py`, `synth_engine.py`, `fsm_harness.py`, `seq_check.py`, `word_oriented.py`, `engine/` |
-| Repair, yield, safety | `repair/` (BIRA and BISR), `yieldsim/`, `yield_sweep.py`, `safety/` |
+| Repair, yield, safety | `repair/` (BIRA and BISR), `yieldsim/`, `yield_sweep.py` (the RTL trials), `yield_flow.py` (what the yield commands do, for the CLI and the Tcl shell), `safety/` |
 
 `repair/`, `yieldsim/` and `safety/` are pure packages: each imports only the
 standard library and the sibling packages it declares (`yieldsim` may import

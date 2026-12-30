@@ -36,6 +36,7 @@ This is a property of Tcl itself, not something this module can fix.
 from __future__ import annotations
 
 import difflib
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -128,13 +129,15 @@ def _positional(args: tuple[str, ...], default: str) -> tuple[str, tuple[str, ..
     return default, args
 
 
-def _parse_flags(args: tuple[str, ...]) -> dict[str, str]:
+def _parse_flags(args: tuple[str, ...], repeatable: tuple[str, ...] = ()) -> dict[str, str]:
     """Parse a flat ``('-flag', 'value', '-flag2', 'value2', ...)`` tuple --
     what Tcl hands a ``createcommand`` callback -- into ``{flag: value}``.
     A trailing flag with no following value (or one immediately followed by
     another flag) is treated as a boolean switch, value ``"1"``. A value that
     looks like a negative number (e.g. ``-5``) is consumed as the current
-    flag's value rather than mistaken for a new flag."""
+    flag's value rather than mistaken for a new flag. A flag in ``repeatable``
+    keeps the values of all its uses, as one space-separated list
+    (:func:`_pop_list` reads it); any other flag keeps the last one."""
     flags: dict[str, str] = {}
     i = 0
     while i < len(args):
@@ -147,11 +150,12 @@ def _parse_flags(args: tuple[str, ...]) -> dict[str, str]:
             # follows the same rule for the same reason.
             raise RuntimeError(f"expected a -flag token, got {token!r}")
         if i + 1 < len(args) and not _is_flag_token(args[i + 1]):
-            flags[token] = args[i + 1]
+            value = args[i + 1]
             i += 2
         else:
-            flags[token] = "1"
+            value = "1"
             i += 1
+        flags[token] = f"{flags[token]} {value}" if token in repeatable and token in flags else value
     return flags
 
 
@@ -174,6 +178,20 @@ def _pop_required(flags: dict[str, str], name: str) -> str:
         hint = f" -- got {close[0]!r}, did you mean {name!r}?" if close else ""
         raise RuntimeError(f"missing required flag {name}{hint}")
     return flags.pop(name)
+
+
+def _pop_list(flags: dict[str, str], name: str) -> list[str]:
+    """A repeatable flag's values: ``-faults 1..4 -faults 8`` and the Tcl list
+    ``-faults {1..4 8}`` are the same."""
+    return flags.pop(name, "").split()
+
+
+def _pop_required_list(flags: dict[str, str], name: str) -> list[str]:
+    """A required repeatable flag: _pop_required's message when it is missing or empty."""
+    values = _pop_required(flags, name).split()
+    if not values:
+        raise RuntimeError(f"flag {name} needs at least one value")
+    return values
 
 
 def _pop_int(flags: dict[str, str], name: str, default: int | None = None) -> int | None:
@@ -214,6 +232,11 @@ def _reject_unknown(flags: dict[str, str]) -> None:
         raise RuntimeError(f"unknown flag(s): {', '.join(sorted(flags))}")
 
 
+def _shell_flags(message: str) -> str:
+    """A shared function's message with its ``--flag`` names as the shell spells them."""
+    return re.sub(r"(^|[\s(/])--(?=[a-z])", r"\1-", message)
+
+
 def _none_to_empty(value: Any) -> Any:
     """Tcl's idiom for "nothing" is the empty string, not the literal text
     "None" that plain str(None) would produce (and that tkinter's own
@@ -252,6 +275,9 @@ class TclShell:
             "macro_signoff": self._cmd_macro_signoff,
             "grade_controller": self._cmd_grade_controller,
             "ram_synth": self._cmd_ram_synth,
+            "yield_sim": self._cmd_yield_sim,
+            "yield_sweep": self._cmd_yield_sweep,
+            "yield_multiplier": self._cmd_yield_multiplier,
             "doctor": self._cmd_doctor,
         }
         for name, fn in commands.items():
@@ -272,6 +298,9 @@ class TclShell:
         "macro_signoff": "run the macro signoff script (autombist macro-signoff)",
         "grade_controller": "grade the controller logic with FaultFlow (autombist grade-controller)",
         "ram_synth": "synthesize an SRAM macro with OpenRAM (autombist ram-synth)",
+        "yield_sim": "repair-rate sweep on fail bitmaps; returns the report's path (autombist yield-sim)",
+        "yield_sweep": "repair-rate sweep on the RTL; returns the report's path (autombist yield-sweep)",
+        "yield_multiplier": "yield with redundancy from a sweep's report (autombist yield-multiplier)",
         "doctor": "list the tools a flow needs that are missing (autombist doctor)",
         "help": "this list; `help <command>` for one command",
     }
@@ -768,6 +797,89 @@ class TclShell:
         if result.returncode != 0:
             raise RuntimeError(f"OpenRAM synthesis exited with code {result.returncode}")
         return result.returncode
+
+    def _yield_command(self, run_command: Callable[..., Any], *args: Any, **options: Any) -> str:
+        """Run a yield_flow.run_* function, print its summary and return the
+        report's path, which yield_multiplier takes as its -report."""
+        from .yield_flow import YieldFlowError, print_summary
+
+        try:
+            run = run_command(*args, **options)
+        except (YieldFlowError, OSError) as exc:
+            raise RuntimeError(_shell_flags(str(exc))) from exc
+        print_summary(run)
+        return str(run.path)
+
+    def _cmd_yield_sim(self, *args: str) -> str:
+        from . import yield_flow
+
+        flags = _parse_flags(args, repeatable=("-faults",))
+        options: dict[str, Any] = {
+            "array": _pop_required(flags, "-array"),
+            "banks": _pop_int(flags, "-banks", 1),
+            "spare_rows": _pop_required_int(flags, "-spare-rows"),
+            "spare_cols": _pop_int(flags, "-spare-cols", 0),
+            "words_per_row": _pop_int(flags, "-words-per-row", 1),
+            "expose_spares": _pop_bool(flags, "-expose-spares", False),
+            "min_spares": _pop_bool(flags, "-min-spares", False),
+            "classes": _pop_bool(flags, "-classes", False),
+            "defects": _pop_str(flags, "-defects", "singles"),
+            "itc_reading": _pop_str(flags, "-itc-reading", "each-memory"),
+            "faults": _pop_required_list(flags, "-faults"),
+            "trials": _pop_int(flags, "-trials", 1000),
+            "seed": _pop_int(flags, "-seed", 0),
+            "trial_detail": _pop_str(flags, "-trial-detail", "failures"),
+            "confidence": _pop_float(flags, "-confidence", 0.95),
+            "out": Path(_pop_str(flags, "-out", "out")),
+        }
+        _reject_unknown(flags)
+        return self._yield_command(yield_flow.run_yield_sim, **options)
+
+    def _cmd_yield_sweep(self, *args: str) -> str:
+        from . import yield_flow
+
+        spec, args = _positional(args, "")
+        if not spec:
+            raise RuntimeError("missing MBIST spec argument")
+        flags = _parse_flags(args, repeatable=("-faults",))
+        options: dict[str, Any] = {
+            "controller": _pop_str(flags, "-controller", None),
+            "out": Path(_pop_str(flags, "-out", "out")),
+            "faults": _pop_required_list(flags, "-faults"),
+            "trials": _pop_int(flags, "-trials", 10),
+            "spare_rows": _pop_required_int(flags, "-spare-rows"),
+            "spare_cols": _pop_int(flags, "-spare-cols", 0),
+            "algo": _pop_str(flags, "-algo", None),
+            "observe": _pop_str(flags, "-observe", "functional"),
+            "fault_type": _pop_str(flags, "-fault-type", "stuck-at"),
+            "defects": _pop_str(flags, "-defects", None),
+            "trial_detail": _pop_str(flags, "-trial-detail", "all"),
+            "self_repair": _pop_bool(flags, "-self-repair", False),
+            "expose_spares": _pop_bool(flags, "-expose-spares", False),
+            "diagnosis_entries": _pop_int(flags, "-diagnosis-entries", 0),
+            "spare_retry": _pop_bool(flags, "-spare-retry", False),
+            "analyzer": _pop_str(flags, "-analyzer", "greedy"),
+            "words_per_row": _pop_int(flags, "-words-per-row", 1),
+            "seed": _pop_int(flags, "-seed", 0),
+        }
+        _reject_unknown(flags)
+        return self._yield_command(yield_flow.run_yield_sweep, Path(spec), **options)
+
+    def _cmd_yield_multiplier(self, *args: str) -> str:
+        from . import yield_flow
+
+        flags = _parse_flags(args, repeatable=("-y0", "-lam", "-alpha"))
+        report = Path(_pop_required(flags, "-report"))
+        options: dict[str, Any] = {
+            "y0": _pop_list(flags, "-y0"),
+            "lam": _pop_list(flags, "-lam"),
+            "alpha": _pop_list(flags, "-alpha"),
+            "area_ratio": _pop_float(flags, "-area-ratio", None),
+            "confidence": _pop_float(flags, "-confidence", 0.95),
+            "out": Path(_pop_str(flags, "-out", "out")),
+        }
+        _reject_unknown(flags)
+        return self._yield_command(yield_flow.run_yield_multiplier, report, **options)
 
     def _cmd_doctor(self, *args: str) -> str:
         from .cli import _doctor_checks

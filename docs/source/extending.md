@@ -236,7 +236,8 @@ pass it in `EXTRA_SOURCES` and `EXTRA_TOPLEVELS` ({doc}`development`).
    ``## N. `autombist <name>` ...``, and a new research command goes there.
 3. **Mirror it in the Tcl shell** if it belongs there. Add a `_cmd_<name>`
    method to `src/autombist/tcl_shell.py` that reads every CLI option except
-   `--json` as a `-flag` through the `_pop_*` helpers, register it in
+   `--json` as a `-flag` through the `_pop_*` helpers (`_pop_list` for a
+   repeatable one, which `_parse_flags` must also be told about), register it in
    `_register_commands`, add a line to `_HELP`, and update the sentence in
    the `shell` section of `cli-reference.md` that names and counts the
    registered commands. `test_cli_reference.py` checks the flags and the

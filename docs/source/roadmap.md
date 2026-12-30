@@ -13,22 +13,22 @@ changes of each release are in
   tests), address windows, 2^i and address-complement counting, and the
   adjacent-row and adjacent-column relations between two ports. See
   {doc}`programmable`.
-- A run loop longer than the computed one in `patterns`.
 - A controller of controllers on top of the shared bus.
 
 ### Test access
 
-- A BSDL register entry for `IJTAG_ACCESS` (needs a change in warptap).
+- A BSDL register entry for `IJTAG_ACCESS`. warptap 0.0.9 can write it; `add_jtag`
+  does not ask for it yet.
 - Boundary-scan register insertion.
-- The STIL run on a tester.
+- The STIL run on a tester ([issue 87](https://github.com/ranaumarnadeem/autoMBIST/issues/87)).
 - `grade-controller` on the netlist with JTAG inserted.
 
 ### Yield analysis
 
-- Closing the gap to the ITC'2020 benchmark figures.
-- Spares shared across banks, address scrambling, and several fault types in one RTL
-  sweep.
-- A SEMI G91 export, and the yield commands in the Tcl shell.
+- Closing the gap to the ITC'2020 benchmark figures
+  ([issue 86](https://github.com/ranaumarnadeem/autoMBIST/issues/86)).
+- Spares shared across banks, address scrambling, and several fault types in one
+  RTL sweep.
 
 ### Macros
 

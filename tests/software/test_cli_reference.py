@@ -141,7 +141,7 @@ def test_the_shell_registers_the_commands_its_section_lists() -> None:
     registered = _shell_commands()
     assert sorted(listed) == sorted(registered)
     words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-             "eleven", "twelve"]
+             "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen"]
     assert listing.group(1).lower() == words[len(registered)], "the section's command count is stale"
 
 
