@@ -8,6 +8,16 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
+## [Unreleased]
+
+### Changed
+
+- `yield-sweep` runs several trials at once, with and without `--self-repair`. Each worker
+  has its own build, and the report is the same as from a run one by one. In one
+  measurement 8 trials took 21 s with 4 workers and 70 s with one.
+  `AUTOMBIST_SWEEP_WORKERS` sets the number, as for `yield-sim`; the default is the CPU
+  count, at most 8. (#84)
+
 ## [0.9.4] - 2026-12-29
 
 **Upgrading:** `add_jtag` now makes other data registers for a design with `access: jtag`

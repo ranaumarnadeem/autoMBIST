@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 import autombist.yield_sweep as ys
-from autombist.yieldsim.sweep import build_report, run_sweep
+from autombist.yieldsim.sweep import SWEEP_WORKERS_ENV, build_report, run_sweep
 
 CONFIG = {
     "memory_name": "sram_sweep", "wrapper_module_name": "sram_sweep_mbist", "addr_width": 3, "data_width": 4,
@@ -36,8 +36,9 @@ class FakeChip:
     def __call__(self, module, *, extra_make_vars=None, memory_model=None, **kwargs):
         self.runs.append({**(extra_make_vars or {}), "memory_model": memory_model})
         engine = self.engine
-        sa0 = [int(x, 16) for x in engine.mask_paths[0].read_text().split()]
-        sa1 = [int(x, 16) for x in engine.mask_paths[1].read_text().split()]
+        masks = module.parents[1] / "masks"  # the build's own, whichever worker runs it
+        sa0, sa1 = ([int(x, 16) for x in (masks / name).read_text().split()]
+                    for name in ("phys_sa0.hex", "phys_sa1.hex"))
         width = engine.geometry.mem_data_width
         stuck = {(r, c) for r in range(len(sa0)) for c in range(width) if not (sa0[r] >> c) & 1 or (sa1[r] >> c) & 1}
         base = {(r, c) for r, c in stuck if r < engine.depth and c < engine.width}
@@ -283,3 +284,22 @@ def test_a_muxed_spare_column_cell_sits_at_its_rows_first_address(config_path, m
     assert faults.col_cells == {0: frozenset({4})}
     assert faults.corners == frozenset({(0, 0)})
     assert faults.row_cells == {0: frozenset({7})}  # bit 1 of word column 3
+
+
+def test_workers_with_their_own_builds_give_the_serial_report(config_path, monkeypatch) -> None:
+    reports = {}
+    for workers in (1, 3):
+        monkeypatch.setenv(SWEEP_WORKERS_ENV, str(workers))
+        chip = FakeChip(lambda base: ({"self_repair_fail": 1, "unrepairable": 1}, base) if len(base) > 1 else _pass(base))
+        engine = _engine(config_path, monkeypatch, chip, expose_spares=True, num_spare_cols=1)
+        reports[workers] = build_report(run_sweep(engine, [1, 2, 3], trials=8, seed_scheme="linear"), trial_detail="all")
+    assert reports[3] == reports[1]
+
+
+def test_a_worker_s_model_reads_the_worker_s_own_masks(config_path, monkeypatch) -> None:
+    engine = _engine(config_path, monkeypatch)
+    worker = engine.worker_engine(2)
+    assert engine.worker_engine(0) is engine and worker.workdir.name == "work_2"
+    for one, other in ((engine, worker), (worker, engine)):
+        model = one.model_path.read_text(encoding="utf-8")
+        assert str(one.mask_paths[0].resolve()) in model and str(other.mask_paths[0].resolve()) not in model

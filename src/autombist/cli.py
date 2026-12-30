@@ -705,8 +705,8 @@ def yield_sweep_cmd(
     (--spare-rows/--spare-cols) is independent of the wrapper, and every
     reported number comes from randomized fault injection, never calibrated
     against real silicon defect density. The wrapper is generated and compiled
-    once; each trial rewrites the saboteur's fault masks, simulates, and observes
-    the failures either by reading every word back through the functional port
+    once per worker; each trial rewrites the saboteur's fault masks, simulates, and
+    observes the failures either by reading every word back through the functional port
     (solid 0s, then solid 1s) or from the march's own fail log. The repair
     solver works from the observed cells, and a trial counts as repaired only
     when that repair also covers every injected cell. The report also gives the
@@ -731,7 +731,8 @@ def yield_sweep_cmd(
 
     Requirements: Icarus Verilog and Cocotb must be installed. Each trial is
     a real simulation, so a sweep's runtime scales with
-    len(--faults) * --trials.
+    len(--faults) * --trials. Trials run side by side, one per CPU and at most
+    8; AUTOMBIST_SWEEP_WORKERS sets the number. The report does not depend on it.
 
     Examples:
       autombist yield-sweep mbist.yml --faults 1..8 --trials 20 --spare-rows 2

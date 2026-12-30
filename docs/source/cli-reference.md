@@ -263,7 +263,8 @@ autombist yield-sweep SPEC --spare-rows N --faults K [OPTIONS]
 
 The sweep uses one controller's memory and test from the spec. Its `repair:`
 block is not used: the spare budget is `--spare-rows`/`--spare-cols`. A
-controller that tests several memories is refused.
+controller that tests several memories is refused. Several trials run at once
+(`AUTOMBIST_SWEEP_WORKERS` sets how many), which does not change the report.
 
 | Option | Default | Meaning |
 |---|---|---|

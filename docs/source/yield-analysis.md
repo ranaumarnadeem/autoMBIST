@@ -6,7 +6,7 @@ that buys, and whether the BIST and the chip's own self-repair reach it:
 | Command | What it does | Speed |
 |---|---|---|
 | `yield-sim` | Draws random defects onto a fail bitmap and asks the exact repair solver whether the spares cover them. No RTL | 100,000 trials in minutes |
-| `yield-sweep` | The same question on the generated RTL: injects faults, simulates, and repairs from what the BIST observed, or runs the chip's own self-repair (`--self-repair`) | a few seconds per trial |
+| `yield-sweep` | The same question on the generated RTL: injects faults, simulates, and repairs from what the BIST observed, or runs the chip's own self-repair (`--self-repair`) | a few seconds per trial, several at once |
 | `yield-multiplier` | Turns either sweep's repair curve into yield with redundancy and the yield multiplier, for an assumed defect-count distribution | instant |
 
 Every number these commands produce comes from simulated defects and assumed
@@ -53,6 +53,12 @@ autombist yield-multiplier --report out/yield_sim.json --y0 0.9,0.5,0.2 --alpha 
 `out/yield_sweep.json`, and `yield-multiplier` writes `out/yield_multiplier.json`
 (`--out` changes the directory). `--json` prints the report instead of a table.
 Every trial's seed derives from `--seed`, so a run is reproducible.
+
+Both sweeps run several trials at once, one per CPU and at most 8. Set
+`AUTOMBIST_SWEEP_WORKERS` to another number, or to `1` to run them one by one; the
+report is the same. Each `yield-sweep` worker builds its own simulation, the
+first in `out/yield_sweep_dut` and the others in `out/yield_sweep_dut_1` and up
+(`yield_selfrepair_dut` with `--self-repair`).
 
 ## Definitions
 
@@ -207,8 +213,8 @@ blur as k grows. This classifies bitmap shapes; the fault-type grouping of
 
 ## On the RTL: observed versus injected
 
-`yield-sweep` generates and compiles the wrapper once and rewrites the saboteur's
-fault masks for each trial. It observes the failures one of two ways:
+Each `yield-sweep` worker generates and compiles the wrapper once and rewrites the
+saboteur's fault masks for each trial. It observes the failures one of two ways:
 
 | `--observe` | How | Sees |
 |---|---|---|
@@ -382,6 +388,6 @@ The repair rate counts valid trials only. A reader of `yield_sweep.json` schema
 - Banks are independent: no spares shared between banks (the ITC'2020 global and
   common spares).
 - Address scrambling is not modelled.
-- One fault type per RTL sweep, and trials run one after another.
+- One fault type per RTL sweep.
 - Bitmap shapes that fit no class are classed `other`.
 - The ITC'2020 calibration gate does not pass (see [Calibration](#calibration)).

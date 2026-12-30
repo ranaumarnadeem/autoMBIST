@@ -26,8 +26,8 @@ changes of each release are in
 ### Yield analysis
 
 - Closing the gap to the ITC'2020 benchmark figures.
-- Spares shared across banks, address scrambling, several fault types in one RTL
-  sweep, and RTL trials in parallel.
+- Spares shared across banks, address scrambling, and several fault types in one RTL
+  sweep.
 - A SEMI G91 export, and the yield commands in the Tcl shell.
 
 ### Macros

@@ -101,7 +101,7 @@ Useful environment variables:
 | `AUTOMBIST_UPDATE_GOLDEN=1` | Golden tests rewrite their records instead of comparing |
 | `AUTOMBIST_ENGINE_CACHE` | Directory for the algo engine's Verilator build cache; `0` disables it |
 | `AUTOMBIST_FAULT_CONCURRENCY` | Fault runs per campaign in parallel (default 4) |
-| `AUTOMBIST_SWEEP_WORKERS` | Processes for `yield-sim` trials (default: CPU count, at most 8) |
+| `AUTOMBIST_SWEEP_WORKERS` | Trials `yield-sim` and `yield-sweep` run at once (default: CPU count, at most 8); `1` runs them one by one |
 | `FAULTFLOW_HOME` | A built FaultFlow checkout; enables the `faultflow`-marked tests |
 
 The tests that need FaultFlow carry the `faultflow` marker and skip without

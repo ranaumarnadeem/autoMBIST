@@ -11,7 +11,7 @@ import yaml
 
 import autombist.yield_sweep as ys
 from autombist.fault_gen import FaultType, generate_fault_masks
-from autombist.yieldsim.sweep import build_report, run_sweep
+from autombist.yieldsim.sweep import SWEEP_WORKERS_ENV, build_report, run_sweep
 
 CONFIG = {
     "memory_name": "sram_tiny", "wrapper_module_name": "sram_tiny_mbist", "addr_width": 3, "data_width": 4,
@@ -75,12 +75,36 @@ def _engine(config_path: Path, monkeypatch, fake: FakeRtl, **kwargs) -> ys.RtlEn
                         **kwargs)
 
 
-def test_the_wrapper_is_generated_once_for_the_whole_sweep(config_path, monkeypatch) -> None:
+def test_the_wrapper_is_generated_once_for_a_serial_sweep(config_path, monkeypatch) -> None:
+    monkeypatch.setenv(SWEEP_WORKERS_ENV, "1")
     fake = FakeRtl()
     engine = _engine(config_path, monkeypatch, fake)
     run_sweep(engine, [1, 2], trials=3, seed_scheme="linear")
     assert fake.generated == 1 and len(fake.runs) == 6
     assert all(run == (True, False) for run in fake.runs)
+
+
+def test_each_worker_generates_its_own_build_and_the_report_is_the_serial_one(config_path, monkeypatch) -> None:
+    reports = {}
+    for workers in (1, 3):
+        monkeypatch.setenv(SWEEP_WORKERS_ENV, str(workers))
+        fake = FakeRtl(drop=1)
+        engine = _engine(config_path, monkeypatch, fake, observe="march", defects="ohler-d2")
+        reports[workers] = build_report(run_sweep(engine, [1, 2, 3], trials=8, seed_scheme="linear"), trial_detail="all")
+        assert 1 <= fake.generated <= workers and len(fake.runs) == 24
+    assert reports[3] == reports[1]
+
+
+def test_a_worker_has_a_directory_of_its_own(config_path, monkeypatch) -> None:
+    engine = _engine(config_path, monkeypatch, FakeRtl())
+    engine.module_dir  # built before the copies are made
+    workers = [engine.worker_engine(n) for n in range(3)]
+    assert workers[0] is engine
+    assert [w.module_dir.name for w in workers] == ["dut", "dut_1", "dut_2"]
+    workers[1].run_trial(2, seed=5)
+    assert _read_masks(workers[1].module_dir) == generate_fault_masks(
+        addr_width=3, data_width=4, fault_type=FaultType.STUCK_AT, faults=2, seed=5)
+    assert not (engine.module_dir / "faults").exists() and not (workers[2].module_dir / "faults").exists()
 
 
 def test_random_cells_are_the_same_masks_the_per_trial_sweep_injects(config_path, monkeypatch) -> None:
