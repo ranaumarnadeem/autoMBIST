@@ -3,14 +3,14 @@ from __future__ import annotations
 import sys
 import tempfile
 from pathlib import Path
-from typing import NoReturn
+from typing import Callable, NoReturn
 
 import typer
 import yaml
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from autombist import __version__
+    from autombist import __version__, yield_flow
     from autombist.cli_render import fault_progress, print_status_table, spinner
     from autombist.generator import ConfigError, generate_from_config
     from autombist.openram_flow import (
@@ -21,19 +21,8 @@ if __package__ in {None, ""}:
         run_openram_synthesis,
     )
     from autombist.runner import SimulationError, run_simulation
-    from autombist.yield_sweep import OBSERVATIONS, RtlEngine, SelfRepairEngine, write_sweep_report
-    from autombist.yieldsim.model import (
-        DISCLAIMER,
-        ITC2020_ALPHA,
-        ITC2020_LAM,
-        curve_from_report,
-        multiplier_report,
-        yield_points,
-    )
-    from autombist.yieldsim.bitmap_engine import BitmapEngine
-    from autombist.yieldsim.defects import ITC2020_READINGS, ArrayGeometry, defect_model
+    from autombist.yieldsim.defects import ITC2020_READINGS
     from autombist.yieldsim.defects import PRESETS as DEFECT_PRESETS
-    from autombist.yieldsim.sweep import build_report, run_sweep
     from autombist.signoff import (
         LIBRELANE_FLAKE_REF,
         SignoffConfigError,
@@ -45,7 +34,7 @@ if __package__ in {None, ""}:
         normalize_lef_units,
     )
 else:
-    from . import __version__
+    from . import __version__, yield_flow
     from .cli_render import fault_progress, print_status_table, spinner
     from .generator import ConfigError, generate_from_config
     from .openram_flow import (
@@ -56,19 +45,8 @@ else:
         run_openram_synthesis,
     )
     from .runner import SimulationError, run_simulation
-    from .yield_sweep import OBSERVATIONS, RtlEngine, SelfRepairEngine, write_sweep_report
-    from .yieldsim.model import (
-        DISCLAIMER,
-        ITC2020_ALPHA,
-        ITC2020_LAM,
-        curve_from_report,
-        multiplier_report,
-        yield_points,
-    )
-    from .yieldsim.bitmap_engine import BitmapEngine
-    from .yieldsim.defects import ITC2020_READINGS, ArrayGeometry, defect_model
+    from .yieldsim.defects import ITC2020_READINGS
     from .yieldsim.defects import PRESETS as DEFECT_PRESETS
-    from .yieldsim.sweep import build_report, run_sweep
     from .signoff import (
         LIBRELANE_FLAKE_REF,
         SignoffConfigError,
@@ -628,50 +606,20 @@ def grade_controller(
     _grade_controller(module_outdir, opts, run)
 
 
-def _parse_fault_counts(values: list[str]) -> list[int]:
-    """``--faults`` values: an integer, or an inclusive range ``A..B``. A range
-    gives the contiguous curve a yield multiplier needs."""
-    counts: list[int] = []
-    for value in values:
-        text = value.strip()
-        try:
-            if ".." in text:
-                low, high = (int(part) for part in text.split("..", 1))
-                if high < low:
-                    _fail(f"--faults range {text!r} is empty (the end is below the start)")
-                counts.extend(range(low, high + 1))
-            else:
-                counts.append(int(text))
-        except ValueError:
-            _fail(f"--faults {text!r} is not a number or a range like 1..15")
-    return counts
-
-
-def _sweep_config(spec: Path, controller: str | None, out: Path) -> tuple[Path, str]:
-    """One controller of a spec as the per-memory config the yield engines build
-    from, written to OUT. Its repair block is left out: the sweep's spare budget
-    is --spare-rows/--spare-cols. Returns (config file, the controller's test)."""
-    from autombist.spec import SpecError, controller_builds, load_spec
-
+def _yield_command(run_command: Callable[..., yield_flow.YieldRun], *args: object, json_output: bool,
+                   **options: object) -> None:
+    """Run a yield command (a yield_flow.run_* function) and print its report as
+    JSON or its summary."""
     try:
-        builds = {b.name: b for b in controller_builds(load_spec(spec))}
-    except SpecError as exc:
-        raise ValueError(str(exc)) from None
-    if controller is None:
-        if len(builds) != 1:
-            raise ValueError(f"{spec} has {len(builds)} controllers ({', '.join(builds)}): name one with --controller")
-        controller = next(iter(builds))
-    if controller not in builds:
-        raise ValueError(f"--controller {controller}: {spec} has no such controller (it has {', '.join(builds)})")
-    build = builds[controller]
-    if len(build.memories) > 1:
-        raise ValueError(f"{controller} tests {len(build.memories)} memories; yield-sweep models one memory -- "
-                         "give it a controller with one memory")
-    config = {k: v for k, v in build.config.items() if k not in ("redundancy", "repair_ports")}
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{controller}_sweep_config.yml"
-    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    return path, build.algo
+        run = run_command(*args, **options)
+    except yield_flow.YieldFlowError as exc:
+        _fail(str(exc))
+    if json_output:
+        import json
+
+        typer.echo(json.dumps(run.report, indent=2, sort_keys=True))
+    elif not _is_quiet():
+        yield_flow.print_summary(run)
 
 
 @app.command("yield-sweep")
@@ -705,8 +653,8 @@ def yield_sweep_cmd(
     (--spare-rows/--spare-cols) is independent of the wrapper, and every
     reported number comes from randomized fault injection, never calibrated
     against real silicon defect density. The wrapper is generated and compiled
-    once; each trial rewrites the saboteur's fault masks, simulates, and observes
-    the failures either by reading every word back through the functional port
+    once per worker; each trial rewrites the saboteur's fault masks, simulates, and
+    observes the failures either by reading every word back through the functional port
     (solid 0s, then solid 1s) or from the march's own fail log. The repair
     solver works from the observed cells, and a trial counts as repaired only
     when that repair also covers every injected cell. The report also gives the
@@ -731,7 +679,8 @@ def yield_sweep_cmd(
 
     Requirements: Icarus Verilog and Cocotb must be installed. Each trial is
     a real simulation, so a sweep's runtime scales with
-    len(--faults) * --trials.
+    len(--faults) * --trials. Trials run side by side, one per CPU and at most
+    8; AUTOMBIST_SWEEP_WORKERS sets the number. The report does not depend on it.
 
     Examples:
       autombist yield-sweep mbist.yml --faults 1..8 --trials 20 --spare-rows 2
@@ -740,104 +689,13 @@ def yield_sweep_cmd(
       autombist yield-sweep mbist.yml --faults 1..6 --spare-rows 2 --spare-cols 1 --self-repair --expose-spares --defects ohler-d2
       autombist yield-sweep mbist.yml --faults 1..4 --spare-rows 1 --words-per-row 4 --self-repair --defects ohler-d2
     """
-    import json as _json
-    from datetime import datetime, timezone
-
-    fault_counts = _parse_fault_counts(faults)
-    if len(set(fault_counts)) != len(fault_counts):
-        _fail(f"fault counts must not repeat (a repeat reruns the same seeds), got {fault_counts}")
-    if trial_detail not in ("none", "failures", "all"):
-        _fail(f"--trial-detail must be none, failures or all, got {trial_detail!r}")
-    try:
-        out = out.resolve()
-        config_path, spec_algo = _sweep_config(spec, controller, out)
-        algo = algo or spec_algo
-        if self_repair:
-            if fault_type != "stuck-at" or observe != "functional":
-                raise ValueError("--self-repair injects stuck cells and observes them through the chip's own "
-                                 "analyze pass; leave --fault-type and --observe at their defaults")
-            engine = SelfRepairEngine(
-                config_path, out / "yield_selfrepair_dut",
-                num_spare_rows=spare_rows, num_spare_cols=spare_cols, algo=algo, defects=defects,
-                expose_spares=expose_spares, diagnosis_entries=diagnosis_entries, spare_retry=spare_retry,
-                analyzer=analyzer, words_per_row=words_per_row,
-            )
-        else:
-            if expose_spares or diagnosis_entries or spare_retry or analyzer != "greedy":
-                raise ValueError("--expose-spares, --diagnosis-entries, --spare-retry and --analyzer need --self-repair")
-            engine = RtlEngine(
-                config_path, out / "yield_sweep_dut",
-                num_spare_rows=spare_rows, num_spare_cols=spare_cols,
-                algo=algo, observe=observe, fault_type=fault_type, defects=defects,
-                words_per_row=words_per_row,
-            )
-        total = len(fault_counts) * trials
-        with fault_progress(total, "trials") as advance:
-            done = 0
-
-            def progress(_k: int, _i: int, _record: object) -> None:
-                nonlocal done
-                done += 1
-                if advance is not None:
-                    advance(done, total)
-
-            # The original seed formula, so a sweep's trials reproduce across versions.
-            result = run_sweep(engine, fault_counts, trials, seed, seed_scheme="linear", progress=progress)
-    except (ConfigError, FileNotFoundError, NotADirectoryError, OSError, ValueError, yaml.YAMLError, SimulationError) as exc:
-        typer.secho(f"autombist: {exc}", err=True, fg=typer.colors.RED)
-        raise typer.Exit(code=1)
-
-    report = build_report(result, trial_detail=trial_detail)
-    report["generated_at"] = datetime.now(timezone.utc).isoformat()
-    report["tool_version"] = __version__
-    report_path = write_sweep_report(report, out)
-
-    if json_output:
-        typer.echo(_json.dumps(report, indent=2, sort_keys=True))
-        return
-
-    if not _is_quiet():
-        def pct(value: float | None) -> str:
-            return f"{value * 100:.1f}%" if value is not None else "n/a"
-
-        rows = []
-        for point in report["points"]:
-            valid = point["valid_trials"]
-            row = [str(point["faults"]), str(valid + point["invalid_count"]), str(point["invalid_count"]),
-                   pct(point["repair_rate"]) if valid else "n/a"]
-            if self_repair:
-                onchip = point.get("self_repair") or {}
-                causes = onchip.get("causes") or {}
-                row += [pct(onchip.get("exact_repair_rate")), pct(onchip.get("normalized_repair_rate")),
-                        ", ".join(f"{cause} {n}" for cause, n in causes.items()) or "none"]
-            else:
-                truth = point.get("observed_vs_truth") or {}
-                row += [pct(truth.get("truth_repair_rate")), str(truth.get("escape_trials", "n/a"))]
-            rows.append(row)
-        headers = ["Faults", "Trials", "Invalid", "Repair rate"]
-        headers += (["Exact solver", "Normalized", "Why not repaired"] if self_repair
-                    else ["From injected cells", "Escape trials"])
-        print_status_table("Repair-yield sweep", headers, rows, status_col=3)
-        observed_by = "the chip's own analyze pass and self-repair" if self_repair else OBSERVATIONS[observe]
-        muxing = f"; {words_per_row} words per row" if words_per_row != 1 else ""
-        typer.echo(f"Observed by: {observed_by}; spares: {spare_rows} rows, {spare_cols} columns{muxing}")
-        typer.echo(f"Report: {report_path}")
-
-
-def _split_values(values: list[str]) -> list[str]:
-    """Repeatable options that also take comma-separated lists."""
-    return [part.strip() for value in values for part in value.split(",") if part.strip()]
-
-
-def _parse_number(option: str, text: str, presets: dict[str, float | None]) -> float | None:
-    lowered = text.lower()
-    if lowered in presets:
-        return presets[lowered]
-    try:
-        return float(text)
-    except ValueError:
-        names = ", ".join(sorted(presets))
-        _fail(f"{option} {text!r} is not a number or one of: {names}")
+    _yield_command(
+        yield_flow.run_yield_sweep, spec, json_output=json_output, controller=controller, out=out, faults=faults,
+        trials=trials, spare_rows=spare_rows, spare_cols=spare_cols, algo=algo, observe=observe,
+        fault_type=fault_type, defects=defects, trial_detail=trial_detail, self_repair=self_repair,
+        expose_spares=expose_spares, diagnosis_entries=diagnosis_entries, spare_retry=spare_retry,
+        analyzer=analyzer, words_per_row=words_per_row, seed=seed,
+    )
 
 
 @app.command("yield-multiplier")
@@ -866,86 +724,10 @@ def yield_multiplier_cmd(
       autombist yield-multiplier --report out/yield_sweep.json --y0 0.8,0.5 --alpha poisson,1 --json
       autombist yield-multiplier --report out/yield_sim.json --lam itc2020 --alpha itc2020
     """
-    import hashlib
-    import json as _json
-    from datetime import datetime, timezone
-
-    y0_values = [_parse_number("--y0", text, {}) for text in _split_values(y0)]
-    lam_values = [_parse_number("--lam", text, {"itc2020": ITC2020_LAM}) for text in _split_values(lam)]
-    if y0_values and lam_values:
-        _fail("give --y0 or --lam, not both: each fixes the defect-count distribution's mean")
-    if not y0_values and not lam_values:
-        y0_values = [0.9, 0.7, 0.5, 0.3, 0.1]
-    alphas = [
-        _parse_number("--alpha", text, {"poisson": None, "itc2020": ITC2020_ALPHA})
-        for text in _split_values(alpha) or ["poisson", "2", "0.5"]
-    ]
-
-    try:
-        raw = report.read_bytes()
-        data = _json.loads(raw)
-        curve = curve_from_report(data)
-        if area_ratio is None:
-            area_ratio = float((data.get("geometry") or {}).get("area_ratio", 1.0))
-        points = yield_points(
-            curve, alphas=alphas, y0_values=y0_values, lam_values=lam_values,
-            area_ratio=area_ratio, confidence=confidence,
-        )
-    except OSError as exc:
-        _fail(f"cannot read the sweep report: {exc}")
-    except _json.JSONDecodeError as exc:
-        _fail(f"{report} is not JSON: {exc}")
-    except (KeyError, TypeError, AttributeError) as exc:
-        _fail(f"{report} is not a sweep report (bad or missing field: {exc})")
-    except ValueError as exc:
-        _fail(str(exc))
-
-    body = multiplier_report(curve, points, source={
-        "path": str(report.resolve()),
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "schema_version": data.get("schema_version"),
-    })
-    body["generated_at"] = datetime.now(timezone.utc).isoformat()
-    body["tool_version"] = __version__
-    out = out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    report_path = out / "yield_multiplier.json"
-    report_path.write_text(_json.dumps(body, indent=2, sort_keys=True), encoding="utf-8")
-
-    if json_output:
-        typer.echo(_json.dumps(body, indent=2, sort_keys=True))
-        return
-
-    if not _is_quiet():
-        band = f"M {confidence * 100:g}% band"
-        rows = []
-        for p in points:
-            y_red = f"{p.y_red * 100:.1f}%"
-            if p.y_red_high - p.y_red >= 0.0005:
-                y_red += f" to {p.y_red_high * 100:.1f}%"
-            low, high = p.m_band
-            rows.append([
-                "poisson" if p.alpha is None else f"alpha {p.alpha:g}",
-                f"{p.y0 * 100:.1f}%", f"{p.lam:.3g}", y_red, f"{p.m:.3f}", f"{low:.3f} to {high:.3f}",
-            ])
-        print_status_table(
-            "Yield with redundancy", ["Clustering", "Y0", "Mean defects", "Yield with repair", "M", band],
-            rows, status_col=0,
-        )
-        ratio_note = f"; area ratio {area_ratio:g}" if area_ratio != 1.0 else ""
-        typer.echo(f"Repair curve: k = 1..{curve.k_max} {curve.unit}, from {report}{ratio_note}")
-        typer.echo(DISCLAIMER)
-        typer.echo(f"Report: {report_path}")
-
-
-def _parse_array(text: str) -> tuple[int, int]:
-    try:
-        rows, cols = (int(part) for part in text.lower().split("x"))
-    except ValueError:
-        _fail(f"--array {text!r} is not ROWSxCOLS, e.g. 1024x1024")
-    if rows < 1 or cols < 1:
-        _fail(f"--array {text!r} needs at least one row and one column")
-    return rows, cols
+    _yield_command(
+        yield_flow.run_yield_multiplier, report, json_output=json_output, y0=y0, lam=lam, alpha=alpha,
+        area_ratio=area_ratio, confidence=confidence, out=out,
+    )
 
 
 @app.command("yield-sim")
@@ -992,89 +774,12 @@ def yield_sim_cmd(
       autombist yield-sim --array 256x64 --spare-rows 2 --spare-cols 2 --defects ohler-d2 --faults 1..8 --expose-spares --min-spares
       autombist yield-sim --array 64x128 --words-per-row 4 --spare-rows 1 --defects ohler-d2 --faults 1..4
     """
-    import json as _json
-    from datetime import datetime, timezone
-
-    rows, cols = _parse_array(array)
-    fault_counts = _parse_fault_counts(faults)
-    if trial_detail not in ("none", "failures", "all"):
-        _fail(f"--trial-detail must be none, failures or all, got {trial_detail!r}")
-    try:
-        model = defect_model(defects, reading=itc_reading)
-        engine = BitmapEngine(
-            ArrayGeometry(rows=rows, cols=cols, banks=banks),
-            spare_rows=spare_rows, spare_cols=spare_cols, model=model,
-            expose_spares=expose_spares, min_spares=min_spares, classify_shapes=classes,
-            words_per_row=words_per_row,
-        )
-        total = len(fault_counts) * trials
-        with fault_progress(total, "trials") as advance:
-            done = 0
-
-            def progress(_k: int, _i: int, _record: object) -> None:
-                nonlocal done
-                done += 1
-                if advance is not None:
-                    advance(done, total)
-
-            result = run_sweep(engine, fault_counts, trials, seed, seed_scheme="blake2b", progress=progress)
-        report = build_report(result, trial_detail=trial_detail, confidence=confidence)
-    except ValueError as exc:
-        _fail(str(exc))
-
-    report["generated_at"] = datetime.now(timezone.utc).isoformat()
-    report["tool_version"] = __version__
-    out = out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    report_path = out / "yield_sim.json"
-    report_path.write_text(_json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-
-    if json_output:
-        typer.echo(_json.dumps(report, indent=2, sort_keys=True))
-        return
-
-    if not _is_quiet():
-        table = []
-        for point in report["points"]:
-            interval = point["wilson"]
-            valid = point["valid_trials"]
-            spares = point["spares"]
-            row = [
-                str(point["faults"]), str(valid),
-                f"{point['repair_rate'] * 100:.1f}%" if valid else "n/a",
-                f"{interval['low'] * 100:.1f}% to {interval['high'] * 100:.1f}%",
-                f"{point['mean_cells']:.1f}" if point["mean_cells"] is not None else "n/a",
-                f"{spares['mean_used']:.2f}" if spares["mean_used"] is not None else "n/a",
-            ]
-            if min_spares:
-                row.append(f"{spares['ros'] * 100:.2f}%" if spares.get("ros") is not None else "n/a")
-            table.append(row)
-        headers = ["Defects" if result.unit == "defects" else "Cells", "Trials", "Repair rate",
-                   f"{confidence * 100:g}% interval", "Mean cells", "Mean spares"]
-        if min_spares:
-            headers.append("Overused spares")
-        print_status_table("Repair-rate sweep (bitmap)", headers, table, status_col=2)
-        if classes:
-            shape_rows = []
-            for point in report["points"]:
-                shapes = point.get("shapes") or {}
-                found = shapes.get("patterns", {})
-                total = sum(found.values())
-                top = sorted(found.items(), key=lambda kv: -kv[1])[:3]
-                merge = shapes.get("merge_rate")
-                shape_rows.append([
-                    str(point["faults"]),
-                    f"{total / point['valid_trials']:.2f}" if point["valid_trials"] else "n/a",
-                    f"{merge * 100:.1f}%" if merge is not None else "n/a",
-                    ", ".join(f"{label} {n * 100 / total:.0f}%" for label, n in top) if total else "none",
-                ])
-            print_status_table("Fail-bitmap shapes", ["Defects" if result.unit == "defects" else "Cells",
-                               "Patterns per trial", "Merged defects", "Most common classes"],
-                               shape_rows, status_col=0)
-        exposure = "; defects reach the spares" if expose_spares else ""
-        muxing = f"; {words_per_row} words per row" if words_per_row != 1 else ""
-        typer.echo(f"Defect model: {defects}; spares per bank: {spare_rows} rows, {spare_cols} columns{muxing}{exposure}")
-        typer.echo(f"Report: {report_path}")
+    _yield_command(
+        yield_flow.run_yield_sim, json_output=json_output, array=array, banks=banks, spare_rows=spare_rows,
+        spare_cols=spare_cols, words_per_row=words_per_row, expose_spares=expose_spares, min_spares=min_spares,
+        classes=classes, defects=defects, itc_reading=itc_reading, faults=faults, trials=trials, seed=seed,
+        trial_detail=trial_detail, confidence=confidence, out=out,
+    )
 
 
 def _fail(message: str) -> NoReturn:

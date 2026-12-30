@@ -15,7 +15,8 @@ ASSUMED defect-count distribution, never a silicon-calibrated one.
 once, rewrites the saboteur's fault masks per trial, observes with the
 functional scan or the march's own fail log, and records each trial's truth
 next to its observation. :class:`SelfRepairEngine` runs the on-chip self-repair
-instead. The spare budget under
+instead. Trials run side by side, each worker on a build of its own
+(``worker_engine``). The spare budget under
 evaluation (``num_spare_rows``/``num_spare_cols``) is a parameter INDEPENDENT
 of the wrapper's own config: this is OFFLINE analysis ("would this budget
 have repaired what was actually observed"), not on-chip self-repair, so the
@@ -135,6 +136,19 @@ def _to_word(cell: tuple[int, int], words_per_row: int) -> tuple[int, int]:
     return row * words_per_row + col % words_per_row, col // words_per_row
 
 
+def _worker_copy(engine: Any, n: int) -> Any:
+    """The engine for worker ``n`` of a sweep: ``engine`` itself for worker 0, else
+    a copy that generates, compiles and writes its masks in a directory of its
+    own (``<workdir>_<n>``). The masks' paths are compiled into the simulation, so
+    a worker cannot use another one's build."""
+    if n == 0:
+        return engine
+    worker = copy.copy(engine)
+    worker.workdir = engine.workdir.with_name(f"{engine.workdir.name}_{n}")
+    worker._module = None
+    return worker
+
+
 def _physical_array(depth: int, width: int, words_per_row: int) -> ArrayGeometry:
     """The base array a defect preset lands on: physical rows by physical columns."""
     return ArrayGeometry(rows=depth // words_per_row, cols=width * words_per_row)
@@ -149,7 +163,7 @@ def _escapes(cells: set[tuple[int, int]], solution: RepairSolution, geometry: Sp
 
 
 class RtlEngine:
-    """Trials on the generated RTL, compiled once per sweep.
+    """Trials on the generated RTL, compiled once per worker.
 
     The wrapper and saboteur are generated once into ``workdir``; the saboteur
     loads its fault masks with ``$readmemh`` from fixed absolute paths at
@@ -207,6 +221,10 @@ class RtlEngine:
         self.unit = self.model.unit if self.model is not None else "cells"
         self.name = ENGINE if observe == "functional" else "rtl-march-log"
         self._module: Path | None = None
+
+    def worker_engine(self, n: int) -> RtlEngine:
+        """This engine for worker ``n`` (:func:`_worker_copy`)."""
+        return _worker_copy(self, n)
 
     def describe(self) -> dict[str, Any]:
         defect_block: dict[str, Any] = {"model": "saboteur", "fault_type": self.fault_type}
@@ -348,7 +366,7 @@ class SelfRepairEngine:
     spare columns (the 2D analyzer when there are spare columns), optionally the
     diagnosis log. The memory is the fault-injectable behavioral model
     (``memory_model.render_memory_model`` with stuck-at masks over the physical
-    array), compiled once; each trial rewrites the masks.
+    array), compiled once per worker; each trial rewrites the masks.
 
     Each trial draws defects from a ``yieldsim.defects`` preset, each stuck at a
     random value; with ``expose_spares`` over the physical array, so spare rows
@@ -412,6 +430,10 @@ class SelfRepairEngine:
         self.analyzer = analyzer
         self.config = self._with_redundancy(base)
         self._module: Path | None = None
+
+    def worker_engine(self, n: int) -> SelfRepairEngine:
+        """This engine for worker ``n`` (:func:`_worker_copy`)."""
+        return _worker_copy(self, n)
 
     def _with_redundancy(self, base: dict[str, Any]) -> dict[str, Any]:
         config = copy.deepcopy(base)

@@ -32,8 +32,10 @@ from autombist.tcl_shell import (
     _pop_bool,
     _pop_float,
     _pop_int,
+    _pop_list,
     _pop_required,
     _reject_unknown,
+    _shell_flags,
     is_available,
 )
 
@@ -57,6 +59,24 @@ def test_parse_flags_pairs_flag_and_value() -> None:
 def test_parse_flags_bare_trailing_switch_is_boolean_one() -> None:
     flags = _parse_flags(("-config", "c.yml", "-test"))
     assert flags == {"-config": "c.yml", "-test": "1"}
+
+
+def test_a_repeatable_flag_keeps_every_value_and_any_other_the_last() -> None:
+    args = ("-faults", "1..4", "-seed", "1", "-faults", "8 9", "-seed", "2")
+    flags = _parse_flags(args, repeatable=("-faults",))
+    assert _pop_list(flags, "-faults") == ["1..4", "8", "9"]
+    assert flags == {"-seed": "2"}
+    assert _pop_list(flags, "-faults") == []
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("--faults 'x' is not a number", "-faults 'x' is not a number"),
+    ("give --y0 or --lam, not both", "give -y0 or -lam, not both"),
+    ("the spares are --spare-rows/--spare-cols (see --analyzer)", "the spares are -spare-rows/-spare-cols (see -analyzer)"),
+    ("a--b -- c", "a--b -- c"),
+])
+def test_shell_flags_spells_options_the_shell_s_way(message: str, expected: str) -> None:
+    assert _shell_flags(message) == expected
 
 
 def test_parse_flags_rejects_non_flag_leading_token() -> None:
@@ -1460,7 +1480,8 @@ def test_generate_defaults_the_spec_to_mbist_yml(shell: TclShell, tmp_path: Path
 
 def test_help_lists_the_commands(shell: TclShell) -> None:
     listing = shell.eval("help")
-    for name in ("generate", "simulate", "run", "add_jtag", "patterns", "test", "grade_controller", "help"):
+    for name in ("generate", "simulate", "run", "add_jtag", "patterns", "test", "grade_controller", "yield_sim",
+                 "yield_sweep", "yield_multiplier", "help"):
         assert f"  {name}" in listing
     assert "autombist grade-controller --help" in shell.eval("help grade_controller")
 
@@ -1489,3 +1510,116 @@ def test_repl_ctrl_c_drops_the_half_typed_command(shell: TclShell, monkeypatch, 
     monkeypatch.setitem(sys.modules, "readline", None)
     shell.run_repl()
     assert "3" in capsys.readouterr().out.splitlines()
+
+
+# ---------------------------------------------------------------------------
+# The yield commands (#85): the same yield_flow function the CLI calls, with the
+# same values, and the report's path as the result.
+# ---------------------------------------------------------------------------
+
+YIELD_CASES = {
+    "sim-defaults": ("yield_sim", "run_yield_sim", ["-array", "8x8", "-spare-rows", "1", "-faults", "1"]),
+    "sim-every-option": ("yield_sim", "run_yield_sim", [
+        "-array", "64x128", "-banks", "2", "-spare-rows", "3", "-spare-cols", "2", "-words-per-row", "4",
+        "-expose-spares", "-min-spares", "-classes", "-defects", "ohler-d2", "-itc-reading", "each-bank",
+        "-faults", "1..3", "-faults", "5", "-trials", "7", "-seed", "-4", "-trial-detail", "all",
+        "-confidence", "0.9", "-out", "elsewhere"]),
+    "sweep-defaults": ("yield_sweep", "run_yield_sweep", ["mbist.yml", "-spare-rows", "1", "-faults", "1"]),
+    "sweep-every-option": ("yield_sweep", "run_yield_sweep", [
+        "mbist.yml", "-controller", "mbist2", "-out", "elsewhere", "-faults", "1..3", "-faults", "5", "-trials", "7",
+        "-spare-rows", "2", "-spare-cols", "1", "-algo", "march-ss", "-observe", "march", "-fault-type", "transition-up",
+        "-defects", "ohler-d2", "-trial-detail", "none", "-self-repair", "-expose-spares", "-diagnosis-entries", "3",
+        "-spare-retry", "-analyzer", "deferred", "-words-per-row", "4", "-seed", "9"]),
+    "multiplier-defaults": ("yield_multiplier", "run_yield_multiplier", ["-report", "r.json"]),
+    "multiplier-every-option": ("yield_multiplier", "run_yield_multiplier", [
+        "-report", "r.json", "-y0", "0.9,0.5", "-y0", "0.2", "-lam", "itc2020", "-alpha", "poisson", "-alpha", "2",
+        "-area-ratio", "1.5", "-confidence", "0.9", "-out", "elsewhere"]),
+}
+
+
+@pytest.mark.parametrize("case", YIELD_CASES)
+def test_a_yield_command_passes_what_the_cli_passes(shell: TclShell, monkeypatch, case: str) -> None:
+    from typer.testing import CliRunner
+
+    import autombist.yield_flow as yield_flow
+    from autombist.cli import app
+
+    command, function, args = YIELD_CASES[case]
+    calls: list[tuple[tuple, dict]] = []
+
+    def capture(*positional, **options):
+        calls.append((positional, options))
+        raise yield_flow.YieldFlowError("stop here")
+
+    monkeypatch.setattr(yield_flow, function, capture)
+    cli_args = ["-" + a if a.startswith("-") and not a[1:].isdigit() else a for a in args]
+    result = CliRunner().invoke(app, [command.replace("_", "-"), *cli_args])
+    assert "stop here" in result.output, result.output
+    assert _tcl_error(shell, " ".join([command, *map(_q, args)])) == f"{command}: stop here"
+    from_cli, from_shell = calls
+    assert from_shell == from_cli
+
+
+def test_yield_sim_feeds_yield_multiplier_and_prints_both_tables(shell: TclShell, tmp_path: Path, capsys) -> None:
+    import json
+
+    out = tmp_path / "out"
+    path = shell.eval(
+        f"yield_multiplier -out {_q(out)} -y0 {{0.9 0.5}} -alpha poisson -report "
+        f"[yield_sim -array 16x16 -spare-rows 1 -faults {{1 2}} -faults 3 -trials 5 -out {_q(out)}]")
+
+    assert Path(path) == (out / "yield_multiplier.json").resolve()
+    sim = json.loads((out / "yield_sim.json").read_text(encoding="utf-8"))
+    assert [p["faults"] for p in sim["points"]] == [1, 2, 3]
+    assert [p["y0"] for p in json.loads(Path(path).read_text(encoding="utf-8"))["points"]] == [0.9, 0.5]
+    printed = capsys.readouterr().out
+    assert printed.index("Repair-rate sweep (bitmap)") < printed.index("yield_sim.json") < printed.index("Yield with redundancy")
+
+
+@pytest.mark.parametrize(("command", "message"), [
+    ("yield_sim -spare-rows 1 -faults 1", "missing required flag -array"),
+    ("yield_sim -array 8x8 -faults 1", "missing required flag -spare-rows"),
+    ("yield_sim -array 8x8 -spare-rows 1", "missing required flag -faults"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults {}", "flag -faults needs at least one value"),
+    ("yield_sim -array 8 -spare-rows 1 -faults 1", "-array '8' is not ROWSxCOLS, e.g. 1024x1024"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 4..2", "-faults range '4..2' is empty (the end is below the start)"),
+    ("yield_sim -array 8x8 -spare-rows -1 -faults 1", "spare counts must be non-negative"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 1 -trials 0", "trials per point must be at least 1"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 1 -banks 0", "rows, cols and banks must be positive"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 1 -words-per-row 0", "words per row must be a power of two"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 1 -trial-detail x", "-trial-detail must be none, failures or all"),
+    ("yield_sim -array 8x8 -spare-rows 1 -faults 1 -bogus 2", "unknown flag(s): -bogus"),
+    ("yield_sweep -spare-rows 1 -faults 1", "missing MBIST spec argument"),
+    ("yield_sweep nowhere.yml -spare-rows 1 -faults 1", "nowhere.yml"),
+    ("yield_multiplier", "missing required flag -report"),
+    ("yield_multiplier -report nowhere.json", "cannot read the sweep report"),
+    ("yield_multiplier -report nowhere.json -y0 0.5 -lam 1", "give -y0 or -lam, not both"),
+    ("yield_multiplier -report nowhere.json -alpha x", "-alpha 'x' is not a number or one of: itc2020, poisson"),
+])
+def test_a_yield_command_s_error_is_one_clean_line(shell: TclShell, tmp_path: Path, monkeypatch, capsys, command: str,
+                                                   message: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    error = _tcl_error(shell, command)
+    assert error.startswith(command.split()[0] + ": ") and message in error and "--" not in error
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("flags", "message"), [
+    ("-trials 0", "trials per point must be at least 1"),
+    ("-spare-cols -1", "must be non-negative"),
+    ("-words-per-row 0", "words_per_row must be a power of two"),
+    ("-spare-retry", "need -self-repair"),
+    ("-self-repair -diagnosis-entries -1", "diagnosis entries must be non-negative"),
+    ("-faults 1", "fault counts must not repeat"),
+])
+def test_yield_sweep_checks_what_the_cli_s_option_limits_check(shell: TclShell, tmp_path: Path, flags: str,
+                                                               message: str) -> None:
+    spec = tmp_path / "mbist.yml"
+    spec.write_text("name: top\n"
+                    "memories:\n"
+                    "  ram0: {module: m, addr_width: 3, data_width: 4, we_active_low: true,\n"
+                    "         ports: {clk: clk0, addr: addr0, din: din0, dout: dout0, we: web0, csb: csb0}}\n"
+                    "controllers:\n"
+                    "  mbist1: {memories: [ram0], test: march-c}\n", encoding="utf-8")
+    error = _tcl_error(shell, f"yield_sweep {_q(spec)} -out {_q(tmp_path / 'out')} -spare-rows 1 -faults 1 {flags}")
+    assert message in error

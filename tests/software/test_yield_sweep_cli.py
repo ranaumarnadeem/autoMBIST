@@ -6,11 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import typer
 from typer.testing import CliRunner
 
-from autombist.cli import _parse_fault_counts
 from autombist.main import app
+from autombist.yield_flow import YieldFlowError, parse_fault_counts
 
 runner = CliRunner()
 
@@ -22,13 +21,13 @@ runner = CliRunner()
     ([" 5..5 "], [5]),
 ])
 def test_fault_counts_take_integers_and_inclusive_ranges(values: list[str], expected: list[int]) -> None:
-    assert _parse_fault_counts(values) == expected
+    assert parse_fault_counts(values) == expected
 
 
 @pytest.mark.parametrize("bad", ["x", "1..", "4..2", "1.5"])
 def test_a_bad_fault_count_is_refused(bad: str) -> None:
-    with pytest.raises(typer.Exit):
-        _parse_fault_counts([bad])
+    with pytest.raises(YieldFlowError, match="--faults"):
+        parse_fault_counts([bad])
 
 
 def _invoke(tmp_path: Path, *args: str):
@@ -81,7 +80,7 @@ def test_self_repair_options_need_self_repair(tmp_path: Path, flag: list[str]) -
 
 
 def test_words_per_row_reaches_both_engines(tmp_path: Path, monkeypatch) -> None:
-    import autombist.cli as cli_mod
+    import autombist.yield_flow as yield_flow
 
     seen = {}
 
@@ -91,8 +90,8 @@ def test_words_per_row_reaches_both_engines(tmp_path: Path, monkeypatch) -> None
             raise ValueError("stop here")
         return make
 
-    monkeypatch.setattr(cli_mod, "RtlEngine", capture("rtl"))
-    monkeypatch.setattr(cli_mod, "SelfRepairEngine", capture("selfrepair"))
+    monkeypatch.setattr(yield_flow, "RtlEngine", capture("rtl"))
+    monkeypatch.setattr(yield_flow, "SelfRepairEngine", capture("selfrepair"))
     args = [str(_spec(tmp_path, addr_width=3)), "--faults", "1", "--words-per-row", "4"]
     for extra in ([], ["--self-repair"]):
         result = _invoke(tmp_path, *args, *extra)

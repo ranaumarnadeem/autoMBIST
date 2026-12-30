@@ -246,7 +246,7 @@ Report: /home/you/mem-subsystem/sweep_c/yield_sweep.json
 With one faulty cell, self-repair succeeds in every trial. Two random cells
 usually fall on different physical rows, one spare row is then not enough, and
 self-repair reports failure; the exact solver agrees in every trial. Each trial is a
-full simulation, so this takes a few minutes. {doc}`yield-analysis` covers
+full simulation, so this can take a few minutes. {doc}`yield-analysis` covers
 sweeps, defect models and the report.
 
 ## Step 5: add test access

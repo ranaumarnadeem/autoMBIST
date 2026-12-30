@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from queue import Empty, SimpleQueue
+from threading import Thread
 from typing import Any, Literal, Protocol
 
 from .stats import wilson_interval
@@ -79,7 +82,16 @@ class TrialRecord:
 
 
 class TrialEngine(Protocol):
-    """What :func:`run_sweep` needs from an engine."""
+    """What :func:`run_sweep` needs from an engine.
+
+    An engine whose trials can run at the same time also has one of these:
+
+    - ``parallel_safe = True``: a trial computes in Python and shares nothing with
+      the others, so trials run in worker processes.
+    - ``worker_engine(n)``: a trial waits for a simulator and uses the engine's own
+      files. It returns the engine for worker ``n``, with files no other worker
+      touches (the engine itself for worker 0), and trials run in threads.
+    """
 
     #: Short engine name, recorded in the report ("bitmap", "rtl-functional-scan", ...).
     name: str
@@ -155,28 +167,95 @@ def _check_sweep_arguments(ks: Sequence[int], trials: int) -> None:
 
 
 SWEEP_WORKERS_ENV = "AUTOMBIST_SWEEP_WORKERS"
-_MIN_TRIALS_FOR_WORKERS = 64  # below this, starting the processes costs more than it saves
+_MIN_TRIALS_FOR_PROCESSES = 64  # below this, starting the processes costs more than it saves
 
 
 def _sweep_workers(engine: TrialEngine, n_trials: int) -> int:
-    """How many processes to run trials in: 1 unless the engine says its
-    trials are independent (``parallel_safe``; the RTL engines share one module
-    directory, so they are not). AUTOMBIST_SWEEP_WORKERS overrides the default
-    of the CPU count, at most 8; 1 runs serially."""
-    if not getattr(engine, "parallel_safe", False) or n_trials < _MIN_TRIALS_FOR_WORKERS:
+    """How many trials to run at once: 1 unless the engine allows more (see
+    :class:`TrialEngine`), and never more than there are trials.
+    AUTOMBIST_SWEEP_WORKERS overrides the default of the CPU count, at most 8;
+    1 runs serially."""
+    in_processes = getattr(engine, "parallel_safe", False) and n_trials >= _MIN_TRIALS_FOR_PROCESSES
+    if not in_processes and not hasattr(engine, "worker_engine"):
         return 1
+    workers = min(os.cpu_count() or 1, 8)
     raw = os.environ.get(SWEEP_WORKERS_ENV, "").strip()
     if raw:
         try:
-            return max(1, int(raw))
+            workers = int(raw)
         except ValueError:
             pass
-    return max(1, min(os.cpu_count() or 1, 8))
+    return max(1, min(workers, n_trials))
 
 
 def _run_one_trial(job: tuple[TrialEngine, int, int]) -> TrialRecord:
     engine, k, seed = job
     return engine.run_trial(k, seed)
+
+
+def _in_threads(engine: TrialEngine, jobs: Sequence[tuple[int, int, int]], workers: int) -> Iterator[TrialRecord]:
+    """The jobs' records in the jobs' order, run by ``workers`` threads, each with
+    the engine's ``worker_engine`` for it (#84).
+
+    Not a ThreadPoolExecutor: a second Ctrl-C can interrupt its clean-up, and it
+    then runs every remaining trial before the program ends. Here a worker reads
+    ``stopped`` before each trial, and SimpleQueue (written in C) cannot be left
+    locked by an interrupt."""
+    todo: SimpleQueue[tuple[int, int, int]] = SimpleQueue()
+    done: SimpleQueue[tuple[int, TrialRecord | None, BaseException | None]] = SimpleQueue()
+    for n, (k, _, seed) in enumerate(jobs):
+        todo.put((n, k, seed))
+    stopped = False
+
+    def work(worker: TrialEngine) -> None:
+        while not stopped:
+            try:
+                n, k, seed = todo.get_nowait()
+            except Empty:
+                return
+            try:
+                done.put((n, worker.run_trial(k, seed), None))
+            except BaseException as exc:  # raised by the sweep when this trial's turn comes
+                done.put((n, None, exc))
+
+    threads = [Thread(target=work, args=(engine.worker_engine(n),)) for n in range(workers)]
+    early: dict[int, tuple[TrialRecord | None, BaseException | None]] = {}
+    try:
+        for thread in threads:
+            thread.start()
+        for n in range(len(jobs)):
+            while n not in early:
+                finished, record, error = done.get()
+                early[finished] = record, error
+            record, error = early.pop(n)
+            if record is None:
+                raise error or RuntimeError(f"engine {engine.name!r} returned no trial")
+            yield record
+    finally:
+        stopped = True
+        for thread in threads:
+            if thread.ident is not None:  # started
+                thread.join()  # a running trial finishes; its files are then free
+
+
+@contextmanager
+def _outcomes(engine: TrialEngine, jobs: Sequence[tuple[int, int, int]], workers: int) -> Iterator[Iterable[TrialRecord]]:
+    """The jobs' records in the jobs' order, run by ``workers`` workers (#64, #84).
+
+    Each job's seed is fixed before it starts and the engine seeds its own RNG
+    from it, so the records are the ones a serial run makes. When a trial or the
+    caller fails, trials not yet started are dropped, as a serial run drops them."""
+    if workers == 1:
+        yield (engine.run_trial(k, seed) for k, _, seed in jobs)
+    elif hasattr(engine, "worker_engine"):
+        with closing(_in_threads(engine, jobs, workers)) as outcomes:
+            yield outcomes
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            yield pool.map(_run_one_trial, [(engine, k, seed) for k, _, seed in jobs],
+                           chunksize=max(1, len(jobs) // (workers * 8)))
 
 
 def _checked_records(engine, jobs, outcomes, progress):
@@ -205,19 +284,7 @@ def run_sweep(
     if seed_scheme not in SEED_SCHEMES:
         raise ValueError(f"unknown seed scheme {seed_scheme!r}: use one of {SEED_SCHEMES}")
     jobs = [(k, i, derive_seed(seed_scheme, base_seed, k, i, trials)) for k in ks for i in range(trials)]
-    workers = _sweep_workers(engine, len(jobs))
-    if workers > 1:
-        # Trials in worker processes (#64). Each trial's seed is fixed above and
-        # the engine seeds its own RNG from it, so the records are the ones a
-        # serial run makes; map keeps their order for progress and the report.
-        from concurrent.futures import ProcessPoolExecutor
-
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            outcomes = pool.map(_run_one_trial, [(engine, k, seed) for k, _, seed in jobs],
-                                chunksize=max(1, len(jobs) // (workers * 8)))
-            records_in_order = list(_checked_records(engine, jobs, outcomes, progress))
-    else:
-        outcomes = (engine.run_trial(k, seed) for k, _, seed in jobs)
+    with _outcomes(engine, jobs, _sweep_workers(engine, len(jobs))) as outcomes:
         records_in_order = list(_checked_records(engine, jobs, outcomes, progress))
     points = []
     for n, k in enumerate(ks):

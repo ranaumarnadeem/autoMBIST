@@ -139,8 +139,6 @@ in this repository and OpenRAM macros. {doc}`librelane` has the details.
 
 - The ITC'2020 RA Benchmarks calibration does not pass: the per-bank figures
   are 0.35 to 1.5 points off the published table. See {doc}`yield-analysis`.
-- `yield-sweep`'s RTL trials run one at a time; the RTL engines share one
-  module directory. `yield-sim`'s bitmap trials run in parallel.
 
 ## Tests
 
