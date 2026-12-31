@@ -365,16 +365,16 @@ autombist generate mbist.yml
 
 ## add_jtag
 
-Insert an IEEE 1149.1 TAP into the MBIST top that `generate mbist.yml` wrote (or
-into your own design, see `top` below), in front of the controllers' test pins.
-`jtag.yml` describes it: plain JTAG data registers or an IEEE 1687 (IJTAG) network,
-with one branch per `network` entry. Writes, under `--out`: the inserted netlist,
-BSDL, the run procedure as vectors, a self-checking JTAG testbench with
-`run_tb_jtag.sh`, and STIL; with `access: ijtag` also the ICL and PDL; and, when the
-spec gives each clock a period, the [timing constraints](spec-flow.md#timing-constraints). Also
-writes `chip.json`, the record of what was built (keep it with the tape-out
-data), and, next to `build.json`, a `test.yml` that `patterns` reads. An
-existing `test.yml` is never overwritten.
+Insert an IEEE 1149.1 TAP into the MBIST top that `generate mbist.yml` wrote (or into
+your own design, see `top` below), in front of the controllers' test pins. `jtag.yml`
+describes it: plain JTAG data registers or an IEEE 1687 (IJTAG) network, with one branch
+per `network` entry. Writes, under `--out`: the inserted netlist, BSDL, the run
+procedure as vectors, a self-checking JTAG testbench with `run_tb_jtag.sh`, STIL, and
+[SVF](test-access.md#svf-run-it-on-a-board); with `access: ijtag` also the ICL and PDL;
+and, when the spec gives each clock a period, the [timing
+constraints](spec-flow.md#timing-constraints). Also writes `chip.json`, the record of
+what was built (keep it with the tape-out data), and, next to `build.json`, a `test.yml`
+that `patterns` reads. An existing `test.yml` is never overwritten.
 
 ```bash
 autombist add_jtag JTAG_YML [--out PATH]
@@ -391,7 +391,7 @@ instruction per data register, no ICL or PDL; or `ijtag`: two levels of SIBs, wi
 both. `generate` writes `jtag`; without the key it is `ijtag`; see
 [Plain JTAG or IJTAG](test-access.md#plain-jtag-or-ijtag)),
 `idcode` (a 32-bit value, or `off` for no IDCODE register),
-`tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL,
+`tck_max_freq_mhz` (default 10), `clk_period_ns` (`clk`'s period in the STIL and the SVF,
 default 100, or the one in the spec's `clocks:`) and `access_instruction`
 (`ijtag-access` or `extest`; `access: ijtag` only).
 
@@ -418,7 +418,7 @@ any other controller runs only its built-in test (`default`).
 
 `patterns` rebuilds the JTAG network from the saved build and refuses if the
 netlist, ICL or BSDL differ from what `chip.json` recorded. It then writes the
-PDL, vectors, JTAG testbench and STIL.
+PDL, vectors, JTAG testbench, STIL and SVF.
 
 When a programmable controller loads a test, a `background` or `pause_cycles` on a chip
 with an APB block, it also writes the C header `<name>_programs.h` for the CPU

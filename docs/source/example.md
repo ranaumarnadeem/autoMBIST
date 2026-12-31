@@ -267,7 +267,7 @@ a test boundary.
 
 The JTAG testbench runs the `run_mbist` procedure over the TAP: it starts the
 three BISTs together, runs `clk` for the longest of them, and checks each
-result at TDO. The vectors and STIL hold the same procedure. Give the
+result at TDO. The vectors, STIL and SVF hold the same procedure. Give the
 testbench the three macro models:
 
 ```bash
@@ -419,7 +419,7 @@ including power.
 | Item | Files |
 |---|---|
 | MBIST RTL | `out/controllers/mbist_a/.../march_c/*.sv`, `onchip_row_repair_analyzer.sv`, `onchip_selfrepair_ctrl.sv`, `repair_remap_row.sv` (one copy), the three `*_mbist.v` wrappers, `out/mem_subsystem.v` |
-| Test access (if step 5 was run) | `out/jtag/mem_subsystem_test_access.v`, the BSDL, vectors and STIL (with `access: ijtag` also the ICL and PDL), and `chip.json` with `test.yml` |
+| Test access (if step 5 was run) | `out/jtag/mem_subsystem_test_access.v`, the BSDL, vectors, STIL and SVF (with `access: ijtag` also the ICL and PDL), and `chip.json` with `test.yml` |
 | Macros | `macros_1000/*.gds`, `macros_1000/*.lef`, `sky130_srams_bb.v` for synthesis |
 | Integration settings | `harden.yml` and `librelane-config.json` |
 | Verification | `mbist.yml`, each controller's `config.yml` snapshot, `manifest.json` and `tb/` |

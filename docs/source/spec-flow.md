@@ -17,8 +17,8 @@ Each step writes a file the next one reads:
 |---|---|---|
 | `init --memory` | your memories' Verilog models | `mbist.yml`, to check and edit |
 | `generate mbist.yml` | `mbist.yml` | every controller, the MBIST top, `jtag.yml` to review, `build.json`, `report.txt`; with clock periods also an `.sdc` |
-| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the netlist with JTAG, BSDL, STIL, a JTAG testbench, `chip.json`, `test.yml`; for IJTAG also ICL and PDL; with clock periods also an `.sdc` |
-| `patterns test.yml` | `test.yml`, `chip.json` | new PDL, vectors, STIL and JTAG testbench |
+| `add_jtag jtag.yml` | `jtag.yml`, `build.json` | the netlist with JTAG, BSDL, STIL, SVF, a JTAG testbench, `chip.json`, `test.yml`; for IJTAG also ICL and PDL; with clock periods also an `.sdc` |
+| `patterns test.yml` | `test.yml`, `chip.json` | new PDL, vectors, STIL, SVF and JTAG testbench |
 
 An old one-controller config converts with `autombist convert config.yml`.
 
@@ -107,11 +107,12 @@ controllers:
 - There is still one `rst_n`. For each clock other than `clk`, a two-flop block
   in the MBIST top (`<name>_reset_sync`) releases the reset on that clock.
   `rst_n` must stay low for a few cycles of the slowest clock with `reset: sync`.
-- `period_ns` goes into the STIL and the JTAG testbench. It changes no hardware.
+- `period_ns` goes into the STIL, the SVF's waits and the JTAG testbench. It changes no
+  hardware.
   `clk` may be listed too, to give its period.
 - Over JTAG, controllers of one schedule group still run together in the
-  testbench. In the STIL, one clock runs after the other, so such a group takes
-  the sum of its clocks' run loops, not the longest.
+  testbench, and with the SVF. In the STIL, one clock runs after the other, so such a
+  group takes the sum of its clocks' run loops, not the longest.
 - The clocks are unrelated to each other and to TCK, and your timing constraints must
   say so. When each clock has a period, `generate` and `add_jtag` write them
   ([Timing constraints](#timing-constraints)). `rst_n` into `<name>_reset_sync` is an
@@ -151,8 +152,8 @@ set_clock_groups -asynchronous -group [get_clocks clk] -group [get_clocks cpu_cl
   chip makes them, and copy the last line with your clock names.
 - A clock without a period means no file, and the command says what to add. A design on
   `clk` alone gets the file from `clocks: { clk: { period_ns: 10 } }`. That changes no
-  hardware, but the STIL then runs `clk` at this period instead of 100 ns. For a slower
-  tester, set `clk_period_ns` in `jtag.yml`.
+  hardware, but the STIL and the SVF then take this period for `clk` instead of 100 ns. For
+  a slower tester or board, set `clk_period_ns` in `jtag.yml`.
 - TCK's period comes from `tck_max_freq_mhz` in `jtag.yml`, 100 ns if it isn't set.
 
 ### Errors and starter file
@@ -234,8 +235,8 @@ compares the two.
 
 You can reorder the branches, put several controllers in one
 (`- { branch: mem, controllers: [mbist1, mbist2] }`), and set the IDCODE (or leave it
-out with `idcode: off`), the TCK limit (`tck_max_freq_mhz`) and the STIL's clock
-period (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
+out with `idcode: off`), the TCK limit (`tck_max_freq_mhz`) and `clk`'s period in the
+STIL and the SVF (`clk_period_ns`). `generate` never overwrites a `jtag.yml` you edited.
 `access_instruction`, and inserting into your own design instead of the MBIST
 top (`top`, `sources`), are in [the CLI reference](cli-reference.md#add_jtag).
 
@@ -245,7 +246,7 @@ autombist add_jtag out/jtag.yml
 
 It inserts one TAP with its registers or network into the MBIST top, and writes
 everything into `out/jtag/`: the inserted netlist, BSDL, the run procedure as
-vectors and STIL, and a self-checking JTAG testbench. With `access: ijtag` it also
+vectors, STIL and SVF, and a self-checking JTAG testbench. With `access: ijtag` it also
 writes the ICL and the PDL. Run the testbench with your memories' models:
 
 ```bash
@@ -279,7 +280,7 @@ autombist patterns out/test.yml
 
 `patterns` rebuilds the netlist from the saved build and compares it with
 `chip.json`. If the netlist, BSDL or ICL differ, it stops: patterns are only
-made for the chip that was recorded. It then writes the vectors, STIL and
+made for the chip that was recorded. It then writes the vectors, STIL, SVF and
 JTAG testbench, and the PDL with `access: ijtag`, into `out/patterns/test/`. On a chip
 with an APB block, it also writes the C header `<name>_programs.h` when a controller
 loads a test ({doc}`apb-access`).
@@ -295,4 +296,5 @@ start a few TCK cycles apart, or on the same TCK edge with `access: jtag`.
 - A controller has one clock, for all its memories and both ports of a
   two-port memory.
 - An IJTAG network has one level of branches.
-- Patterns are proven in RTL simulation and STIL replay, not on a tester.
+- Patterns are proven in RTL simulation, by STIL replay and with OpenOCD playing the SVF
+  into a simulated chip, not on a tester or a board.

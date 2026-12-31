@@ -181,11 +181,15 @@ MBIST RESULT: PASS -- read back through TDO: mbist_sram_1rw_bist_done = 1, mbist
 ```
 
 `add_jtag` inserts a JTAG TAP into `out/mbist_top.v` and
-writes, under `out/jtag/`, the inserted netlist, its BSDL, TCK vectors, STIL and
+writes, under `out/jtag/`, the inserted netlist, its BSDL, TCK vectors, STIL, SVF and
 a testbench that runs the BIST through the TAP and checks the result at TDO.
 If you use an IJTAG tool, switch `out/jtag.yml` to `access: ijtag` first: you
 then get an IJTAG network with its ICL and PDL. {doc}`test-access` describes
 both choices and each file.
+
+With a real chip or an FPGA board, OpenOCD plays the SVF, `out/jtag/mbist_top_run_mbist.svf`,
+through a JTAG cable and says which controller failed, if any
+([how](test-access.md#svf-run-it-on-a-board)).
 
 It also writes `out/test.yml`, which says what test each controller runs.
 `autombist patterns out/test.yml` makes new patterns from it later, for the same

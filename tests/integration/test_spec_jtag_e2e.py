@@ -101,9 +101,11 @@ def test_add_jtag_writes_everything_and_records_the_chip(tmp_path):
     jtag = out / "jtag"
     for name in ("chip_mbist_test_access.v", "chip_mbist_test_access.icl", "chip_mbist_test_access.bsd",
                  "chip_mbist_run_mbist.pdl", "chip_mbist_run_mbist.vec", "chip_mbist_run_mbist.stil",
-                 "tb_chip_mbist_jtag.sv", "run_tb_jtag.sh", "chip.json"):
+                 "chip_mbist_run_mbist.svf", "tb_chip_mbist_jtag.sv", "run_tb_jtag.sh", "chip.json"):
         assert (jtag / name).is_file(), name
     assert "branch mbist1: mbist1" in output and "branch mbist2: mbist2" in output
+    assert f"SVF:         {jtag / 'chip_mbist_run_mbist.svf'}" in output
+    assert "Test clock:  clk at 10 MHz in the STIL and SVF (assumed: give a period" in output
     chip = json.loads((jtag / "chip.json").read_text())
     import hashlib
     for kind in ("verilog", "icl", "bsdl"):

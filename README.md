@@ -37,7 +37,7 @@ patterns:
 ```bash
 autombist init --memory macros/sram_a.v --memory macros/sram_b.v   # writes mbist.yml
 autombist generate mbist.yml       # controllers, repair logic, the MBIST top, jtag.yml
-autombist add_jtag out/jtag.yml    # JTAG or IJTAG access, BSDL, STIL, chip.json, test.yml
+autombist add_jtag out/jtag.yml    # JTAG or IJTAG access, BSDL, STIL, SVF, chip.json, test.yml
 autombist patterns out/test.yml    # after tape-out: new patterns for the same chip
 ```
 

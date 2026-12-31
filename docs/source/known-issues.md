@@ -18,7 +18,8 @@ anyone deciding whether autoMBIST fits a design. Planned work is in
   `tests/golden/tool_versions.yml` does not list, a deviation is a warning,
   not a failure (see {doc}`development`).
 - **macOS:** Apple Silicon only; nixpkgs' Icarus does not build for Intel
-  macOS. UrJTAG is not packaged for macOS, so the BSDL parser tests skip there.
+  macOS. UrJTAG is not packaged for macOS, so the BSDL parser tests skip there, and so do
+  the OpenOCD tests of the SVF.
   The dev shell does not use ccache on macOS. The first `nix develop` builds
   cocotb from source.
 - **Windows:** run everything inside WSL, with WSL's own Python (or the Nix
@@ -93,6 +94,10 @@ Other limits of the generated RTL:
 - `add_jtag` does not insert a boundary-scan register.
 - The STIL pattern is replayed against the wrapped RTL in simulation. It has
   not been run on a tester.
+- The SVF file is played by OpenOCD into a simulated chip. It has not been played through a
+  USB cable or into silicon. It waits in seconds, so the chip's clocks must already run, at
+  the period in `clocks:` or faster. After a failed check the chip stays in test mode until
+  the file is played again or the chip is reset.
 - `grade-controller` grades the MBIST collar, not the JTAG-wrapped netlist.
 
 Details are in {doc}`test-access`.

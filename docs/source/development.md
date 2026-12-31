@@ -42,6 +42,7 @@ The shell pins, through `flake.lock`:
 | warptap | 0.0.9, from its tagged source (`flake.nix` input `warptap`) |
 | Semi-ATE-STIL | 0.3.2 with lark: the independent STIL parser the tests use. Test-only, GPLv2, not in the package |
 | UrJTAG | the BSDL parser the tests use. Linux only |
+| OpenOCD | 0.12.0: plays the SVF into a simulated chip in the tests. Linux only |
 | make, a C++ compiler, ccache | for cocotb and Verilator builds |
 
 The shell sets `PYTHONPATH` to `$PWD/src` and warptap's source, and puts an
@@ -68,7 +69,7 @@ Verilator is a warning there, not a failure (see [Tool versions](#tool-versions)
 | Tier | Needs |
 |---|---|
 | `tests/software` | Python only. Fast; run it on every iteration |
-| `tests/integration` | Icarus, Verilator, Yosys and make; warptap for test access; UrJTAG and Semi-ATE-STIL for the BSDL and STIL checks; OpenSTA (`sta`), which the dev shell doesn't have, to time a netlist with the `.sdc`. Each test skips when its tool is missing; the UrJTAG ones also skip when the `jtag` on PATH crashes, as Ubuntu's 0.10 package does. Two warptap tests also need `WARPTAP_REPO` set to a warptap checkout |
+| `tests/integration` | Icarus, Verilator, Yosys and make; warptap for test access; UrJTAG, Semi-ATE-STIL and OpenOCD for the BSDL, STIL and SVF checks; OpenSTA (`sta`), which the dev shell doesn't have, to time a netlist with the `.sdc`. Each test skips when its tool is missing; the UrJTAG ones also skip when the `jtag` on PATH crashes, as Ubuntu's 0.10 package does. Two warptap tests also need `WARPTAP_REPO` set to a warptap checkout |
 | `tests/hardware` | cocotb and Icarus. Run by the integration tests, not collected by pytest |
 
 The integration tier is the slow one. The `test_shared_bus_*` and
