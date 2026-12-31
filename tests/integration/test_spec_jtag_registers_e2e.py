@@ -171,6 +171,8 @@ def test_a_chip_with_one_register_per_branch_still_gets_patterns(tmp_path, monke
     netlist = (patterns / f"{TOP}_test_access.v").read_text()
     assert netlist == (out / "jtag" / f"{TOP}_test_access.v").read_text() and "m1_data" not in netlist
     _passes_and_blames(patterns, models, 1)
+    svf = (patterns / f"{TOP}_run_mbist.svf").read_text()  # a chip from before the SVF gets one too
+    assert "! m1_bist_fail = 0\n" in svf and "RUNTEST IDLE" in svf
 
     # The controls: read as a new chip it is another netlist, and a layout from a later autombist is unknown.
     _patterns_refused(out, chip, record, "split", "is not the recorded")
@@ -182,7 +184,9 @@ def test_a_chip_whose_bsdl_names_no_network_register_still_gets_patterns(tmp_pat
     chip, record = _add_jtag_before_the_layout(out, monkeypatch)
     assert "IJTAG_NETWORK" not in (out / "jtag" / f"{TOP}_test_access.bsd").read_text()
 
-    good = _run(_patterns(out, {"m1": {"schedule": 1}}), models["good"])
+    patterns = _patterns(out, {"m1": {"schedule": 1}})
+    assert "! m1_bist_fail = 0\n" in (patterns / f"{TOP}_run_mbist.svf").read_text()
+    good = _run(patterns, models["good"])
     assert good.returncode == 0 and "MBIST RESULT: PASS" in good.stdout, good.stdout + good.stderr
     _patterns_refused(out, chip, record, "network", "the bsdl rebuilt from")
     _patterns_refused(out, chip, record, "split", "is not a layout this autombist knows")

@@ -479,8 +479,16 @@ def _models(settings: JtagSettings) -> str:
     return "the memories' models (" + ", ".join(modules) + ")"
 
 
+def assumed_clocks(settings: JtagSettings) -> tuple[str, ...]:
+    """The clocks with no period in mbist.yml or jtag.yml: the STIL and the SVF take a default."""
+    periods = dict(settings.clocks or {"clk": None})
+    if settings.clk_period_ns:
+        periods["clk"] = settings.clk_period_ns
+    return tuple(name for name, period in periods.items() if not period)
+
+
 def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> Any:
-    from autombist.jtag_bist import DEFAULT_STIL_CLK_PERIOD_NS, StilTiming, render_jtag_bist, schedule_steps
+    from autombist.jtag_bist import DEFAULT_STIL_CLK_PERIOD_NS, StilTiming, SvfFacts, render_jtag_bist, schedule_steps
     from autombist.testaccess import DEFAULT_TCK_MAX_FREQ_HZ, network_access
 
     settings = inserted.settings
@@ -496,6 +504,8 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
             for c, p in settings.clocks.items())
     stil = StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS,
                       clocks=stil_clocks or ())
+    idcode = inserted.tap["idcode"]
+    svf = SvfFacts(int(idcode, 16) if idcode else None, assumed_clocks(settings))
     if inserted.tdr is not None:
         from autombist.testaccess import fresh_tdr_access
 
@@ -503,7 +513,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
             out, top=top, graph=None, root=None, wrapped_verilog=inserted.verilog,
             wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
             icl_file=None, access=None, bsdl_file=f"{top}_test_access.bsd",
-            stil=stil, clocks=clocks,
+            stil=stil, svf=svf, clocks=clocks,
             steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
             tdr=fresh_tdr_access(inserted.tdr), register_of=inserted.register_of(),
         )
@@ -512,7 +522,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
         wrapped_file=f"{top}_test_access.v", memory_name=None, run_cycles=0, bist_cycles=None,
         icl_file=f"{top}_test_access.icl", access=network_access(settings.access_instruction),
         bsdl_file=f"{top}_test_access.bsd",
-        stil=stil, clocks=clocks,
+        stil=stil, svf=svf, clocks=clocks,
         steps=steps, idle_high=_idle_high(settings), tool=tool, memory_label=_models(settings),
     )
 
@@ -675,6 +685,7 @@ class PatternsOutput:
     files: Any
     runs: list[TestRun]
     apb_programs: Path | None = None  # <name>_programs.h, for the CPU
+    assumed: tuple[str, ...] = ()  # assumed_clocks
 
 
 def _write_apb_programs(settings: JtagSettings, runs: list[TestRun], out: Path, test_file: str) -> Path | None:
@@ -727,4 +738,5 @@ def make_patterns(test_path: Path, out: Path | None = None) -> PatternsOutput:
     # The run script compiles the recorded netlist, copied next to it.
     (out / f"{settings.top}_test_access.v").write_text(inserted.verilog, encoding="utf-8")
     files = write_jtag_bist(rendered)
-    return PatternsOutput(out, files, runs, _write_apb_programs(settings, runs, out, test_path.name))
+    return PatternsOutput(out, files, runs, _write_apb_programs(settings, runs, out, test_path.name),
+                          assumed_clocks(settings))

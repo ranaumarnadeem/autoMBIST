@@ -433,6 +433,7 @@ class TclShell:
         except (JtagFlowError, TestAccessUnavailable, TestbenchError, ValueError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
         self._puts(f"STIL: {result.files.stil}")
+        self._puts(f"SVF: {result.files.svf}")
         return str(result.files.stil.parent)
 
     def _cmd_simulate(self, *args: str) -> Any:

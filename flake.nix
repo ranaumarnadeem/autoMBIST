@@ -193,8 +193,9 @@
             cxx            # verilator emits C++ that must be compiled
             pkgs.ccache    # verilated.mk reads $OBJCACHE, empty by default (see below)
             # UrJTAG: an independent BSDL parser for tests/integration/test_bsdl_e2e.py.
-            # nixpkgs builds it for Linux only; on macOS those tests skip.
-          ] ++ pkgs.lib.optionals (!isDarwin) [ pkgs.urjtag ] ++ [
+            # nixpkgs builds it for Linux only; on macOS those tests skip. OpenOCD: the JTAG
+            # player that runs the SVF in tests/integration/test_svf_e2e.py.
+          ] ++ pkgs.lib.optionals (!isDarwin) [ pkgs.urjtag pkgs.openocd ] ++ [
             # The `autombist` command the docs use, run from this checkout's
             # src/ (on PYTHONPATH, below) so edits take effect without a rebuild.
             (pkgs.writeShellScriptBin "autombist" ''exec python -m autombist "$@"'')

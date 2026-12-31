@@ -1,14 +1,13 @@
 # Test access (JTAG and IJTAG)
 
-`autombist add_jtag` inserts an IEEE 1149.1 TAP into the MBIST top that
-`generate` wrote, in front of every controller's control and status ports, so
-each BIST is started and read back through five JTAG pins. Behind the TAP are
-plain JTAG data registers or an IEEE 1687 (IJTAG) network
-([which one](#plain-jtag-or-ijtag)). Alongside the inserted netlist it writes
-what a test flow needs to run the BISTs over JTAG: a BSDL, TCK-level vectors, a
-self-checking testbench and a STIL pattern, and for an IJTAG network also the
-ICL and a PDL procedure. After tape-out, `autombist patterns` writes new
-patterns for the same chip.
+`autombist add_jtag` inserts an IEEE 1149.1 TAP into the MBIST top that `generate`
+wrote, in front of every controller's control and status ports, so each BIST is started
+and read back through five JTAG pins. Behind the TAP are plain JTAG data registers or an
+IEEE 1687 (IJTAG) network ([which one](#plain-jtag-or-ijtag)). Alongside the inserted
+netlist it writes what a test flow needs to run the BISTs over JTAG: a BSDL, TCK-level
+vectors, a self-checking testbench, a STIL pattern for a tester and an SVF file for a
+JTAG cable, and for an IJTAG network also the ICL and a PDL procedure. After tape-out,
+`autombist patterns` writes new patterns for the same chip.
 
 The insertion itself is done by the [warptap](https://github.com/ranaumarnadeem/warptap)
 package. The files that drive it, `jtag.yml` and `test.yml`, are described in
@@ -45,12 +44,14 @@ Inserted a JTAG TAP (plain JTAG, no IJTAG network) into mbist_top:
   BSDL:        /home/you/project/out/jtag/mbist_top_test_access.bsd
   Vectors:     /home/you/project/out/jtag/mbist_top_run_mbist.vec
   STIL:        /home/you/project/out/jtag/mbist_top_run_mbist.stil
+  SVF:         /home/you/project/out/jtag/mbist_top_run_mbist.svf
   Testbench:   /home/you/project/out/jtag/tb_mbist_top_jtag.sv
   Chip record: /home/you/project/out/jtag/chip.json
   Tests:       /home/you/project/out/test.yml
   ICL, PDL:    none (plain JTAG has no IJTAG network)
   IDCODE:      0x1A5A5003 (warptap placeholder: set idcode: in jtag.yml)
   TCK max:     10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)
+  Test clock:  clk at 10 MHz in the STIL and SVF (assumed: give a period in clocks: in mbist.yml)
 
 Simulate: bash /home/you/project/out/jtag/run_tb_jtag.sh <memory models .v>
 After tape-out: edit test.yml, then run: autombist patterns /home/you/project/out/test.yml
@@ -308,15 +309,16 @@ adds one bit to a scan, where `mbist_control` always holds every controller's bi
 | `<top>_run_mbist.pdl` | with `access: ijtag`: the `run_mbist` IEEE 1687 PDL procedure |
 | `<top>_run_mbist.vec` | the run procedure as TCK-level vectors with expected TDO |
 | `tb_<top>_jtag.sv`, `run_tb_jtag.sh` | a self-checking testbench that plays the vectors; it compiles into `build/` |
-| `<top>_run_mbist.stil` | the same pattern as IEEE 1450 STIL |
+| `<top>_run_mbist.stil` | the same pattern as IEEE 1450 STIL, for a tester |
+| `<top>_run_mbist.svf` | the same run as SVF, for a [JTAG cable](#svf-run-it-on-a-board) |
 | `<top>_test_access.sdc` | when `mbist.yml` gives each clock a period: the clocks and TCK as [timing constraints](spec-flow.md#timing-constraints) |
 | `chip.json` | the record of what was built: the SHA-256 of the netlist, ICL and BSDL, the TAP, each controller and its size ([reports](reports.md#chipjson)) |
 
 It also writes `test.yml` next to `build.json`, unless one exists: each
 controller's test and schedule group, for `patterns`.
 
-`patterns test.yml` writes the PDL, vectors, testbench, `run_tb_jtag.sh` and
-STIL again, by default to `patterns/<test file name>/` next to `test.yml`, with
+`patterns test.yml` writes the PDL, vectors, testbench, `run_tb_jtag.sh`, STIL and
+SVF again, by default to `patterns/<test file name>/` next to `test.yml`, with
 a copy of the netlist for the testbench. It first rebuilds the network from the
 saved build and stops if the netlist, ICL or BSDL differ from what `chip.json`
 recorded. The hardware never changes. See {doc}`spec-flow`.
@@ -425,8 +427,6 @@ A failing read names itself, for example `FAIL -- TDO did not read back
 bist_fail = 0` for a defective memory, or `bist_done = 1` for a run loop shorter
 than the BIST.
 
-SVF and STAPL are not emitted: neither can express the functional-clock run loop.
-
 ### STIL
 
 `<top>_run_mbist.stil` is written through warptap's `to_stil`, from the same
@@ -458,6 +458,62 @@ its own period.
 Both defaults are assumptions. The STIL's TCK period is derived from the
 BSDL's TCK limit, so the two cannot disagree.
 
+### SVF: run it on a board
+
+`<top>_run_mbist.svf` is the same run in the Serial Vector Format, which JTAG players
+such as [OpenOCD](https://openocd.org) and UrJTAG send through a USB cable. With it you
+can test the memories of a chip, or of an FPGA prototype, without a tester.
+
+On the board, before you play it:
+
+- Every clock runs, at the period from `clocks:` or faster. An SVF can't start a clock:
+  it waits in seconds, twice as long as the test takes.
+- `rst_n` and `trst_n` are high. Many boards pull TRST low, which keeps the TAP in reset.
+- `apb_presetn`, `post_en` and `store_en` are low, where the design has them, and nothing
+  else uses the memories.
+
+The file's header lists these with your values. With OpenOCD, put your cable's file from
+OpenOCD's `interface/` directory after `-f`, and your IDCODE after `-expected-id`:
+
+```bash
+openocd -f interface/ftdi/digilent_jtag_hs3.cfg \
+  -c "transport select jtag; adapter speed 1000" \
+  -c "jtag newtap chip tap -irlen 4 -expected-id 0x1a5a5003" \
+  -c "init; svf -quiet out/jtag/mbist_top_run_mbist.svf; shutdown"
+```
+
+`adapter speed` is TCK in kHz; keep it below `tck_max_freq_mhz`. OpenOCD exits with 0 when
+every check passed. It stops at the first one that fails, and gives its line:
+
+```text
+Error: tdo check error at line 39
+Error:     READ = 0xf
+Error:     WANT = 0x0
+Error:     MASK = 0x1
+```
+
+The comment above that line in the file names the check:
+
+```text
+! mbist_sram_1rw_bist_fail = 0
+SDR 4 TDI (C) TDO (0) MASK (1);
+```
+
+| The check that failed | What it means |
+|---|---|
+| `<controller>_bist_fail = 0` | that controller found a bad memory |
+| `<controller>_bist_done = 1` | the test had not finished: a clock is stopped, or slower than the header says |
+| `<controller>_bist_done = 0` | the controller did not return to idle before the test: its clock is stopped |
+| `IDCODE` | another chip answers, or `idcode` in `jtag.yml` is not this chip's |
+| an `SIR` line, without a comment | the JTAG connection: the two bits every TAP returns are wrong |
+
+A run that stops leaves the chip in test mode. Play the file again or reset the chip. The
+file first clears what an earlier run may have left, so it needs no TRST for that.
+
+Other devices in the same scan chain need a `jtag newtap` line each, and `svf -tap chip.tap`
+instead of `svf`. In UrJTAG, set the cable's speed first (`frequency 1000000`), because it
+makes the wait out of TCK cycles, then use `svf <file> stop`.
+
 ## IDCODE and TCK limit
 
 Two values the RTL cannot supply are set in `jtag.yml`:
@@ -465,7 +521,7 @@ Two values the RTL cannot supply are set in `jtag.yml`:
 | Key | Default | Used in |
 |---|---|---|
 | `idcode` | warptap's placeholder `0x1A5A5003`; `off` for none | the inserted TAP, the BSDL, `chip.json` |
-| `tck_max_freq_mhz` | 10 | the BSDL's TCK limit, the STIL's TCK period, `chip.json` |
+| `tck_max_freq_mhz` | 10 | the BSDL's TCK limit, the STIL's TCK period, the SVF's header, `chip.json` |
 
 The placeholder IDCODE is not a registered manufacturer ID; ship your own. An
 IDCODE must be 32 bits with bit 0 set (IEEE 1149.1); anything else is refused.
@@ -490,6 +546,11 @@ tools:
   `read_latency: 0`, a self-repair network and a shared controller. Its
   compares equal the vectors' compares, bit for bit. A stuck bit fails exactly
   the `bist_fail` compare, and a short run loop fails the `bist_done` compare.
+- OpenOCD plays the SVF into the inserted RTL in simulation, with the clocks running in
+  real time: it passes on good memories, also twice in a row and after a run that was
+  interrupted. A stuck bit stops it at that controller's `bist_fail`, a clock 20 times too
+  slow or stopped at `bist_done`, and a dead TDO line at the first check. These tests skip
+  on macOS.
 - Semi-ATE-STIL 0.3.2, an independent IEEE 1450 parser pinned in the dev shell,
   accepts the STIL.
 - The hardening is replayed on the inserted RTL: a chip reset after
@@ -511,6 +572,8 @@ tools:
   available elaborates one.
 - The STIL has not been run on a tester. The replay simulates what a tester
   would apply.
+- The SVF has not been played through a USB cable or into silicon. UrJTAG was not run with
+  it either: its source accepts every command in it, but it can't connect to a simulation.
 - The IDCODE and the TCK limit are placeholders until you set them.
 - An IJTAG network has one level of branches.
 - With `access: jtag` there are 12 data registers at most, so past 12 the branches

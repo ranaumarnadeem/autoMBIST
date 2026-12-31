@@ -8,6 +8,17 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
+## [Unreleased]
+
+### Added
+
+- `add_jtag` and `patterns` also write the run as an SVF file, `<top>_run_mbist.svf`. A JTAG
+  player such as OpenOCD sends it through a USB cable, so you can run the memory test on a
+  chip or an FPGA board without a tester. Each check has a comment that names its controller,
+  and the file clears what an interrupted run left behind. The chip's clocks must be running:
+  the file waits in seconds. `patterns` writes it for chips made with earlier versions too.
+- `add_jtag` and `patterns` say when they assume a clock period in the STIL and the SVF.
+
 ## [0.9.5] - 2026-12-31
 
 **Upgrading:** outside the Nix package, `add_jtag` with `access: ijtag` now needs warptap

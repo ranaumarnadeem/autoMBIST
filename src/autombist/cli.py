@@ -836,7 +836,7 @@ def add_jtag_cmd(
     jtag.yml says how they are reached: `access: jtag` is plain JTAG, an
     instruction per data register; `access: ijtag` is an IJTAG network, one
     branch of SIBs per entry of its network. Writes the inserted netlist, BSDL,
-    the run procedure as vectors and STIL, and a self-checking JTAG testbench;
+    the run procedure as vectors, STIL and SVF, and a self-checking JTAG testbench;
     plus chip.json, the record of what was built, and test.yml, which `patterns`
     reads after tape-out. With `access: ijtag` also the ICL and PDL. With a period
     for each clock in mbist.yml, also the clocks as timing constraints (.sdc).
@@ -846,7 +846,7 @@ def add_jtag_cmd(
     """
     from autombist.constraints import no_period
     from autombist.jtag_bist import ProgramLoadError
-    from autombist.jtag_flow import JtagFlowError, add_jtag
+    from autombist.jtag_flow import JtagFlowError, add_jtag, assumed_clocks
     from autombist.testaccess import TestAccessUnavailable
     from autombist.testbench import TestbenchError
 
@@ -864,7 +864,7 @@ def add_jtag_cmd(
         typer.echo(f"  {'register' if plain else 'branch'} {name}: {', '.join(ctrls)}{opcode}")
     for label, path in (("Netlist", result.verilog), ("ICL", result.icl), ("BSDL", result.bsdl),
                         ("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
-                        ("Constraints", result.sdc),
+                        ("SVF", result.files.svf), ("Constraints", result.sdc),
                         ("Testbench", result.files.testbench), ("Chip record", result.chip), ("Tests", result.test)):
         if path is not None:
             typer.echo(f"  {label + ':':<13}{path}")
@@ -879,9 +879,19 @@ def add_jtag_cmd(
                    + (" (warptap placeholder: set idcode: in jtag.yml)" if result.tap["idcode_is_placeholder"] else ""))
     if result.settings.tck_max_freq_mhz is None:
         typer.echo(f"  {'TCK max:':<13}10 MHz (assumed: set tck_max_freq_mhz: in jtag.yml)")
+    if assumed := assumed_clocks(result.settings):
+        typer.echo(f"  {'Test clock:':<13}{_assumed_text(assumed)}")
     typer.echo("")
     typer.echo(f"Simulate: bash {result.files.run_script} <memory models .v>")
     typer.echo(f"After tape-out: edit {result.test.name}, then run: autombist patterns {result.test}")
+
+
+def _assumed_text(clocks: tuple[str, ...]) -> str:
+    from autombist.jtag_bist import DEFAULT_STIL_CLK_PERIOD_NS
+
+    names = " and ".join(clocks)
+    return (f"{names} at {1e3 / DEFAULT_STIL_CLK_PERIOD_NS:g} MHz in the STIL and SVF (assumed: give a period in "
+            "clocks: in mbist.yml)")
 
 
 @app.command("patterns")
@@ -893,7 +903,7 @@ def patterns_cmd(
 
     Rebuilds the JTAG network from the saved build, refuses if it isn't the one
     chip.json recorded, then writes the run procedure as PDL, its vectors, a
-    JTAG testbench and STIL. Controllers with the same schedule number run
+    JTAG testbench, STIL and SVF. Controllers with the same schedule number run
     together, lower numbers first. The hardware never changes.
 
     Examples:
@@ -916,9 +926,12 @@ def patterns_cmd(
     for n in sorted(groups):
         typer.echo(f"  schedule {n}: {', '.join(groups[n])}")
     for label, path in (("PDL", result.files.pdl), ("Vectors", result.files.vectors), ("STIL", result.files.stil),
-                        ("Testbench", result.files.testbench), ("C header", result.apb_programs)):
+                        ("SVF", result.files.svf), ("Testbench", result.files.testbench),
+                        ("C header", result.apb_programs)):
         if path is not None:
             typer.echo(f"  {label + ':':<11}{path}")
+    if result.assumed:
+        typer.echo(f"  {'Clock:':<11}{_assumed_text(result.assumed)}")
 
 
 def _load_failure_rates(path: Path) -> object:

@@ -1,12 +1,13 @@
 """Run the MBIST over JTAG on a design ``add_jtag`` wrapped: an IEEE 1687
 PDL procedure, its retargeting to TCK-level vectors, a self-checking testbench
-that plays those vectors, and the same pattern as IEEE 1450 STIL for a tester.
+that plays those vectors, and the same pattern as IEEE 1450 STIL for a tester and as
+SVF for the free JTAG players.
 
 The procedure (:data:`RUN_MBIST`) is written once, as plain data. The PDL text
 is rendered from it -- the deliverable a test flow retargets through the ICL
 for a tester -- and the same steps drive warptap's own PDL interpreter over the
 inserted IJTAG network to produce one op list (:func:`run_mbist_ops`), from which
-both the vectors and the STIL are written, so none of them can disagree. Each
+the vectors, the STIL and the SVF are written, so none of them can disagree. Each
 vector is one TCK cycle (TMS, TDI, the expected TDO and whether it's checked)
 or a run of the functional clock (the PDL's ``iRunLoop -sck``). The testbench
 checks the MBIST's result only through TDO, as a tester would.
@@ -21,7 +22,7 @@ from typing import Any
 from .clocks import RESET_CYCLES
 from .generator import _render_template
 from .testaccess import SYSTEM_CLOCK as SYSTEM_CLOCK  # re-exported: the PDL's run-loop clock
-from .testaccess import NetworkAccess
+from .testaccess import NetworkAccess, fresh_tdr_access
 from .testbench import TB_DIRNAME, TestbenchError, _chmod_x, _idles_high, render_run_script
 
 # SYSTEM_CLOCK (testaccess) is the clock the PDL's iRunLoop -sck names; the ICL declares it.
@@ -578,6 +579,182 @@ def render_stil(
     return "\n".join(header) + "\n" + stil
 
 
+# --- SVF (Serial Vector Format) ---------------------------------------------------
+
+#: An SVF waits in seconds, not in clock cycles: this many times the BIST's length, since a
+#: board's clock is rarely exact and a long wait costs nothing. A wait that is too short
+#: fails the bist_done check, it can't pass a bad memory.
+SVF_WAIT_FACTOR = 2
+#: And never less than this: OpenOCD counts whole microseconds.
+SVF_MIN_WAIT_S = 1e-3
+# Cycles of each clock for the controllers to see their start low before the run.
+_SVF_IDLE_CYCLES = 8
+# Inputs that give the controllers to another master than JTAG while they are high.
+_SVF_LOW_PINS = ("apb_presetn", "post_en", "store_en")
+
+
+@dataclass(frozen=True)
+class SvfFacts:
+    """What the SVF states besides the pattern: the chip's IDCODE (None: it has none), and
+    the clocks whose period nothing gave, so the waits assume one."""
+
+    idcode: int | None = None
+    assumed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SvfPart:
+    """One part of an SVF: its title, its ops, and for each read of them its label and
+    (plain JTAG) :func:`tdr_ops`'s ``checks``."""
+
+    title: str
+    ops: list[Any]
+    labels: list[str]
+    checks: list[list[int]] | None = None
+
+
+def _read_labels(steps: list[PdlStep]) -> list[str]:
+    return [f"{s.instrument} = {s.value}" for s in steps if s.kind == "read"]
+
+
+def clearing_steps(controls: list[str], results: list[str], clocks: tuple[str, ...], *,
+                   together: bool = False) -> list[PdlStep]:
+    """Every control back to 0, a moment for the controllers to see it, and ``results``
+    (the bist_done of each) read back as 0. A controller whose clock has stopped keeps its
+    last result, and a run after that would read it as its own. ``together``:
+    :func:`schedule_steps`'s."""
+    def phase(kind: str, names: list[str]) -> list[PdlStep]:
+        some, apply = [PdlStep(kind, name, 0) for name in names], PdlStep("apply")
+        return [*some, apply] if together and some else [s for step in some for s in (step, apply)]
+
+    waits = [PdlStep("runloop", count=_SVF_IDLE_CYCLES, clock=clock) for clock in clocks]
+    return [*phase("write", controls), *waits, *phase("read", results)]
+
+
+def _network_cells(chain: Any) -> int:
+    """The network's length with every SIB open."""
+    return sum(1 + (_network_cells(node.nested) if node.nested else node.instrument.width) for node in chain)
+
+
+def close_network_ops(graph: Any) -> list[Any]:
+    """Close every SIB of the network, whatever state it is in. Zeros all the way through
+    close what is on the scan path. A register SIB left open behind a closed branch isn't,
+    so the branches are then opened (they alone are on the path) and closed once more. No
+    control changes: a SIB that closes doesn't update what it gates."""
+    from warptap.tap_fsm import TapState
+    from warptap.tap_ir import GotoState, ShiftDR
+
+    cells, branches = _network_cells(graph.chain), len(graph.chain)
+    return [op for bits, tdi in ((cells, 0), (branches, (1 << branches) - 1), (cells, 0)) for op in (
+        GotoState(TapState.SHIFT_DR), ShiftDR(bits, tdi=tdi), GotoState(TapState.RUN_TEST_IDLE))]
+
+
+def _svf_parts(steps: list[PdlStep], clocks: tuple[str, ...], *, graph: Any, root: Any, access: NetworkAccess | None,
+               tdr: Any, register_of: dict[str, str]) -> list[SvfPart]:
+    """``steps``, behind what puts the chip in the state they start from. A player stops at
+    the first failed check and leaves the chip in test mode, and a cable without TRST can't
+    undo that: a reset by TMS clears neither the controls nor the SIBs."""
+    from warptap.icl_model import InstrumentDirection, iter_instruments
+
+    held = [i for r in tdr.registers for i in r.instruments] if tdr is not None else iter_instruments(graph.chain)
+    controls = [i.name for i in held if i.direction is InstrumentDirection.WRITE and i.width == 1]
+    results = list(dict.fromkeys(s.instrument for s in steps if s.kind == "read" and s.value == 1))
+    lead = clearing_steps(controls, results, clocks, together=tdr is not None)
+    titles = ("Clear what an earlier run may have left.", "The test.")
+    if tdr is not None:
+        made = [tdr_ops(fresh_tdr_access(tdr), some, register_of) for some in (lead, steps)]
+        return [SvfPart(title, ops, _read_labels(some), checks)
+                for title, some, (ops, checks) in zip(titles, (lead, steps), made)]
+    close = close_network_ops(graph)
+    clear = run_mbist_ops(graph, root, lead, access=access)
+    select = 3  # the ops that load the network's instruction
+    return [SvfPart(titles[0], [*clear[:select], *close, *clear[select:], *close], _read_labels(lead)),
+            SvfPart(titles[1], run_mbist_ops(graph, root, steps, access=access), _read_labels(steps))]
+
+
+def _svf_scan(kind: str, bits: int, tdi: int, tdo: int | None = None, mask: int = 0) -> str:
+    """One SIR or SDR command, its values in hex, over several lines when they are long."""
+    def value(name: str, number: int) -> str:
+        digits = f"{number:0{(bits + 3) // 4}X}"
+        return f"{name} (" + "\n    ".join(digits[i:i + 64] for i in range(0, len(digits), 64)) + ")"
+
+    parts = [f"{kind} {bits}", value("TDI", tdi)]
+    if tdo is not None:
+        parts += [value("TDO", tdo & mask), value("MASK", mask)]
+    line = " ".join(parts) + ";"
+    return line if len(line) <= 100 and "\n" not in line else "\n  ".join(parts) + ";"
+
+
+def render_svf(top: str, parts: list[SvfPart], ports: list[NetlistPort], timing: StilTiming, facts: SvfFacts, *,
+               tool: str = "add_jtag") -> str:
+    """The run as SVF, for a JTAG player such as OpenOCD: :func:`_svf_parts`'s ``parts``,
+    behind a reset by TMS. Each check is a scan of its own under a comment with its
+    label, because a player reports a line number. Every instruction scan checks the two bits
+    IEEE 1149.1 fixes in Capture-IR, so a dead cable doesn't read as a bad memory; the
+    instruction is loaded again before each wait, which checks that and also pushes the start
+    out of a player that buffers (OpenOCD 0.12's remote_bitbang)."""
+    from warptap.tap_fsm import TapState
+    from warptap.tap_ir import GotoState, PulsePin, ShiftDR, ShiftIR
+    from warptap.tap_model import DEFAULT_IR_WIDTH, OPCODE_IDCODE
+
+    periods = dict(timing.functional)
+    clocks = " and ".join(f"{c} at {1e3 / p:g} MHz ({p:g} ns)" for c, p in periods.items())
+    low = [name for name in _SVF_LOW_PINS if name in {p.name for p in ports}]
+    lines = [
+        f"! SVF: run the memory BIST of {top} over JTAG and check its result at TDO.",
+        f"! Generated by autombist {tool}.",
+        "!",
+        "! Before playing it, on the board:",
+        f"!   {clocks} running, or faster" + (
+            f" (nothing gives {' and '.join(facts.assumed)} a period: assumed)" if facts.assumed else ""),
+        "!   rst_n and trst_n high" + "".join(f", {name} low" for name in low) + ", and nothing using the memories",
+        f"!   TCK at {1e3 / timing.tck_period_ns:g} MHz at most: set the cable's speed in the player",
+        "!",
+        "! The comment above a scan names what it checks. A bist_done that fails means a clock that is",
+        "! stopped, or slower than above. After a failed check the chip stays in test mode until this",
+        "! file is played again or the chip is reset.",
+        "",
+        "STATE RESET;",
+        "ENDIR IDLE;",
+        "ENDDR IDLE;",
+        "STATE IDLE;",
+    ]
+
+    def load(width: int, opcode: int) -> str:
+        return _svf_scan("SIR", width, opcode, tdo=0b01, mask=0b11)
+
+    if facts.idcode is not None:
+        lines += ["", load(DEFAULT_IR_WIDTH, OPCODE_IDCODE), f"! IDCODE = 0x{facts.idcode:08X}",
+                  _svf_scan("SDR", 32, 0, tdo=facts.idcode, mask=0xFFFFFFFF)]
+    for part in parts:
+        lines += ["", f"! {part.title}"]
+        loaded, wait_ns, scans = "", 0.0, 0
+        for op in [*part.ops, None]:
+            if isinstance(op, PulsePin):  # the clocks run at the same time: the longest one counts
+                wait_ns = max(wait_ns, op.count * periods[op.port])
+                continue
+            if wait_ns:
+                seconds = max(wait_ns * 1e-9 * SVF_WAIT_FACTOR, SVF_MIN_WAIT_S)
+                lines += [loaded, f"RUNTEST IDLE {seconds:.6E} SEC;"]
+                wait_ns = 0.0
+            if isinstance(op, ShiftIR):
+                loaded = load(op.bits, op.tdi)
+                lines.append(loaded)
+            elif isinstance(op, ShiftDR) and op.tdo is None:
+                lines.append(_svf_scan("SDR", op.bits, op.tdi))
+            elif isinstance(op, ShiftDR):
+                care = (1 << op.bits) - 1 if op.mask is None else op.mask
+                reads = part.checks[scans] if part.checks is not None else [scans + 1] * op.bits
+                scans += 1
+                for read in sorted(set(reads) - {0}):
+                    mask = care & sum(1 << i for i, number in enumerate(reads) if number == read)
+                    lines += [f"! {part.labels[read - 1]}", _svf_scan("SDR", op.bits, op.tdi, tdo=op.tdo, mask=mask)]
+            elif not (op is None or isinstance(op, GotoState)
+                      and op.state in (TapState.SHIFT_IR, TapState.SHIFT_DR, TapState.RUN_TEST_IDLE)):
+                raise TestbenchError(f"can't write {op!r} as SVF")
+    return "\n".join(lines) + "\n"
+
+
 @dataclass(frozen=True)
 class JtagBistFiles:
     pdl: Path | None  # None for plain JTAG
@@ -585,6 +762,7 @@ class JtagBistFiles:
     testbench: Path
     run_script: Path
     stil: Path | None = None
+    svf: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -636,10 +814,12 @@ def render_jtag_bist(
     tdr: Any = None,
     register_of: dict[str, str] | None = None,
     clocks: tuple[tuple[str, float], ...] | None = None,
+    svf: SvfFacts | None = None,
 ) -> RenderedJtagBist:
     """Render ``<top>_run_mbist.pdl``, ``<top>_run_mbist.vec``,
     ``tb_<top>_jtag.sv`` and ``run_tb_jtag.sh`` for ``out`` (the directory
-    holding ``wrapped_file``), and with ``stil`` also ``<top>_run_mbist.stil``,
+    holding ``wrapped_file``), and with ``stil`` also ``<top>_run_mbist.stil``
+    (with ``svf`` too, ``<top>_run_mbist.svf``, at ``stil``'s periods),
     writing nothing, so a failure here leaves no partial set on disk.
     ``access`` is the instruction the TAP was inserted with to select the network.
 
@@ -687,7 +867,13 @@ def render_jtag_bist(
         texts[stil_path] = render_stil(top, ops, ports, stil, None if tdr is not None else access,
                                        idle_high=idle_high, tool=tool, plain_jtag=tdr is not None)
 
-    labels = [f"{s.instrument} = {s.value}" for s in steps if s.kind == "read"]
+    labels = _read_labels(steps)
+    svf_path = None
+    if stil is not None and svf is not None:
+        svf_path = out / f"{top}_run_mbist.svf"
+        parts = _svf_parts(steps, tuple(c for c, _ in stil.functional), graph=graph, root=root, access=access,
+                           tdr=tdr, register_of=register_of or {})
+        texts[svf_path] = render_svf(top, parts, ports, stil, svf, tool=tool)
     tb_file = f"tb_{top}_jtag.sv"
     tb = out / tb_file
     instruction = ("one instruction per data register: "
@@ -704,7 +890,7 @@ def render_jtag_bist(
             sources=[wrapped_file], timeout_define=False, model_required=True, default_model=None,
             data_files=(vec.name,),
         )
-        return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path), texts)
+        return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path, svf_path), texts)
     # Wrapped from the memory's blackbox stub (add_jtag's default), the
     # netlist has no memory module and needs the model; wrapped from sources
     # that included the model, it already has it. With no config to name the
@@ -735,4 +921,4 @@ def render_jtag_bist(
         default_model=default_model,
         data_files=(vec.name,),
     )
-    return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path), texts)
+    return RenderedJtagBist(JtagBistFiles(pdl, vec, tb, run_sh, stil_path, svf_path), texts)

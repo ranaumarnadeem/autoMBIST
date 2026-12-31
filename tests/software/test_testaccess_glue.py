@@ -512,9 +512,9 @@ def faked_insert(fake_warptap, monkeypatch):
     monkeypatch.setattr(testaccess, "build_instrument_specs", specs)
     monkeypatch.setattr(testaccess, "describe_test_access_tap", describe)
     monkeypatch.setattr(jtag_flow, "_render", lambda inserted, out, runs, tool: out)
-    monkeypatch.setattr(jtag_bist, "write_jtag_bist", lambda out: SimpleNamespace(
+    monkeypatch.setattr(jtag_bist, "write_jtag_bist", lambda out: jtag_bist.JtagBistFiles(
         pdl=out / "top_run_mbist.pdl", vectors=out / "top_run_mbist.vec", stil=out / "top_run_mbist.stil",
-        testbench=out / "tb_top_jtag.sv", run_script=out / "run_tb_jtag.sh"))
+        svf=out / "top_run_mbist.svf", testbench=out / "tb_top_jtag.sv", run_script=out / "run_tb_jtag.sh"))
     return seen
 
 
@@ -557,6 +557,7 @@ def test_add_jtag_writes_the_netlist_icl_and_bsdl_and_reports_the_placeholder(sp
     assert (out / "top_test_access.bsd").read_text().startswith(f"BSDL top {DEFAULT_TCK_MAX_FREQ_HZ}")
     # the placeholder IDCODE is stated, not silent
     assert "0x1A5A5003 (warptap placeholder" in result.output
+    assert f"SVF:         {out / 'top_run_mbist.svf'}" in result.output
     assert faked_insert.describe["tck_max_freq_hz"] == DEFAULT_TCK_MAX_FREQ_HZ
     assert faked_insert.describe["idcode_value"] is None and "idcode_value" not in faked_insert.wrap
 
