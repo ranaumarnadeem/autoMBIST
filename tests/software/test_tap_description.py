@@ -93,7 +93,12 @@ def test_the_access_link_names_the_instruction_the_bsdl_declares(choice: str, in
     assert _opcode(described.bsdl, instruction) == opcode
     assert f"INSTRUCTION_LENGTH of x_ctrl : entity is {DEFAULT_IR_WIDTH};" in described.bsdl
     # with its own instruction, a board-level EXTEST/SAMPLE/PRELOAD is given BYPASS
-    assert ('"BYPASS (EXTEST, SAMPLE, PRELOAD)"' in described.bsdl) is (instruction == "IJTAG_ACCESS")
+    assert ('"BYPASS (EXTEST, SAMPLE, PRELOAD)' in described.bsdl) is (instruction == "IJTAG_ACCESS")
+    # and has the network for its register: one bit per top-level SIB after a reset
+    register = f'"IJTAG_NETWORK[{len(graph.chain)}] (IJTAG_ACCESS)"'
+    assert (register in described.bsdl) is (instruction == "IJTAG_ACCESS")
+    assert "IJTAG_NETWORK" not in describe_test_access_tap(
+        graph, root, access_instruction=choice, network_register=False).bsdl
     assert default == describe_test_access_tap(graph, root, access_instruction="ijtag-access")
 
 

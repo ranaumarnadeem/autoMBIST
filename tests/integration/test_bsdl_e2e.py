@@ -97,25 +97,34 @@ def _ir_loaded_by(vectors: str, ir_width: int) -> int:
     return sum(int(r[2]) << i for i, r in enumerate(rows[4:4 + ir_width]))
 
 
-def _idcode_vectors(expected: int) -> str:
-    """Run-Test/Idle -> Shift-DR (IDCODE is selected after reset), 32 shifts checked
-    against ``expected``, then back to Run-Test/Idle."""
+def _scan_vectors(*scans: tuple[str, list[tuple[int, int | None]]]) -> str:
+    """The testbench's vectors for ``scans``, each ``("ir" or "dr", bits)``: a bit is what
+    goes into TDI and what TDO must show, None for any. Each scan starts and ends in
+    Run-Test/Idle."""
     from warptap.tap_fsm import TapState, next_state
-    from warptap.tap_ir import bits_from_int
     from warptap.tap_ir_play import navigation_tms, shift_tms
 
     lines: list[str] = []
     state = TapState.RUN_TEST_IDLE
-    for tms in navigation_tms(state, TapState.SHIFT_DR):
-        lines.append(f"0 {tms} 0 0 0")
-        state = next_state(state, tms)
-    bits = bits_from_int(expected, 32)
-    for i, tms in enumerate(shift_tms(32)):
-        lines.append(f"0 {tms} 0 {bits[i]} 1")
-        state = next_state(state, tms)
-    for tms in navigation_tms(state, TapState.RUN_TEST_IDLE):
-        lines.append(f"0 {tms} 0 0 0")
+
+    def go(target) -> None:
+        nonlocal state
+        for tms in navigation_tms(state, target):
+            lines.append(f"0 {tms} 0 0 0")
+            state = next_state(state, tms)
+
+    for kind, bits in scans:
+        go(TapState.SHIFT_IR if kind == "ir" else TapState.SHIFT_DR)
+        for (tdi, tdo), tms in zip(bits, shift_tms(len(bits)), strict=True):
+            lines.append(f"0 {tms} {tdi} {tdo or 0} {int(tdo is not None)}")
+            state = next_state(state, tms)
+        go(TapState.RUN_TEST_IDLE)
     return "".join(line + "\n" for line in lines)
+
+
+def _idcode_vectors(expected: int) -> str:
+    """One DR scan (IDCODE is selected after reset) checked against ``expected``."""
+    return _scan_vectors(("dr", [(0, (expected >> i) & 1) for i in range(32)]))
 
 
 def _run_idcode_read(access: Path, expected: int) -> subprocess.CompletedProcess[str]:
@@ -159,7 +168,8 @@ def test_add_jtag_writes_a_bsdl_the_icl_the_pdl_and_chip_json_point_at(tmp_path:
     assert format(loaded, f"0{length}b") == _opcode(bsdl, "IJTAG_ACCESS") == tap["network_access_opcode"]
     assert tap["network_access_instruction"] == "IJTAG_ACCESS"
     assert network_access(chip["jtag"]["access_instruction"]).opcode == loaded
-    assert '"BYPASS (EXTEST, SAMPLE, PRELOAD)"' in bsdl
+    assert '"BYPASS (EXTEST, SAMPLE, PRELOAD),"' in bsdl and '"IJTAG_NETWORK[1] (IJTAG_ACCESS)"' in bsdl
+    assert chip["jtag"]["registers"] == "network"
     assert tap["bsdl_entity"] == top
     assert tap["tck_max_freq_hz"] == 10e6 and "1.000000e+07, BOTH" in bsdl
 
@@ -173,7 +183,8 @@ def test_behind_extest_the_bsdl_icl_vectors_and_chip_json_all_say_extest(tmp_pat
     icl = (access / f"{top}_test_access.icl").read_text(encoding="utf-8")
     pdl = (access / f"{top}_run_mbist.pdl").read_text(encoding="utf-8")
 
-    assert "EXTEST { ScanInterface {" in icl and "IJTAG_ACCESS" not in bsdl
+    assert "EXTEST { ScanInterface {" in icl and "IJTAG_ACCESS" not in bsdl and "IJTAG_NETWORK" not in bsdl
+    assert "registers" not in chip["jtag"]
     loaded = _ir_loaded_by((access / f"{top}_run_mbist.vec").read_text(encoding="utf-8"), 4)
     assert format(loaded, "04b") == _opcode(bsdl, "EXTEST") == chip["tap"]["network_access_opcode"] == "0000"
     assert chip["tap"]["network_access_instruction"] == "EXTEST"
@@ -304,11 +315,11 @@ def test_urjtag_reads_the_bsdl_as_chip_json_states_it(tmp_path: Path, extra) -> 
     for name, urjtag_name in (("EXTEST", "EXTEST"), ("SAMPLE", "SAMPLE/PRELOAD"), ("PRELOAD", "PRELOAD")):
         assert instructions[urjtag_name] == (_opcode(bsdl, name), selected), (name, dump)
 
-    # Known gap, not a pass condition to keep: the BSDL names no register for
-    # IJTAG_ACCESS (REGISTER_ACCESS lists only DEVICE_ID and BYPASS), so UrJTAG drops the
-    # instruction. Board tools reach the network through the ICL and PDL instead. When
-    # warptap declares the network's register, this assert fails and should be flipped.
+    # UrJTAG drops an instruction that has no register, so the network's own has one.
     if tap["network_access_instruction"] == "IJTAG_ACCESS":
+        assert instructions["IJTAG_ACCESS"] == (tap["network_access_opcode"], "IJTAG_NETWORK")
+        assert "register IJTAG_NETWORK 1\n" in dump, dump
+    else:
         assert "IJTAG_ACCESS" not in instructions
 
 

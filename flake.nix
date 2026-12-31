@@ -14,11 +14,10 @@
 
     # warptap, the dependency behind `autombist add_jtag` and `patterns` (JTAG/IJTAG
     # test-access insertion, ICL, BSDL, PDL, STIL). Only its source is wanted, not a
-    # flake output: pinned to a release tag (0.0.9; plain JTAG and `idcode: off` need
-    # it, IJTAG needs 0.0.7 or later), and flake.lock fixes the exact commit, so the
-    # devShell (and so CI) runs the add_jtag, BSDL and IDCODE code instead of skipping
-    # it. Move it by changing the tag here and `warptapPkg`'s version, then
-    # `nix flake update warptap`.
+    # flake output: pinned to a release tag (0.0.9, the oldest that add_jtag takes), and
+    # flake.lock fixes the exact commit, so the devShell (and so CI) runs the add_jtag,
+    # BSDL and IDCODE code instead of skipping it. Move it by changing the tag here and
+    # `warptapPkg`'s version, then `nix flake update warptap`.
     warptap = {
       url = "github:ranaumarnadeem/warptap/v0.0.9";
       flake = false;

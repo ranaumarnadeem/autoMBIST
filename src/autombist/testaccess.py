@@ -474,7 +474,8 @@ def insert_test_access_network(
                    access=access, yosys_command=yosys_command, has_idcode=has_idcode)
 
 
-#: The oldest warptap with plain JTAG data registers and an optional IDCODE.
+#: The oldest warptap with plain JTAG data registers, an optional IDCODE, and a register
+#: for IJTAG_ACCESS in the BSDL: a new chip needs one of them unless it uses EXTEST.
 MIN_WARPTAP_PLAIN_JTAG = (0, 0, 9)
 _NO_PLAIN_JTAG_SUPPORT = (
     "the installed warptap has no plain JTAG data registers or optional IDCODE (access: jtag, "
@@ -631,6 +632,10 @@ _NO_HARDENING_SUPPORT = (
     "status reads, the chip-reset clear on the control writes, the IJTAG_ACCESS "
     f"instruction) -- it needs warptap {_MIN_WARPTAP_TEXT} or later, like the one the Nix dev shell pins"
 )
+_NO_NETWORK_REGISTER_SUPPORT = (
+    "the installed warptap's BSDL cannot name the register IJTAG_ACCESS selects -- it needs "
+    "warptap 0.0.9 or later, like the one the Nix dev shell pins"
+)
 
 
 def _missing_feature(exc: TypeError, asked: Mapping[str, Any]) -> TestAccessUnavailable | None:
@@ -644,6 +649,8 @@ def _missing_feature(exc: TypeError, asked: Mapping[str, Any]) -> TestAccessUnav
         return TestAccessUnavailable(_NO_PLAIN_JTAG_SUPPORT)
     if lacking == ["idcode_value"]:
         return TestAccessUnavailable(_NO_IDCODE_SUPPORT)
+    if lacking == ["network"]:
+        return TestAccessUnavailable(_NO_NETWORK_REGISTER_SUPPORT)
     return TestAccessUnavailable(_NO_HARDENING_SUPPORT)
 
 
@@ -697,12 +704,15 @@ def describe_test_access_tap(
     access_instruction: str = DEFAULT_ACCESS_INSTRUCTION,
     has_idcode: bool = True,
     clocks: Sequence[str] = (SYSTEM_CLOCK,),
+    network_register: bool = True,
 ) -> TapDescription:
     """Render the ICL (with its AccessLink) and BSDL for the network ``wrap_test_access``
     inserted. Pass the same ``idcode_value`` and ``access_instruction`` given to
     ``wrap_test_access``: the BSDL states what the hardware was built with, and with
     IJTAG_ACCESS it declares that instruction and gives EXTEST, SAMPLE and PRELOAD the
-    BYPASS register, while the AccessLink names IJTAG_ACCESS. ``clocks`` are the clocks
+    BYPASS register, while the AccessLink names IJTAG_ACCESS. The BSDL also gives
+    IJTAG_ACCESS a register, IJTAG_NETWORK, with the network's length after a reset;
+    ``network_register=False`` leaves it out, as before 0.9.5. ``clocks`` are the clocks
     the run_mbist PDL's run loops count, each a ClockPort of the ICL's top. Raises ValueError for an
     unusable frequency, IDCODE or entity name, and TestAccessUnavailable for a warptap
     without BSDL support."""
@@ -728,6 +738,8 @@ def describe_test_access_tap(
         extra["has_idcode"] = False
     # Both stated either way: warptap's defaults are the dedicated instruction.
     extra["ijtag_access_opcode"] = access.opcode if access.dedicated else None
+    if access.dedicated and network_register:
+        extra["network"] = graph
     icl_extra: dict[str, Any] = {"ijtag_access": access.dedicated}
     failure: Exception | None = None
     for entity in bsdl_entity_candidates(root.name):

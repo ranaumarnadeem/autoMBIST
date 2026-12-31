@@ -1764,7 +1764,7 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
     which_row("magic", "macro-signoff")
     which_row("netgen", "macro-signoff")
 
-    from .testaccess import MIN_WARPTAP, MIN_WARPTAP_PLAIN_JTAG, warptap_version_problem
+    from .testaccess import MIN_WARPTAP_PLAIN_JTAG, warptap_version_problem
 
     try:
         import warptap
@@ -1772,11 +1772,11 @@ def _doctor_checks() -> list[tuple[str, str, str, str]]:
         rows.append(("warptap (python)", "MISSING", "add_jtag, patterns", "not importable -- in the Nix shell or package"))
     else:
         too_old = warptap_version_problem(MIN_WARPTAP_PLAIN_JTAG) is not None
-        plain, ijtag = (".".join(map(str, v)) for v in (MIN_WARPTAP_PLAIN_JTAG, MIN_WARPTAP))
+        needed = ".".join(map(str, MIN_WARPTAP_PLAIN_JTAG))
         rows.append((
             "warptap (python)", "WARN" if too_old else "OK", "add_jtag, patterns",
             f"{warptap.__version__}"
-            + (f" -- add_jtag needs {plain} or later ({ijtag} for access: ijtag)" if too_old else ""),
+            + (f" -- add_jtag needs {needed} or later" if too_old else ""),
         ))
 
     tcl_ok = _tcl_available()

@@ -23,6 +23,14 @@ An entry that needs a change on your side says so at its top, whatever its numbe
   measurement 8 trials took 21 s with 4 workers and 70 s with one.
   `AUTOMBIST_SWEEP_WORKERS` sets the number, as for `yield-sim`; the default is the CPU
   count, at most 8. (#84)
+- `add_jtag` needs warptap 0.0.9 or later with `access: ijtag` too, for the fix below. The
+  Nix package has it.
+
+### Fixed
+
+- With `access: ijtag`, the BSDL names the register that `IJTAG_ACCESS` selects,
+  `IJTAG_NETWORK`, with its length after a reset. Without it UrJTAG dropped the
+  instruction. The netlist is the same, and `patterns` still works on a chip made before.
 
 ## [0.9.4] - 2026-12-29
 

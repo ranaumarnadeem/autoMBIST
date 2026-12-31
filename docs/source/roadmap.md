@@ -17,8 +17,6 @@ changes of each release are in
 
 ### Test access
 
-- A BSDL register entry for `IJTAG_ACCESS`. warptap 0.0.9 can write it; `add_jtag`
-  does not ask for it yet.
 - Boundary-scan register insertion.
 - The STIL run on a tester ([issue 87](https://github.com/ranaumarnadeem/autoMBIST/issues/87)).
 - `grade-controller` on the netlist with JTAG inserted.
