@@ -8,7 +8,11 @@ From 0.9.0 on, fixes, small features and lifted limits raise the last number
 (0.9.1, 0.9.2, and 0.9.10 after 0.9.9). The middle number changes only for a very big feature.
 An entry that needs a change on your side says so at its top, whatever its number.
 
-## [Unreleased]
+## [0.9.5] - 2026-12-31
+
+**Upgrading:** outside the Nix package, `add_jtag` with `access: ijtag` now needs warptap
+0.0.9 or later. A chip made with 0.9.5 and `access: ijtag` needs 0.9.5 or later for
+`patterns`; chips made before still work.
 
 ### Added
 
