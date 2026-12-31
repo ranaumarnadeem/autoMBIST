@@ -40,7 +40,9 @@ CHIP_SCHEMA = 1
 _JTAG_KEYS = ("build", "top", "sources", "access", "idcode", "tck_max_freq_mhz", "clk_period_ns",
               "access_instruction", "network")
 ACCESS_MODES = ("ijtag", "jtag")
-SPLIT = "split"          # chip.json's jtag.registers: control and data in registers of their own
+# chip.json's jtag.registers; a chip from before its layout has no such key.
+SPLIT = "split"          # plain JTAG, from 0.9.4: control and data in registers of their own
+NETWORK = "network"      # IJTAG_ACCESS, from 0.9.5: the BSDL names the network's register
 MAX_REGISTERS = 12       # plain JTAG: the opcodes warptap's 4-bit instruction register has free
 CONTROL_REGISTER = "mbist_control"  # every branch's controls, when there are too many registers
 _TEST_KEYS = ("test", "schedule", "background", "pause_cycles")
@@ -63,7 +65,7 @@ class JtagSettings:
     clk_period_ns: float | None = None
     access_instruction: str = "ijtag-access"
     access: str = "ijtag"               # jtag.yml access: ijtag (SIB network) or jtag (an instruction per register)
-    split: bool = False                 # plain JTAG: split_registers; False rebuilds a chip from before 0.9.4
+    registers: str | None = None        # SPLIT or NETWORK; None rebuilds a chip from before them, or is EXTEST
     has_idcode: bool = True             # jtag.yml idcode: off leaves the IDCODE register out
     design_top: str | None = None       # jtag.yml top: insert into this module instead
     design_sources: list[Path] = field(default_factory=list)  # jtag.yml sources: its files
@@ -100,8 +102,8 @@ class JtagSettings:
             "access_instruction": self.access_instruction if self.access == "ijtag" else None,
             "network": [{"branch": b, "controllers": c} for b, c in self.branches],
         }
-        if self.split:
-            record["registers"] = SPLIT
+        if self.registers:
+            record["registers"] = self.registers
         return record
 
 
@@ -141,8 +143,8 @@ def _load_build(path: Path) -> dict[str, Any]:
 
 def settings_from_data(data: Any, base: Path, where: str, *, recorded: bool = False) -> JtagSettings:
     """jtag.yml's contents, or chip.json's ``jtag`` (``recorded``), checked against the build.
-    A new chip with plain JTAG gets :func:`split_registers`. A recorded one gets what its
-    record says: before 0.9.4 there was one register per branch, and no ``registers`` key."""
+    A new chip gets the newest layout: :func:`split_registers` with plain JTAG, a register for
+    the network in the BSDL with IJTAG_ACCESS. A recorded one gets what its ``registers`` says."""
     from autombist.testaccess import ACCESS_INSTRUCTIONS
 
     data = _mapping(data, where)
@@ -190,11 +192,12 @@ def settings_from_data(data: Any, base: Path, where: str, *, recorded: bool = Fa
     access = str(data.get("access_instruction") or "ijtag-access")
     if access not in ACCESS_INSTRUCTIONS:
         raise JtagFlowError(f"{where}: access_instruction must be one of {', '.join(ACCESS_INSTRUCTIONS)}")
-    registers = data.get("registers")
-    if registers not in (None, SPLIT):
+    newest = SPLIT if mode == "jtag" else NETWORK if access == "ijtag-access" else None
+    registers = data.get("registers") if recorded else newest
+    if registers not in (None, newest):
         raise JtagFlowError(f"{where}: registers: {registers!r} is not a layout this autombist knows; a later one wrote it")
     settings = JtagSettings(build_path=build_path, build=build, branches=branches, access_instruction=access,
-                            access=mode, split=mode == "jtag" and (registers == SPLIT or not recorded))
+                            access=mode, registers=registers)
     if data.get("idcode") is False:  # idcode: off (YAML reads off/false as False)
         settings.has_idcode = False
         data = {k: v for k, v in data.items() if k != "idcode"}
@@ -348,7 +351,7 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
         branches.append((branch, ports))
         split.append((branch, controls, data))
     if settings.access == "jtag":
-        registers = split_registers(split) if settings.split else branches
+        registers = split_registers(split) if settings.registers == SPLIT else branches
         inserted = _insert_plain_jtag(settings, sources, registers, tck_hz)
         inserted.registers = [(name, list(dict.fromkeys(owner[p.name] for p in held))) for name, held in registers]
         return inserted
@@ -359,7 +362,8 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     description = describe_test_access_tap(graph, root, tck_max_freq_hz=tck_hz, idcode_value=settings.idcode,
                                            access_instruction=settings.access_instruction,
                                            has_idcode=settings.has_idcode,
-                                           clocks=tuple(settings.clocks or ("clk",)))
+                                           clocks=tuple(settings.clocks or ("clk",)),
+                                           network_register=settings.registers == NETWORK)
     tap = tap_facts(idcode_value=settings.idcode, description=description,
                     access_instruction=settings.access_instruction, has_idcode=settings.has_idcode)
     tap["access"] = "ijtag"

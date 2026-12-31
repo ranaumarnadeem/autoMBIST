@@ -51,7 +51,7 @@ def fake_warptap(monkeypatch):
         calls.to_bsdl.append((entity, tck_max_freq_hz, extra))
         if entity in {"a__b", "select"}:  # not valid BSDL entity names
             raise FakeBsdlEmitError(f"{entity!r} is not a valid entity name")
-        return f"BSDL {entity} {tck_max_freq_hz} {extra}"
+        return f"BSDL {entity} {tck_max_freq_hz} {sorted(extra)}"
 
     def to_icl(graph, root, *, include_access_link, bsdl_entity_name, **extra):
         calls.to_icl.append((root.name, include_access_link, bsdl_entity_name, extra))
@@ -87,19 +87,21 @@ def _root(name: str = "x_ctrl") -> SimpleNamespace:
 # --- describe_test_access_tap --------------------------------------------------
 
 def test_describe_renders_the_icl_and_bsdl_under_one_entity(fake_warptap) -> None:
-    described = describe_test_access_tap(object(), _root("x_ctrl"))
+    graph = object()
+    described = describe_test_access_tap(graph, _root("x_ctrl"))
 
     assert described == TapDescription(
         # the PDL's run loop clocks clk, so the top module declares it
         icl=("// link=True entity=x_ctrl\n"
              "Module x_ctrl {\n    ClockPort clk;\n    TCKPort tck;\n    TRSTPort trst_n;\n}\n"),
-        bsdl=f"BSDL x_ctrl {DEFAULT_TCK_MAX_FREQ_HZ} {{'ijtag_access_opcode': 12}}",
+        bsdl=f"BSDL x_ctrl {DEFAULT_TCK_MAX_FREQ_HZ} ['ijtag_access_opcode', 'network']",
         entity="x_ctrl",
         tck_max_freq_hz=DEFAULT_TCK_MAX_FREQ_HZ,
     )
-    # the BSDL declares IJTAG_ACCESS and the ICL's AccessLink names it; no idcode keyword at
-    # all when none was asked for
-    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {"ijtag_access_opcode": 0b1100})]
+    # the BSDL declares IJTAG_ACCESS, with the network for its register's length, and the
+    # ICL's AccessLink names it; no idcode keyword at all when none was asked for
+    assert fake_warptap.to_bsdl == [
+        ("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {"ijtag_access_opcode": 0b1100, "network": graph})]
     assert fake_warptap.to_icl == [("x_ctrl", True, "x_ctrl", {"ijtag_access": True})]
 
 
@@ -127,6 +129,12 @@ def test_declaring_the_clock_refuses_an_icl_it_cannot_place_it_in() -> None:
         "Module x_ctrl {\n    ClockPort clk;\n}\n")
 
 
+def test_describe_leaves_the_networks_register_out_when_told_to(fake_warptap) -> None:
+    describe_test_access_tap(object(), _root("x_ctrl"), network_register=False)
+
+    assert fake_warptap.to_bsdl == [("x_ctrl", DEFAULT_TCK_MAX_FREQ_HZ, {"ijtag_access_opcode": 0b1100})]
+
+
 def test_describe_behind_extest_says_so_to_warptap(fake_warptap) -> None:
     describe_test_access_tap(object(), _root("x_ctrl"), access_instruction="extest")
 
@@ -136,10 +144,12 @@ def test_describe_behind_extest_says_so_to_warptap(fake_warptap) -> None:
 
 
 def test_describe_passes_the_tck_limit_and_idcode_through(fake_warptap) -> None:
-    described = describe_test_access_tap(object(), _root(), tck_max_freq_hz=25, idcode_value=CUSTOM)
+    graph = object()
+    described = describe_test_access_tap(graph, _root(), tck_max_freq_hz=25, idcode_value=CUSTOM)
 
     assert described.tck_max_freq_hz == 25.0 and isinstance(described.tck_max_freq_hz, float)
-    assert fake_warptap.to_bsdl == [("x_ctrl", 25.0, {"idcode_value": CUSTOM, "ijtag_access_opcode": 0b1100})]
+    assert fake_warptap.to_bsdl == [
+        ("x_ctrl", 25.0, {"idcode_value": CUSTOM, "ijtag_access_opcode": 0b1100, "network": graph})]
 
 
 @pytest.mark.parametrize(("top", "entity", "tried"), [
@@ -202,6 +212,16 @@ def test_describe_maps_a_typeerror_to_the_missing_feature(fake_warptap, monkeypa
     monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", lambda entity, **kwargs: "BSDL")
     with pytest.raises(TestAccessUnavailable, match="BSDL|0.0.7"):
         describe_test_access_tap(object(), _root(), access_instruction="extest")
+
+
+def test_describe_names_the_version_that_can_give_ijtag_access_a_register(fake_warptap, monkeypatch) -> None:
+    def to_bsdl_0_0_7(entity, *, tck_max_freq_hz, ijtag_access_opcode):  # no network keyword
+        return "BSDL"
+
+    monkeypatch.setattr(sys.modules["warptap.bsdl_emit"], "to_bsdl", to_bsdl_0_0_7)
+    with pytest.raises(TestAccessUnavailable, match="register IJTAG_ACCESS selects.*0.0.9"):
+        describe_test_access_tap(object(), _root())
+    assert describe_test_access_tap(object(), _root(), network_register=False).bsdl == "BSDL"
 
 
 def test_describe_maps_an_icl_without_ijtag_access_to_the_version_it_needs(fake_warptap, monkeypatch) -> None:

@@ -580,7 +580,7 @@ autombist macro-signoff sky130_sram_32b256w --show-command
 
 List the external tools autoMBIST uses and whether each is found: make,
 iverilog, cocotb, verilator, yosys, nix, bash, magic, netgen, tkinter/Tcl,
-warptap (with its version; WARN below 0.0.7) and `FAULTFLOW_HOME`. Each row
+warptap (with its version; WARN below 0.0.9) and `FAULTFLOW_HOME`. Each row
 names the commands the tool is needed for. Takes no options and always exits 0.
 
 ```bash

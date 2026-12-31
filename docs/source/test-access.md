@@ -19,8 +19,7 @@ and what each output holds.
 
 ## Requirements
 
-- warptap 0.0.9 or later. For `access: ijtag` with an IDCODE register, 0.0.7 is
-  enough. The Nix package (`nix run`) and the dev shell build the
+- warptap 0.0.9 or later. The Nix package (`nix run`) and the dev shell build the
   release `flake.lock` pins (0.0.9). An older warptap is refused with the version it
   needs; `autombist doctor` prints the installed one.
 - Yosys and Icarus Verilog on `PATH`; warptap runs both. The Nix package and dev
@@ -347,6 +346,15 @@ the IDCODE, and maps EXTEST, SAMPLE and PRELOAD to BYPASS, so that a
 retargeting tool can find the instruction to load in the files themselves (not
 yet checked against a commercial tool; see [Limits](#limits)).
 
+The BSDL also names the register `IJTAG_ACCESS` selects, `IJTAG_NETWORK`, because a
+board tool may drop an instruction that has none, as UrJTAG does. A BSDL register has
+one length, and the network grows when a SIB opens. The file gives the length after a
+reset, all SIBs closed: one bit per branch. What a scan shifts in can open a SIB, so
+use the ICL and PDL, the vectors or the STIL to reach the controllers.
+
+A chip made before 0.9.5 has a BSDL without this register. `patterns` still accepts it
+and compares it with the file it was made with.
+
 ### The `run_mbist` procedure
 
 With either access a run takes the same steps, which `access: ijtag` also writes as
@@ -475,6 +483,8 @@ tools:
   instruction length, opcodes, IDCODE and registers as autoMBIST states them,
   and refuses a damaged copy. The dev shell has UrJTAG on Linux only, so these
   tests skip on macOS.
+- The inserted RTL has the length the BSDL gives `IJTAG_NETWORK`: after a reset, what
+  goes into TDI comes out of TDO that many bits later.
 - The STIL is replayed against the inserted RTL in Icarus by a reader
   independent of warptap: it passes on a good memory, a two-port memory,
   `read_latency: 0`, a self-repair network and a shared controller. Its
@@ -493,11 +503,10 @@ tools:
 
 - The BSDL describes the TAP only. It has no `BOUNDARY_LENGTH` or
   `BOUNDARY_REGISTER`, and a boundary-scan tool that requires one rejects it.
-- UrJTAG drops `IJTAG_ACCESS` when it reads the BSDL, because the file names no
-  register for it (the network's length depends on its SIBs). Board tools reach
-  the network through the ICL and PDL. With `access_instruction: extest`, UrJTAG
-  maps EXTEST, SAMPLE and PRELOAD to a boundary register the file does not
-  declare.
+- The BSDL gives the IJTAG network's length after a reset only. It can't describe the
+  network with SIBs open; the ICL does.
+- With `access_instruction: extest`, UrJTAG maps EXTEST, SAMPLE and PRELOAD to a
+  boundary register the file does not declare.
 - The ICL `AccessLink` has not been checked against a retargeting tool: no tool
   available elaborates one.
 - The STIL has not been run on a tester. The replay simulates what a tester

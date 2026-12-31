@@ -1,6 +1,6 @@
 """Plain JTAG's data registers in hardware: controls and data in registers of their own,
-one control register for a chip with many controllers, and chips recorded before 0.9.4,
-which had one register per branch.
+and one control register for a chip with many controllers. Then the register the BSDL gives
+an IJTAG network, and chips recorded before either layout.
 
 One netlist is simulated twice: with good memories, then with one bad one. The memory of
 the controller under suspicion is a module of its own, so only that one goes bad, and the
@@ -15,7 +15,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from test_bsdl_e2e import _urjtag, needs_urjtag
+from test_bsdl_e2e import _scan_vectors, _urjtag, needs_urjtag
 from test_spec_clocks_e2e import HW, TOP, _add_jtag, _generate, _replay, _run, needs_jtag
 
 import autombist.jtag_flow as jtag_flow
@@ -24,6 +24,7 @@ from autombist.cli import app
 pytestmark = needs_jtag
 runner = CliRunner()
 PLAIN = "build: build.json\naccess: jtag\n"
+IJTAG = "build: build.json\naccess: ijtag\n"
 
 
 def _suspect(tmp_path: Path) -> dict[str, Path]:
@@ -37,7 +38,7 @@ def _suspect(tmp_path: Path) -> dict[str, Path]:
 
 
 def _chip(tmp_path: Path, count: int, programmable: set[int], suspect: int,
-          smaller: set[int] = frozenset()) -> tuple[Path, dict[str, list[Path]]]:
+          smaller: set[int] = frozenset(), access: str = PLAIN) -> tuple[Path, dict[str, list[Path]]]:
     """``count`` controllers, one memory each; add_jtag's build, and the good and bad models.
     The ``programmable`` ones hold March SS, and the ``smaller`` ones only their own test."""
     models = _suspect(tmp_path)
@@ -50,7 +51,7 @@ def _chip(tmp_path: Path, count: int, programmable: set[int], suspect: int,
             controllers[f"m{i}"]["programmable"] = {"fits": ["march-ss"], "pause_bits": 4}
         elif i in smaller:
             controllers[f"m{i}"]["programmable"] = {"fits": ["march-c"], "pause_bits": 1}
-    out, _ = _generate(tmp_path, {"name": TOP, "memories": memories, "controllers": controllers}, PLAIN)
+    out, _ = _generate(tmp_path, {"name": TOP, "memories": memories, "controllers": controllers}, access)
     return out, {kind: [HW / "sram_1rw.v", model] for kind, model in models.items()}
 
 
@@ -109,16 +110,40 @@ def test_neighbours_share_a_data_register_past_eleven(tmp_path) -> None:
     _passes_and_blames(_patterns(out, tests), models, 11)
 
 
-# --- chips recorded before 0.9.4 -------------------------------------------------------
+# --- the register of an IJTAG network ---------------------------------------------------
 
 
-def test_a_chip_with_one_register_per_branch_still_gets_patterns(tmp_path, monkeypatch) -> None:
-    out, models = _chip(tmp_path, 2, {1}, 1)
+def test_the_network_is_as_long_as_the_bsdl_says_after_a_reset(tmp_path) -> None:
+    """With IJTAG_ACCESS loaded, what goes into TDI comes out as many bits later as the BSDL
+    gives IJTAG_NETWORK. The controls look for it one bit early and one bit late."""
+    out, models = _chip(tmp_path, 3, set(), 0, access=IJTAG)
+    jtag = _add_jtag(out)
+    bsdl = (jtag / f"{TOP}_test_access.bsd").read_text()
+    length = int(re.search(r'"IJTAG_NETWORK\[(\d+)\] \(IJTAG_ACCESS\)"', bsdl).group(1))
+    opcode = int(re.search(r'"IJTAG_ACCESS\s+\(([01]+)\)', bsdl).group(1), 2)
+    assert length == 3  # a SIB per branch
+
+    sent = [1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1]
+    for later, result in ((length, "PASS"), (length - 1, "FAIL"), (length + 1, "FAIL")):
+        (jtag / f"{TOP}_run_mbist.vec").write_text(_scan_vectors(
+            ("ir", [((opcode >> i) & 1, None) for i in range(4)]),
+            ("dr", [(bit, sent[i - later] if i > length else None) for i, bit in enumerate(sent)]),
+        ))
+        run = _run(jtag, models["good"])
+        assert (run.returncode == 0) is (result == "PASS"), run.stdout + run.stderr
+        assert f"MBIST RESULT: {result}" in run.stdout + run.stderr
+
+
+# --- chips recorded before their layout -------------------------------------------------
+
+
+def _add_jtag_before_the_layout(out: Path, monkeypatch) -> tuple[Path, dict]:
+    """add_jtag as it was before chip.json had ``registers``; chip.json and its contents."""
     load = jtag_flow.load_jtag_spec
 
     def before(path):
         settings = load(path)
-        settings.split = False
+        settings.registers = None
         return settings
 
     monkeypatch.setattr(jtag_flow, "load_jtag_spec", before)
@@ -126,7 +151,21 @@ def test_a_chip_with_one_register_per_branch_still_gets_patterns(tmp_path, monke
     monkeypatch.undo()
     chip = out / "jtag" / "chip.json"
     record = json.loads(chip.read_text())
-    assert "registers" not in record["jtag"] and _instructions(out) == ["M0", "M1"]
+    assert "registers" not in record["jtag"]
+    return chip, record
+
+
+def _patterns_refused(out: Path, chip: Path, record: dict, registers: str, message: str) -> None:
+    record["jtag"]["registers"] = registers
+    chip.write_text(json.dumps(record))
+    result = runner.invoke(app, ["patterns", str(out / "test.yml")])
+    assert result.exit_code == 1 and message in " ".join(result.output.split()), result.output
+
+
+def test_a_chip_with_one_register_per_branch_still_gets_patterns(tmp_path, monkeypatch) -> None:
+    out, models = _chip(tmp_path, 2, {1}, 1)
+    chip, record = _add_jtag_before_the_layout(out, monkeypatch)
+    assert _instructions(out) == ["M0", "M1"]
 
     patterns = _patterns(out, {"m1": {"test": "march-ss"}})
     netlist = (patterns / f"{TOP}_test_access.v").read_text()
@@ -134,11 +173,19 @@ def test_a_chip_with_one_register_per_branch_still_gets_patterns(tmp_path, monke
     _passes_and_blames(patterns, models, 1)
 
     # The controls: read as a new chip it is another netlist, and a layout from a later autombist is unknown.
-    for registers, message in (("split", "is not the recorded"), ("wide", "is not a layout this autombist knows")):
-        record["jtag"]["registers"] = registers
-        chip.write_text(json.dumps(record))
-        result = runner.invoke(app, ["patterns", str(out / "test.yml")])
-        assert result.exit_code == 1 and message in " ".join(result.output.split()), result.output
+    _patterns_refused(out, chip, record, "split", "is not the recorded")
+    _patterns_refused(out, chip, record, "wide", "is not a layout this autombist knows")
+
+
+def test_a_chip_whose_bsdl_names_no_network_register_still_gets_patterns(tmp_path, monkeypatch) -> None:
+    out, models = _chip(tmp_path, 2, set(), 1, access=IJTAG)
+    chip, record = _add_jtag_before_the_layout(out, monkeypatch)
+    assert "IJTAG_NETWORK" not in (out / "jtag" / f"{TOP}_test_access.bsd").read_text()
+
+    good = _run(_patterns(out, {"m1": {"schedule": 1}}), models["good"])
+    assert good.returncode == 0 and "MBIST RESULT: PASS" in good.stdout, good.stdout + good.stderr
+    _patterns_refused(out, chip, record, "network", "the bsdl rebuilt from")
+    _patterns_refused(out, chip, record, "split", "is not a layout this autombist knows")
 
 
 def test_the_new_layout_is_recorded_and_is_no_jtag_yml_key(tmp_path) -> None:

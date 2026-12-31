@@ -45,9 +45,9 @@ test-access = [
   # tcl_shell.py's tkinter dependency, so its absence never breaks the rest of the CLI.
   # Also needs a real Yosys and Icarus Verilog on PATH at runtime (warptap shells out
   # to both; this extra covers only the Python side).
-  # `access: jtag` and `idcode: off` need 0.0.9. The Nix devShell (so CI) pins the version
-  # in flake.lock, and an older warptap is refused with the version it needs.
-  "warptap>=0.0.7",
+  # The Nix devShell (so CI) pins the version in flake.lock, and an older warptap is
+  # refused with the version it needs.
+  "warptap>=0.0.9",
 ]
 
 [project.scripts]
