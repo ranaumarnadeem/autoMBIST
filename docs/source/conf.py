@@ -11,7 +11,7 @@ author = "Rana Umar Nadeem"
 try:
     from autombist import __version__ as release
 except ImportError:
-    release = "0.9.4"
+    release = "0.9.5"
 version = release
 
 extensions = [
