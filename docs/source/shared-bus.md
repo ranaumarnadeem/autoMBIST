@@ -46,7 +46,7 @@ The control ports are shared; the functional port is per memory.
 | Port | Meaning |
 |---|---|
 | `clk`, `rst_n`, `test_mode`, `bist_start`, `bist_done`, `bist_fail` | as on a dedicated wrapper, for all memories together |
-| `func_csb_<name>`, `func_addr_<name>`, `func_din_<name>`, `func_we_<name>`, `func_dout_<name>` | memory `<name>`'s functional port |
+| `func_csb_<name>`, `func_addr_<name>`, `func_din_<name>`, `func_we_<name>`, `func_dout_<name>`, and `func_wmask_<name>` with a [write mask](configuring.md#byte-writes) | memory `<name>`'s functional port |
 
 On the MBIST top these are `<name>_csb`, `<name>_addr` and so on, as for a
 memory with its own controller, and the control ports are

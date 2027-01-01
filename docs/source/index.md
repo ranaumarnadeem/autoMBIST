@@ -36,6 +36,7 @@ chip select. autoMBIST is Apache-2.0 licensed; the source is at
 |---|---|---|
 | Built-in tests (`test:`) | `march-c` (default), `march-raw`, `march-c-plus`, `march-ss`, `march-x`, `mats-plus`, `checkerboard`; `march-1r1w` and `march-2rw` for two ports | {doc}`configuring` |
 | Memory ports | One read/write port, one read and one write port, or two read/write ports | {doc}`multi-port-guide` |
+| Byte writes | The memory's write mask as a pin of the MBIST top | {doc}`configuring` |
 | Several memories | Any number of controllers in one MBIST top; one controller can test several memories of one type in turn | {doc}`shared-bus` |
 | Several clocks | Each controller on `clk` or on a clock of its own (`clocks:`) | {doc}`spec-flow` |
 | Shorts between the bits of a word | The whole test repeated with several data words (`data_backgrounds:`) | {doc}`configuring` |

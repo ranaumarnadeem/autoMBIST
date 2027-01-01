@@ -85,7 +85,8 @@ def test_every_golden_config_written_as_a_spec_gives_the_same_config(tmp_path, c
     wrapper's name, so generate's output for it doesn't change."""
     config = _CASES[case]["config"]
     memory = {key: config[key] for key in
-              ("ports", "addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry")
+              ("ports", "addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry",
+               "write_size", "wmask_active_low")
               if key in config}
     memory["module"] = config["memory_name"]
     names = [m["name"] for m in config.get("memories", [])] or ["m"]
@@ -121,9 +122,7 @@ def test_two_port_memories_get_named_ports_and_their_own_default_test(tmp_path):
     }
 
 
-def test_an_openram_macro_needs_its_write_mask_tied_and_uses_the_logical_size(tmp_path):
-    with pytest.raises(SpecError, match=r"wmask0 .* has no MBIST role.*tie: \{ wmask0: all-ones \}"):
-        _spec(tmp_path, {"memories": {"ram0": {"model": "openram.v"}}})
+def test_an_openram_macro_can_have_its_write_mask_tied_and_uses_the_logical_size(tmp_path):
     b = _builds(tmp_path, {"memories": {"ram0": {"model": "openram.v", "tie": {"wmask0": "all-ones"}}}})["mbist_ram0"]
     assert (b.config["addr_width"], b.config["data_width"]) == (8, 32)
     assert b.config["tie_pins"] == {"wmask0": "4'hF"}
@@ -203,7 +202,7 @@ def test_the_starter_spec_loads_and_marks_what_the_model_cant_say(tmp_path):
     text = starter_spec_text(entries, name="chip_mbist")
     (tmp_path / "mbist.yml").write_text(text)
     assert "we_active_low: true    # CHECK: the pin name we0 doesn't say" in text
-    assert "tie: { wmask0: all-ones }    # CHECK" in text
+    assert "# For whole words only, without that pin: tie: { wmask0: all-ones }" in text
     assert "rf_1r1w:\n    model: rf_1r1w.v    # rf_1r1w: r + w port(s), 16 words x 8 bits" in text
     builds = {b.name: b for b in controller_builds(load_spec(tmp_path / "mbist.yml", read=fake_read))}
     assert {n: b.algo for n, b in builds.items()} == {
@@ -214,7 +213,7 @@ def test_the_starter_spec_loads_and_marks_what_the_model_cant_say(tmp_path):
     openram_words = fake_read(Path("openram.v")).words
     assert builds["mbist_openram"].config["read_latency"] == (0 if openram_words else 1)
     assert builds["mbist_sram_we"].config["read_latency"] == (0 if fake_read(Path("sram_we.v")).words else 1)
-    assert text.count("read_latency: ") == 3 and text.count("# CHECK") >= 5
+    assert text.count("read_latency: ") == 3 and text.count("# CHECK") >= 4
 
 
 def test_memory_names_from_files_are_identifiers_and_unique():

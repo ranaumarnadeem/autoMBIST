@@ -27,9 +27,9 @@ An old one-controller config converts with `autombist convert config.yml`.
 ```yaml
 name: chip_mbist                     # the MBIST top's module name
 memories:
-  ram0: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
-  ram1: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
-  ram2: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+  ram0: { model: macros/sky130_sram_32b256w.v }
+  ram1: { model: macros/sky130_sram_32b256w.v }
+  ram2: { model: macros/sky130_sram_32b256w.v }
   fb0:  { model: macros/rf_2p.v }
 controllers:
   mbist1:
@@ -45,14 +45,15 @@ controllers:
 
 Each memory points to its Verilog model. autoMBIST reads the
 model with yosys and finds the pins by name: `clk0`, `csb0`, `web0`, `addr0`,
-`din0`, `dout0`, `spare_wen0`, and the same with `1` for a second port. An
+`din0`, `dout0`, `spare_wen0`, `wmask0`, and the same with `1` for a second port. An
 OpenRAM model's header gives the memory's size even when its pins are wider
 for spare rows. Anything written next to `model:` wins over the model:
 
 | Key | When you need it |
 |---|---|
 | `we_active_low` | The write enable's name doesn't say its polarity (`we0`; `web0` is active low) |
-| `tie` | A pin with no MBIST role, such as a write mask: `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF` |
+| `tie` | A pin with no MBIST role: `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`. Also a write mask, when your design never writes single bytes ([Byte writes](configuring.md#byte-writes)) |
+| `write_size`, `wmask_active_low` | A write mask whose pin you name yourself in `ports` ([Byte writes](configuring.md#byte-writes)) |
 | `module` | The model file holds several modules |
 | `ports` | The pins don't follow these names: give them as in {doc}`configuration` |
 | `addr_width`, `data_width` | Test fewer words or bits than the model has; the model is then resized through its parameters |

@@ -3,6 +3,12 @@
    or active-high per we_active_low, so decode it the same way (#48). #}
 {% set _we_on = "~" if we_active_low else "" %}
 {% set _we_off = "" if we_active_low else "~" %}
+{# The write mask of the memory inside: every write is a whole word here. #}
+{% macro _whole_words() %}
+{% for pin in write_mask.pins %}
+      , .{{ pin }}({{ "{" ~ write_mask.width ~ "{1'b" ~ ("0" if write_mask.active_low else "1") ~ "}}" }})
+{% endfor %}
+{% endmacro %}
 
 {% if normalized_ports|length == 1 %}
 {% set _rw = (normalized_ports.values() | list)[0] %}
@@ -173,6 +179,8 @@ module {{ memory_name }}_saboteur #(
         .{{ _rw.addr }}({{ _rw.addr }}),
         .{{ _rw.din }}(real_din),
         .{{ _rw.dout }}(real_dout)
+{% if write_mask %}
+{{ _whole_words() }}{% endif %}
     );
 {% endif %}
 
@@ -287,6 +295,8 @@ module {{ memory_name }}_saboteur #(
         .{{ _p1.addr }}({{ _p1.addr }}),
         .{{ _p1.din }}(real_din1),
         .{{ _p1.dout }}(real_dout1)
+{% if write_mask %}
+{{ _whole_words() }}{% endif %}
     );
 
     assign real_din0 = {{ _p0.din }};
@@ -690,6 +700,8 @@ module {{ memory_name }}_saboteur #(
         .{{ _wport.we }}({{ _wport.we }}),
         .{{ _wport.addr }}({{ _wport.addr }}),
         .{{ _wport.din }}(real_din)
+{% if write_mask %}
+{{ _whole_words() }}{% endif %}
     );
 {% endif %}
 

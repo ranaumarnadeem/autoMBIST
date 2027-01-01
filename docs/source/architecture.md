@@ -328,7 +328,7 @@ writes a starter project.
 
 - Insertion path: the wrapper instantiates your memory by the pin names in
   `ports:`, so an OpenRAM macro needs no
-  adapter. `tie:` drives extra pins such as the write mask.
+  adapter. The write mask is the `wmask` role; `tie:` drives other extra pins.
 - Algo engine: `fault_ram.sv` has its own pin names and a bit-level write mask.
   `engine/openram_shim.sv` and `engine/openram_shim_mp.sv` put an OpenRAM pin
   interface in front of it, expanding OpenRAM's per-byte write mask, so one

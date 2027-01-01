@@ -10,8 +10,8 @@ them, follow the guide links: {doc}`spec-flow`, {doc}`configuring`,
 ```yaml
 name: chip_mbist
 memories:
-  ram0: { model: macros/sky130_sram_32b256w.v, read_latency: 0, tie: { wmask0: all-ones } }
-  ram1: { model: macros/sky130_sram_32b256w.v, read_latency: 0, tie: { wmask0: all-ones } }
+  ram0: { model: macros/sky130_sram_32b256w.v, read_latency: 0 }
+  ram1: { model: macros/sky130_sram_32b256w.v, read_latency: 0 }
 controllers:
   mbist1:
     memories: [ram0, ram1]
@@ -59,7 +59,9 @@ Anything written next to `model:` wins over what the model says.
 | `we_active_low` | boolean | from the pin name (`web0` is active low) | `true` if the memory writes while `we` is low. Required when the pin name doesn't say (`we0`) | {doc}`configuring` |
 | `read_latency` | integer | `1` | at least 0; cycles from read issue to sampling `dout` | {doc}`configuring` |
 | `memory_has_fixed_geometry` | boolean | `true` with a model, unless `addr_width` or `data_width` is written over it; `false` without a model | `true`: instantiate the memory without a parameter block | {doc}`configuring` |
-| `tie` | mapping | none | pin name to `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`. Every model pin with no MBIST role (a write mask) must be tied; only such pins can be | {doc}`spec-flow` |
+| `tie` | mapping | none | pin name to `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`. Every model pin with no MBIST role must be tied; only such pins and a write mask can be | {doc}`spec-flow` |
+| `write_size` | integer | read from the model's `wmask` | data bits per bit of the write mask; must divide `data_width`. Required for a `wmask` without a model, refused without a `wmask` | [configuring](configuring.md#byte-writes) |
+| `wmask_active_low` | boolean | `false` | `true` if the memory writes where its mask is 0 | [configuring](configuring.md#byte-writes) |
 
 The model's pins are found by name, in upper or lower case, with `0` or `1` at the end
 for the port. A pin without a number belongs to every port.
@@ -74,6 +76,7 @@ for the port. A pin without a number belongs to every port.
 | write data | `din`, `di`, `d`, `wdata`, `data_in` |
 | read data | `dout`, `do`, `q`, `rdata`, `data_out` |
 | spare-column write enable | `spare_wen` |
+| write mask, 1 to write | `wmask` |
 
 Power pins are ignored. An active-high chip select (`cs`, `ce`, `me`, `en`) is refused:
 the wrapper drives an active-low one. An OpenRAM model's header gives the memory's logical size even when its
@@ -92,6 +95,7 @@ pins are wider for spare rows and columns.
 | `we` | string | required | write-enable pin, polarity from `we_active_low` |
 | `csb` | string | required | chip-select pin, active low |
 | `spare_wen` | string | none | spare-column write-enable pin; required with `num_spare_cols` above 0, tied to 0 otherwise |
+| `wmask` | string | none | write-mask pin, with `write_size`; refused with `num_spare_cols` above 0 |
 
 Every value is a non-empty string. An unknown role is refused with a
 suggestion.
@@ -107,11 +111,12 @@ ports:
 
 | `type` | Required roles | Optional roles |
 |---|---|---|
-| `rw` | `clk`, `addr`, `din`, `dout`, `we`, `csb` | `spare_wen` |
+| `rw` | `clk`, `addr`, `din`, `dout`, `we`, `csb` | `spare_wen`, `wmask` |
 | `r` | `clk`, `addr`, `dout`, `csb` | none |
-| `w` | `clk`, `addr`, `din`, `csb`, `we` | `spare_wen` |
+| `w` | `clk`, `addr`, `din`, `csb`, `we` | `spare_wen`, `wmask` |
 
-Keys other than `type` and the type's roles are ignored.
+Keys other than `type` and the type's roles are ignored, except a `wmask` on an `r` port,
+which is refused. Every writing port has a `wmask` or none does.
 
 ### Rules for both forms
 

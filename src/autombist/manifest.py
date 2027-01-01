@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .generator import _algo_port_suffixes, _normalize_algo, _normalize_ports
+from .generator import _algo_port_suffixes, _normalize_algo, _normalize_ports, write_mask
 
 # 1.1: test_access records the instruction that selects the network, the TAP's IDCODE, the
 # chip reset its control TDRs clear on, and each instrument capture_sync. Additive, so a 1.0
@@ -125,11 +125,13 @@ def _memory_connection_widths(config: dict[str, Any], flags: dict[str, bool]) ->
     return addr, data
 
 
-def tie_pin_widths(config: dict[str, Any]) -> dict[str, int]:
-    """``tie_pins``' memory pins and their widths, from each sized literal
-    (``4'hF`` is 4 bits): pins the wrapper ties, which every stand-in for the
-    memory must declare too."""
-    return {pin: int(str(lit).split("'", 1)[0]) for pin, lit in (config.get("tie_pins") or {}).items()}
+def extra_pin_widths(config: dict[str, Any]) -> dict[str, int]:
+    """The memory's other input pins and their widths, which every stand-in for the
+    memory must declare too: the ones the wrapper ties (``tie_pins``, the width from
+    each sized literal, ``4'hF`` is 4 bits) and the write mask."""
+    pins = {pin: int(str(lit).split("'", 1)[0]) for pin, lit in (config.get("tie_pins") or {}).items()}
+    mask = write_mask(config)
+    return {**pins, **({pin: mask["width"] for pin in mask["pins"]} if mask else {})}
 
 
 def render_memory_stub(config: dict[str, Any]) -> str:
@@ -162,7 +164,7 @@ def render_memory_stub(config: dict[str, Any]) -> str:
             add(pdata["spare_wen"], f"input  wire [{spare_w - 1}:0] {pdata['spare_wen']}")
         if ptype in ("r", "rw"):
             add(pdata["dout"], f"output wire [{data_w - 1}:0] {pdata['dout']}")
-    for pin, width in tie_pin_widths(config).items():
+    for pin, width in extra_pin_widths(config).items():
         add(pin, f"input  wire [{width - 1}:0] {pin}")
 
     lines = [

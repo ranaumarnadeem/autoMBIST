@@ -41,6 +41,8 @@ OPTIONAL_TOP_KEYS = (
     "memories",
     "programmable",
     "tie_pins",
+    "write_size",
+    "wmask_active_low",
     "reset",
     "fail_ports",
     "first_fail",
@@ -94,11 +96,12 @@ PORT_KEYS_BY_TYPE: dict[str, tuple[str, ...]] = {
 }
 # Signal roles a port MAY declare but need not. Deliberately separate from
 # PORT_KEYS_BY_TYPE: adding "spare_wen" there would make it mandatory and break
-# every existing config. A read-only port has no write strobe, so no spare_wen.
+# every existing config. A read-only port has no write strobe, so no spare_wen
+# and no wmask (the write mask: byte writes, see _validate_write_mask).
 OPTIONAL_PORT_KEYS_BY_TYPE: dict[str, tuple[str, ...]] = {
-    "rw": ("spare_wen",),
+    "rw": ("spare_wen", "wmask"),
     "r": (),
-    "w": ("spare_wen",),
+    "w": ("spare_wen", "wmask"),
 }
 # Flattened union, for the legacy-flat-ports subset test and the flat normalizer.
 _ALL_OPTIONAL_PORT_KEYS = tuple(
@@ -537,7 +540,7 @@ def _normalize_ports(ports: dict[str, Any]) -> dict[str, dict[str, Any]]:
 # would break.
 _WRAPPER_RESERVED_PINS = frozenset({
     "clk", "rst_n", "test_mode", "bist_start", "bist_done", "bist_fail",
-    "func_csb", "func_addr", "func_din", "func_we", "func_dout",
+    "func_csb", "func_addr", "func_din", "func_we", "func_wmask", "func_dout",
     "ADDR_WIDTH", "DATA_WIDTH",
     "self_repair_start", "self_repair_done", "self_repair_fail", "self_repair_busy",
 })
@@ -1192,6 +1195,7 @@ def load_config(config_path: Path) -> dict[str, Any]:
     _validate_redundancy(loaded)
     _validate_programmable(loaded)
     _validate_tie_pins(loaded)
+    _validate_write_mask(loaded)
 
     # Optional, default "async": how the generated flops reset on rst_n. Never
     # filled in, so a config without it keeps its snapshot as it was.
@@ -1259,6 +1263,50 @@ def _validate_tie_pins(loaded: dict[str, Any]) -> None:
             raise ConfigError(f"tie_pins: {pin} is already one of the memory's ports")
         if not isinstance(literal, str) or not _TIE_LITERAL.match(literal):
             raise ConfigError(f"tie_pins.{pin} must be a sized Verilog literal such as 4'hF, got {literal!r}")
+
+
+def _validate_write_mask(loaded: dict[str, Any]) -> None:
+    """The ``wmask`` port role, with ``write_size:`` (the data bits one mask bit
+    covers) and ``wmask_active_low:``: byte writes through the functional port."""
+    writing = {name: p for name, p in loaded["normalized_ports"].items() if p["type"] != "r"}
+    masked = [name for name, p in writing.items() if "wmask" in p]
+    if not masked:
+        for key in ("write_size", "wmask_active_low"):
+            if key in loaded:
+                raise ConfigError(f"{key} is about the memory's write mask; name that pin as wmask in ports, or remove {key}")
+        return
+    if len(masked) != len(writing):
+        # Outside a test both writing ports write the functional port's word.
+        other = next(name for name in writing if name not in masked)
+        raise ConfigError(
+            f"port {masked[0]!r} has a wmask pin and port {other!r} has none: both write the same word outside "
+            "a test, so the other one would write every byte. Give both a wmask, or tie both"
+        )
+    size = loaded.get("write_size")
+    if size is None:
+        raise ConfigError("a wmask pin needs write_size, the data bits one mask bit covers (8 for byte writes)")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1 or loaded["data_width"] % size:
+        raise ConfigError(f"write_size must divide the {loaded['data_width']}-bit word, got {size!r}")
+    if not isinstance(loaded.get("wmask_active_low", False), bool):
+        raise ConfigError(f"wmask_active_low must be true or false, got {loaded['wmask_active_low']!r}")
+    if int((loaded.get("redundancy") or {}).get("num_spare_cols", 0) or 0) > 0:
+        raise ConfigError(
+            "byte writes don't work together with column repair: a spare column doesn't follow the write mask. "
+            "Tie the mask (every write then writes the whole word), or repair with spare rows only"
+        )
+
+
+def write_mask(config: dict[str, Any]) -> dict[str, Any] | None:
+    """The write mask the wrapper passes from the functional port to the memory:
+    its ``width``, the memory ``pins``, the data bits each bit covers (``size``) and
+    whether the memory writes where it is 0 (``active_low``). None without one."""
+    ports = config.get("normalized_ports") or _normalize_ports(config["ports"])
+    pins = list(dict.fromkeys(p["wmask"] for p in ports.values() if "wmask" in p))
+    if not pins:
+        return None
+    size = int(config["write_size"])
+    return {"width": int(config["data_width"]) // size, "pins": pins, "size": size,
+            "active_low": bool(config.get("wmask_active_low", False))}
 
 
 #: programmable: keys and their (minimum, maximum). Defaults are filled in by
@@ -1394,11 +1442,11 @@ def _render_template(config: dict[str, Any], template_name: str) -> str:
 
 
 def render_wrapper(config: dict[str, Any]) -> str:
-    return _render_template(config, "wrapper_template.j2")
+    return _render_template({**config, "write_mask": write_mask(config)}, "wrapper_template.j2")
 
 
 def render_saboteur(config: dict[str, Any]) -> str:
-    return _render_template(config, "saboteur_template.j2")
+    return _render_template({**config, "write_mask": write_mask(config)}, "saboteur_template.j2")
 
 
 def render_fault_makefile(config: dict[str, Any]) -> str:

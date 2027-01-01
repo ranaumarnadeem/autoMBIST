@@ -188,6 +188,15 @@
 {% set start_signal = "(" ~ start_signal ~ ") && !field_busy" %}
 {% endif %}
 {% set test_side = "(" ~ mode_signal ~ " || field_busy)" if in_field else mode_signal %}
+{# The write mask (the wmask port role): one more connection on a memory instance. A
+   test, a self-repair and the in-field test write whole words; otherwise the
+   functional port picks the bytes, 1 to write one. #}
+{% macro write_mask_conn(name) %}
+{% set picked = test_side ~ " ? {" ~ write_mask.width ~ "{1'b1}} : func_wmask" ~ ("_" ~ name if name else "") %}
+{% for pin in write_mask.pins %}
+      , .{{ pin }}({{ "~(" ~ picked ~ ")" if write_mask.active_low else picked }})
+{% endfor %}
+{% endmacro %}
 {# Shared-bus MBIST controller (docs/shared-hierarchical-mbist-plan.md §4a):
    one controller FSM (u_algo_top) sequenced across NUM_MEMORIES physical
    memories one at a time, mux-selected. `memories` is only ever defined by
@@ -898,6 +907,9 @@ module {{ wrapper_module_name }} #(
     input  logic [ADDR_WIDTH-1:0] func_addr_{{ mem.name }},
     input  logic [DATA_WIDTH-1:0] func_din_{{ mem.name }},
     input  logic                  func_we_{{ mem.name }},
+{% if write_mask %}
+    input  logic [{{ write_mask.width }}-1:0] func_wmask_{{ mem.name }},
+{% endif %}
     output logic [DATA_WIDTH-1:0] func_dout_{{ mem.name }}{{ "," if not loop.last }}
 {% endfor %}
 {% else %}
@@ -905,6 +917,9 @@ module {{ wrapper_module_name }} #(
     input  logic [ADDR_WIDTH-1:0] func_addr,
     input  logic [DATA_WIDTH-1:0] func_din,
     input  logic                  func_we,
+{% if write_mask %}
+    input  logic [{{ write_mask.width }}-1:0] func_wmask,
+{% endif %}
     output logic [DATA_WIDTH-1:0] func_dout
 {% endif %}
 {% if repair_ports and is_shared_bus %}
@@ -1606,6 +1621,9 @@ module {{ wrapper_module_name }} #(
 {% if tie_conn %}
       {{ tie_conn }}
 {% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
+{% endif %}
     );
 {% endfor %}
 {% elif memory_has_fixed_geometry %}
@@ -1648,6 +1666,9 @@ module {{ wrapper_module_name }} #(
 {% if tie_conn %}
       {{ tie_conn }}
 {% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
+{% endif %}
     );
 {% endif %}
 {% else %}
@@ -1678,6 +1699,9 @@ module {{ wrapper_module_name }} #(
 {% if tie_conn %}
       {{ tie_conn }}
 {% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
+{% endif %}
     );
 {% endfor %}
 {% else %}
@@ -1705,6 +1729,9 @@ module {{ wrapper_module_name }} #(
 {% endif %}
 {% if tie_conn %}
       {{ tie_conn }}
+{% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
 {% endif %}
     );
 {% endif %}
@@ -2256,6 +2283,9 @@ module {{ wrapper_module_name }} #(
 {% if tie_conn %}
       {{ tie_conn }}
 {% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
+{% endif %}
     );
 {% endfor %}
 {% elif use_saboteur %}
@@ -2343,6 +2373,9 @@ module {{ wrapper_module_name }} #(
     {% endfor %}
 {% if tie_conn %}
       {{ tie_conn }}
+{% endif %}
+{% if write_mask %}
+{{ write_mask_conn(mem.name if is_shared_bus else "") }}{# the macro ends with a block tag #}
 {% endif %}
     );
 {% endif %}
