@@ -30,6 +30,10 @@ march-c-backgrounds:
   bist_cycles: 1607
   cells: 223
   flops: 17
+march-c-first-fail:
+  bist_cycles: 401
+  cells: 221
+  flops: 26
 march-c-plus:
   bist_cycles: 593
   cells: 202
@@ -176,6 +180,10 @@ shared-bus-2rw-backgrounds-fail-ports:
   bist_cycles: 1466
   cells: 358
   flops: 29
+shared-bus-2rw-backgrounds-first-fail:
+  bist_cycles: 1466
+  cells: 397
+  flops: 45
 shared-bus-2rw-tester-2d:
   bist_cycles: 490
   cells: 453
@@ -198,6 +206,11 @@ shared-bus-selfrepair-2d-output:
   bist_cycles: 806
   cells: 1192
   flops: 106
+  selfrepair_cycles: 1618
+shared-bus-selfrepair-first-fail:
+  bist_cycles: 806
+  cells: 639
+  flops: 91
   selfrepair_cycles: 1618
 shared-bus-selfrepair-muxed:
   bist_cycles: 806

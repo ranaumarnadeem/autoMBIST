@@ -37,7 +37,7 @@ model no single macro exhibits.
 | Simulation and reports | `runner.py` (drives `tests/hardware/Makefile`), `reporting.py`, `bira_input.py` (fail bitmap for repair analysis) |
 | Synthesis plan | `manifest.py` (`manifest.json`, memory blackbox stub) |
 | Clocks | `clocks.py` (which clock each controller runs on; the reset, status and JTAG control synchronizers; standard library only), `constraints.py` (the clocks as an `.sdc`; standard library only) |
-| Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL, SVF), `apb.py` (the APB register map, block and C header; standard library only), `power_on.py` (the power-on self-test block; standard library only), `repair_store.py` (the repair store block; standard library only) |
+| Test access | `testaccess.py` (JTAG/IJTAG insertion through warptap), `jtag_bist.py` (PDL, vectors, JTAG testbench, STIL, SVF), `first_fail.py` (what the bits of the first-failure register are, in the SVF and in what a player printed; standard library only), `apb.py` (the APB register map, block and C header; standard library only), `power_on.py` (the power-on self-test block; standard library only), `repair_store.py` (the repair store block; standard library only) |
 | Controller grading | `faultflow_flow.py` (FaultFlow bundle for `grade-controller`) |
 | Physical design | `signoff.py` (`harden`, `fix-lef-units`, `macro-signoff`), `openram_flow.py` (`ram-synth`, `init`) |
 | Algo engine | `alg_spec.py`, `algos/*.alg`, `fault_primitives.py`, `fault_ram_gen.py`, `algo_engine.py`, `algo_shell.py`, `algo_reporting.py`, `synth_engine.py`, `fsm_harness.py`, `seq_check.py`, `word_oriented.py`, `engine/` |
@@ -231,7 +231,8 @@ network sits behind it: one SIB per branch, and inside it one SIB and one TDR pe
 port. warptap runs Yosys and Icarus. `jtag_bist.py` writes the `run_mbist` procedure once as data and
 derives the PDL, the TCK vectors, the JTAG testbench, the STIL pattern and the SVF from the same
 operation list, one schedule group after another. The SVF starts with scans of its own that close
-the network and clear the controls. `add_jtag` records the
+the network and clear the controls. The pins of a `first_fail` register become one
+instrument (`testaccess.jtag_ports`), so that one read shows all of it. `add_jtag` records the
 SHA-256 of the netlist, ICL and BSDL in `chip.json`; `patterns` rebuilds the
 network from the same build, refuses if a hash differs, and renders new
 patterns from `test.yml`. With `access: jtag`, `jtag_flow.split_registers` puts the ports in

@@ -238,6 +238,52 @@ def test_a_stuck_bit_fails_the_controller_on_its_clock(tmp_path, access):
 
 @needs_jtag
 @pytest.mark.parametrize("access", ["ijtag", "jtag"])
+@pytest.mark.parametrize("clocks", [FAST_CPU, SLOW_CPU], ids=["fast_cpu", "slow_cpu"])
+def test_the_first_failure_is_read_before_the_result(tmp_path, access, clocks):
+    """first_fail on the controller off clk. Its register has no synchronizer, so each of
+    its bits has to be steady when the STIL and the testbench read it."""
+    for name, changes in (("good", {}), ("bad", {"model2": "sram_2rw_dut_stuck_bit.v"})):
+        data = _data(clocks, **changes)
+        data["controllers"]["mbist2"]["first_fail"] = True
+        jtag = _add_jtag(_generate(tmp_path / name, data, f"build: build.json\naccess: {access}\n")[0])
+        run = _run(jtag, _models(data))
+        replay = _replay(jtag, _models(data), tmp_path / name / "replay")
+        # done of both, the register (valid, 4 address bits, 8 data bits), fail of both
+        assert [c.expected for c in replay.compares] == [1, 1, *[0] * 13, 0, 0]
+        if name == "good":
+            assert run.returncode == 0 and "mbist2_first_fail = 0" in run.stdout, run.stdout + run.stderr
+            assert replay.passed, replay.output
+            continue
+        # valid, address 5 and wrong bit 0: four of its bits read 1, and then bist_fail does
+        assert run.returncode != 0
+        assert "TDO did not read back mbist2_first_fail = 0 (5 bit(s) differ)" in run.stdout + run.stderr
+        assert replay.mismatches == [2, 3, 5, 7, 16]
+
+
+@needs_jtag
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
+def test_the_first_failure_of_a_loaded_program(tmp_path, access):
+    """With plain JTAG the program and the first failure are in one data register, so
+    reading the failure shifts the program in again."""
+    for model1, ending in (("sram_1rw.v", "PASS"), ("sram_1rw_stuck_bit.v", "FAIL")):
+        data = _swapped(model1=model1)
+        data["controllers"]["mbist1"]["first_fail"] = True
+        out, _ = _generate(tmp_path / ending, data, f"build: build.json\naccess: {access}\n")
+        _add_jtag(out)
+        (out / "test.yml").write_text("chip: jtag/chip.json\ncontrollers:\n  mbist1: {test: march-ss, background: 0x55, schedule: 1}\n")
+        result = runner.invoke(app, ["patterns", str(out / "test.yml")])
+        assert result.exit_code == 0, result.output
+        run = _run(out / "patterns" / "test", _models(data))
+        said = run.stdout + run.stderr
+        assert f"MBIST RESULT: {ending}" in said, said
+        if ending == "PASS":
+            assert "mbist1_first_fail = 0" in said
+        else:  # valid, address 5 and wrong bit 0, then bist_fail
+            assert "TDO did not read back mbist1_first_fail = 0 (5 bit(s) differ)" in said, said
+
+
+@needs_jtag
+@pytest.mark.parametrize("access", ["ijtag", "jtag"])
 def test_a_run_loop_on_the_wrong_clock_reads_done_low(tmp_path, access):
     """The control for the vector's clock index: both loops counting clk."""
     data = _data()
@@ -535,6 +581,32 @@ def test_the_power_on_self_test_across_clocks(tmp_path, clocks, schedule):
         for run in (first, second):
             assert 100 < int(run["cycles"]) <= build["power_on"]["max_cycles"]
         assert stdout.count("LET GO 1") == 2
+
+
+@needs_sim
+@pytest.mark.parametrize("clocks", FAR, ids=FAR_IDS)
+def test_the_cpu_reads_the_first_failure_after_the_power_on_self_test(tmp_path, clocks):
+    """It stays after the self-test lets go of the controllers, on either clock, and the
+    next test starts it afresh."""
+    data = _data(clocks, model1="sram_1rw_stuck_bit.v", model2="sram_2rw_dut_stuck_bit.v", apb=True, power_on=True)
+    for ctrl in data["controllers"].values():
+        ctrl["first_fail"] = True
+    out, build = _generate(tmp_path, data)
+    off = {r["pin"]: r["offset"] for r in build["apb"]["registers"]}
+    show = [line for name in ("mbist1", "mbist2") for pin in ("valid", "addr", "bitmask") for line in (
+        f"apb_read({off[f'{name}_first_fail_{pin}']});", f'$display("{name} {pin} %0d", rdata);')]
+    healed = "force dut.u_mbist1.sram_dout = dut.u_mbist1.u_algo_top.u_march_c_fsm.expected_q;"
+    stdout = _simulate(tmp_path, out, build, _models(data), [
+        *POST, "apb_presetn = 1; repeat (4) @(posedge clk);", *show, '$display("AGAIN");',
+        healed, *_bist_over_apb(off, "mbist1"), *show])
+    first, second = ([line.split() for line in part.splitlines() if line.startswith("mbist") and len(line.split()) == 3]
+                     for part in stdout.split("AGAIN"))
+    bad = lambda name: [[name, "valid", "1"], [name, "addr", "5"], [name, "bitmask", "1"]]  # noqa: E731
+    assert first == bad("mbist1") + bad("mbist2")
+    assert second[0] == ["mbist1", "PASS", "0"]
+    assert second[1:] == [["mbist1", p, "0"] for p in ("valid", "addr", "bitmask")] + bad("mbist2")
+    header = (out / f"{TOP}_apb.h").read_text()
+    assert f"#define CHIP_MBIST_MBIST1_FIRST_FAIL_ADDR 0x{off['mbist1_first_fail_addr']:03X}u  /* 4 bits, read only */" in header
 
 
 @needs_sim

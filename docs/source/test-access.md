@@ -131,6 +131,7 @@ own port order:
 | `repaired_row_en`, `repaired_row_addr` | status | `onchip_repair_output` |
 | `repaired_col_en`, `repaired_bit` | status | `onchip_repair_output` with `onchip_col_repair` |
 | `diag_valid`, `diag_addr`, `diag_overflow` | status | `onchip_diagnosis` |
+| `first_fail_valid`, `first_fail_addr`, `first_fail_bitmask`, `first_fail_background` | status, read as one: `first_fail` | `first_fail` |
 | `prog_en`, `prog_data`, `prog_background`, `prog_pause_cycles` / `bist_pausing` | control / status | `programmable:` |
 | `field_start`, `field_stop`, `field_pattern` / `field_busy`, `field_done`, `field_fail`, `field_stopped` | control / status | `in_field:` |
 
@@ -181,6 +182,8 @@ Status capture is synchronized to TCK
   two-flop TCK synchronizer (`bc1_shift_only_sync`), so Capture-DR never samples a
   bit mid-transition. A capture shows the status as it was two TCK edges earlier;
   `run_mbist` reads only after the run loop.
+: The `first_fail` register is the exception. It holds still once the test is done, so its
+  bits have no synchronizer, which would double its cost. Read it only when `bist_done` is 1.
 
 The controls are synchronized to the controller's clock
 : Each one-bit control (`test_mode`, `bist_start`, `self_repair_start` and the
@@ -238,7 +241,7 @@ instructions free, at opcodes `0011` to `1110`, and `add_jtag` shares them out:
 | Register | Holds | Used |
 |---|---|---|
 | `<branch>` | The branch's one-bit controls and results: `test_mode`, `bist_start`, `bist_done`, `bist_fail`, and those of programs, self-repair, repair loading and the in-field test | Up to 12 registers in all |
-| `<branch>_data` | Everything else: programs, repair values, the diagnosis log, the in-field pattern | For a branch that has any |
+| `<branch>_data` | Everything else: programs, repair values, the diagnosis log, the first failure, the in-field pattern | For a branch that has any |
 | `mbist_control` | The one-bit controls and results of every branch | Instead of the `<branch>` registers when there would be more than 12 registers |
 | `mbist_data1` to `mbist_data11` | The data of neighbouring branches | Instead of the `<branch>_data` registers when more than 11 branches have data |
 
@@ -502,6 +505,7 @@ SDR 4 TDI (C) TDO (0) MASK (1);
 | The check that failed | What it means |
 |---|---|
 | `<controller>_bist_fail = 0` | that controller found a bad memory |
+| `<controller>_first_fail = 0` | the same, and the value read [says where](#where-a-memory-failed) |
 | `<controller>_bist_done = 1` | the test had not finished: a clock is stopped, or slower than the header says |
 | `<controller>_bist_done = 0` | the controller did not return to idle before the test: its clock is stopped |
 | `IDCODE` | another chip answers, or `idcode` in `jtag.yml` is not this chip's |
@@ -513,6 +517,44 @@ file first clears what an earlier run may have left, so it needs no TRST for tha
 Other devices in the same scan chain need a `jtag newtap` line each, and `svf -tap chip.tap`
 instead of `svf`. In UrJTAG, set the cable's speed first (`frequency 1000000`), because it
 makes the wait out of TCK cycles, then use `svf <file> stop`.
+
+### Where a memory failed
+
+With `first_fail: true` on a controller in `mbist.yml`
+([The first failure](configuring.md#the-first-failure)), the run reads that register after
+`bist_done` and before `bist_fail`. A bad memory then stops OpenOCD there, and the value it
+prints holds the memory, the address and the wrong bits:
+
+```text
+Error: tdo check error at line 55
+Error:     READ = 0x1067
+Error:     WANT = 0x0000
+Error:     MASK = 0x3fff
+```
+
+Give the line and the value to `first-fail`:
+
+```bash
+autombist first-fail out/jtag/mbist_top_run_mbist.svf --line 55 --read 0x1067
+```
+
+```text
+cpu: ram0, address 19 (0x13), wrong bits 0 and 6 (0x41)
+```
+
+It finds the layout in the comment above the check, which you can also read yourself:
+
+```text
+! cpu_first_fail: bit 0 ram0 failed, bits 5:1 address, bits 13:6 wrong data bits
+! cpu_first_fail = 0
+```
+
+OpenOCD stops at the first bad controller. With `svf -ignore_error` in place of `svf` it goes on
+and prints every failed check, and then exits with 0 for a bad chip too.
+
+The STIL, the vectors and the PDL read the register at the same place. Their expected value
+is 0, and a tester's log of the bits that differ gives the value. In the ICL it is one
+register, and the comment in its module says which pin each bit is.
 
 ## IDCODE and TCK limit
 
@@ -574,6 +616,8 @@ tools:
   would apply.
 - The SVF has not been played through a USB cable or into silicon. UrJTAG was not run with
   it either: its source accepts every command in it, but it can't connect to a simulation.
+- `first_fail` keeps one failure per controller, and doesn't say which step of the test
+  found it.
 - The IDCODE and the TCK limit are placeholders until you set them.
 - An IJTAG network has one level of branches.
 - With `access: jtag` there are 12 data registers at most, so past 12 the branches

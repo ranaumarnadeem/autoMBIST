@@ -15,11 +15,13 @@ checks the MBIST's result only through TDO, as a tester would.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .clocks import RESET_CYCLES
+from .first_fail import layout_comment
 from .generator import _render_template
 from .testaccess import SYSTEM_CLOCK as SYSTEM_CLOCK  # re-exported: the PDL's run-loop clock
 from .testaccess import NetworkAccess, fresh_tdr_access
@@ -111,12 +113,13 @@ def program_load(config: dict[str, Any], program: str | None, background: int = 
 class ControllerRun:
     """One controller in a run: ``prefix`` starts its instruments' names
     (``mbist1_`` behind a spec's MBIST top, empty for a single wrapper), and
-    ``run_cycles`` counts ``clock``, the one it runs on."""
+    ``run_cycles`` counts ``clock``, the one it runs on. ``first_fail``: it has that register."""
 
     prefix: str
     run_cycles: int
     program: ProgramLoad | None = None
     clock: str = SYSTEM_CLOCK
+    first_fail: bool = False
 
 
 def schedule_steps(groups: list[list[ControllerRun]], *, together: bool = False) -> list[PdlStep]:
@@ -143,6 +146,9 @@ def schedule_steps(groups: list[list[ControllerRun]], *, together: bool = False)
     def write(name: str, value: int, controllers: list[ControllerRun]) -> None:
         phase(*(PdlStep("write", f"{c.prefix}{name}", value) for c in controllers))
 
+    def read(controllers: list[ControllerRun], **expected: int) -> None:
+        phase(*(PdlStep("read", f"{c.prefix}{name}", value) for c in controllers for name, value in expected.items()))
+
     for group in groups:
         programmed = [c for c in group if c.program is not None]
         for some in [programmed] if together else [[c] for c in programmed]:
@@ -154,8 +160,13 @@ def schedule_steps(groups: list[list[ControllerRun]], *, together: bool = False)
         write("bist_start", 1, group)
         for clock in dict.fromkeys(c.clock for c in group):
             steps.append(PdlStep("runloop", count=max(c.run_cycles for c in group if c.clock == clock), clock=clock))
-        phase(*(PdlStep("read", f"{c.prefix}{name}", value) for c in group
-                for name, value in (("bist_done", 1), ("bist_fail", 0))))
+        recorded = [c for c in group if c.first_fail]
+        if recorded:  # before bist_fail: a player stops at the first failed check, and this one says where
+            read(group, bist_done=1)
+            read(recorded, first_fail=0)
+            read(group, bist_fail=0)
+        else:
+            read(group, bist_done=1, bist_fail=0)
         write("bist_start", 0, group)
         write("test_mode", 0, group)
         write("prog_en", 0, programmed)
@@ -595,11 +606,13 @@ _SVF_LOW_PINS = ("apb_presetn", "post_en", "store_en")
 
 @dataclass(frozen=True)
 class SvfFacts:
-    """What the SVF states besides the pattern: the chip's IDCODE (None: it has none), and
-    the clocks whose period nothing gave, so the waits assume one."""
+    """What the SVF states besides the pattern: the chip's IDCODE (None: it has none),
+    the clocks whose period nothing gave, so the waits assume one, and what the bits of each
+    first_fail register are (:func:`autombist.first_fail.parts`)."""
 
     idcode: int | None = None
     assumed: tuple[str, ...] = ()
+    first_fail: Mapping[str, tuple[tuple[str, int], ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -713,6 +726,8 @@ def render_svf(top: str, parts: list[SvfPart], ports: list[NetlistPort], timing:
         "! The comment above a scan names what it checks. A bist_done that fails means a clock that is",
         "! stopped, or slower than above. After a failed check the chip stays in test mode until this",
         "! file is played again or the chip is reset.",
+        *(["! For a failed check of a first_fail register, `autombist first-fail` says which memory, address",
+           "! and bits: give it this file, the line and the value the player read."] if facts.first_fail else []),
         "",
         "STATE RESET;",
         "ENDIR IDLE;",
@@ -748,7 +763,11 @@ def render_svf(top: str, parts: list[SvfPart], ports: list[NetlistPort], timing:
                 scans += 1
                 for read in sorted(set(reads) - {0}):
                     mask = care & sum(1 << i for i, number in enumerate(reads) if number == read)
-                    lines += [f"! {part.labels[read - 1]}", _svf_scan("SDR", op.bits, op.tdi, tdo=op.tdo, mask=mask)]
+                    label = part.labels[read - 1]
+                    layout = facts.first_fail.get(label.split(" = ")[0])
+                    if layout is not None:
+                        lines += layout_comment(label.split(" = ")[0], layout, (mask & -mask).bit_length() - 1)
+                    lines += [f"! {label}", _svf_scan("SDR", op.bits, op.tdi, tdo=op.tdo, mask=mask)]
             elif not (op is None or isinstance(op, GotoState)
                       and op.state in (TapState.SHIFT_IR, TapState.SHIFT_DR, TapState.RUN_TEST_IDLE)):
                 raise TestbenchError(f"can't write {op!r} as SVF")

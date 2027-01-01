@@ -98,6 +98,8 @@ Other limits of the generated RTL:
   USB cable or into silicon. It waits in seconds, so the chip's clocks must already run, at
   the period in `clocks:` or faster. After a failed check the chip stays in test mode until
   the file is played again or the chip is reset.
+- `first_fail` keeps one failure per controller, not a map of them, and doesn't say which
+  step of the test found it.
 - `grade-controller` grades the MBIST collar, not the JTAG-wrapped netlist.
 
 Details are in {doc}`test-access`.
@@ -113,6 +115,9 @@ Details are in {doc}`test-access`.
   flops of `<name>_sync`, `<name>_jtag_sync`, `<name>_reset_sync` and `<name>_store_link`.
   And a signal wider than one bit, such as a program or a repair, crosses without a
   synchronizer: keep its delay below two cycles of the receiving clock.
+- JTAG reads the `first_fail` register without a synchronizer. It holds still once the test
+  is done, so read it only when `bist_done` is 1, as the generated files do. A clock-domain
+  check reports this path.
 - With `repair_store:` and a controller on another clock, the repair goes straight
   between the clocks, both ways: `store_*_fuse_*` from the store to the controller, and
   `link_*_repaired_*` from the link to the store. So does `copy_ok` inside the link. These

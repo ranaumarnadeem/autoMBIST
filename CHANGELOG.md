@@ -18,6 +18,13 @@ An entry that needs a change on your side says so at its top, whatever its numbe
   and the file clears what an interrupted run left behind. The chip's clocks must be running:
   the file waits in seconds. `patterns` writes it for chips made with earlier versions too.
 - `add_jtag` and `patterns` say when they assume a clock period in the STIL and the SVF.
+- `first_fail: true` on a controller in `mbist.yml`: a register keeps the first wrong read of
+  a test, so a bad chip says which memory failed, at which address and in which bits. With
+  several memories on the controller, it also says which of them failed. Read it over JTAG,
+  over APB or from pins, also after the power-on self-test. It is off by default, and
+  without it every generated file stays the same.
+- `autombist first-fail`, and `first_fail` in the Tcl shell: turns the line and the value
+  OpenOCD prints at a failed check of that register into the memory, the address and the bits.
 
 ## [0.9.5] - 2026-12-31
 

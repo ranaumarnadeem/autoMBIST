@@ -73,6 +73,7 @@ controller of its own.
 | `repair` | Spare rows and columns, and on-chip repair ({doc}`redundancy`). For repair driven by a tester, the repair pins are worked out for you |
 | `data_backgrounds` | Repeat the test with several data words, to find shorts between the bits of a word ({doc}`configuring`) |
 | `fail_ports` | Pins that show each failing read's address and wrong bits ({doc}`configuring`) |
+| `first_fail` | A register that keeps the first failure: which memory, address and bits. Read it over JTAG, APB or from pins ([how](configuring.md#the-first-failure)) |
 | `in_field` | A second test that keeps the memory's contents, for use while the chip runs. One controller per design ({doc}`in-field`) |
 | `clock` | The clock it runs on, if not `clk` ([Clocks](#clocks)) |
 

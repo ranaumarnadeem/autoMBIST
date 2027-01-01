@@ -49,6 +49,21 @@ The BIST overwrites the memory, so save anything you need first, and keep the
 rest of the chip off the memory while it runs. {doc}`in-field` has a test that
 keeps the contents, with its own registers.
 
+### Where a memory failed
+
+With `first_fail: true` on the controller ([The first failure](configuring.md#the-first-failure)),
+the CPU can also read where. Do it after `bist_done`, or after `post_done` for the power-on
+self-test; the values stay until the controller's next test:
+
+```c
+if (CHIP_MBIST_REG(CHIP_MBIST_MBIST1_FIRST_FAIL_VALID) & 1) {
+    uint32_t address = CHIP_MBIST_REG(CHIP_MBIST_MBIST1_FIRST_FAIL_ADDR);
+    uint32_t wrong_bits = CHIP_MBIST_REG(CHIP_MBIST_MBIST1_FIRST_FAIL_BITMASK);
+}
+```
+
+A word wider than 32 bits takes several registers, as the header says.
+
 ### Loading another test
 
 A programmable controller ({doc}`programmable`) takes a new test the same way:

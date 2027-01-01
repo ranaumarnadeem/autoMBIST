@@ -356,9 +356,60 @@ of each of its passes.
 
 They are plain pins of the MBIST top, `<controller>_bist_fail_valid` and so on.
 `add_jtag` and the APB block leave them out, because neither can follow a
-signal that lasts one `clk` cycle. Connect them to your own logic, for example a
-register that keeps the first failure. To read failing addresses over JTAG, use
-the diagnosis log ({doc}`redundancy`).
+signal that lasts one `clk` cycle. Connect them to your own logic, or use the
+register below.
+
+### The first failure
+
+`first_fail: true` on a controller adds a register that keeps the first wrong read of a
+test, so a bad chip says where it failed:
+
+```yaml
+controllers:
+  mbist1:
+    memories: [ram0]
+    first_fail: true
+```
+
+| Port | Meaning |
+|---|---|
+| `first_fail_valid` | 1 when a read was wrong. With several memories, `first_fail_valid_<memory>` for each one that had a wrong read |
+| `first_fail_addr` | the address of the first wrong read, `addr_width` bits |
+| `first_fail_bitmask` | its wrong bits: one bit per data bit, 1 where the word was wrong |
+| `first_fail_background` | with several [data backgrounds](#data-backgrounds): which one it was under, counted from 0 in the order they run |
+
+With several memories, the address and the bits are of the first memory with a valid, in
+the order `memories:` lists them.
+
+They are outputs of the MBIST top, `<controller>_first_fail_valid` and so on, and hold
+still until the next test starts or the chip is reset. Read them there, over JTAG
+([how](test-access.md#where-a-memory-failed)) or from the chip's CPU ({doc}`apb-access`).
+
+| After | The register holds |
+|---|---|
+| A test that passed | 0 everywhere |
+| A test that failed | Its first wrong read |
+| An on-chip self-repair that worked | 0 everywhere: its last pass found nothing wrong |
+| An on-chip self-repair that gave up | A wrong read of its last pass |
+
+The test in {doc}`in-field` doesn't use it.
+
+Most of it is one flip-flop per address and data bit. In Yosys `synth` cells, for one
+controller:
+
+| Memory | Controller alone | With `apb:` | With plain JTAG | With IJTAG |
+|---|---|---|---|---|
+| 16 x 8 | +37 cells, +11 flip-flops | +78, +11 | +88, +24 | +81, +26 |
+| 1024 x 32 | +118, +41 | +225, +41 | +263, +84 | +256, +86 |
+| Four of 1024 x 32, on one controller | +138, +46 | +268, +46 | +287, +92 | +280, +94 |
+
+Which one to use:
+
+| You want | Key |
+|---|---|
+| One failure, read later by a tester, a JTAG cable or the CPU | `first_fail` |
+| Every failure, in its own cycle, for your own logic on the same clock | `fail_ports` |
+| Several failing addresses, on a controller that repairs itself | `onchip_diagnosis` ({doc}`redundancy`) |
 
 ## Reset
 

@@ -189,7 +189,8 @@ both choices and each file.
 
 With a real chip or an FPGA board, OpenOCD plays the SVF, `out/jtag/mbist_top_run_mbist.svf`,
 through a JTAG cable and says which controller failed, if any
-([how](test-access.md#svf-run-it-on-a-board)).
+([how](test-access.md#svf-run-it-on-a-board)). With `first_fail: true` on a controller, it
+also says which memory, address and bits ([how](test-access.md#where-a-memory-failed)).
 
 It also writes `out/test.yml`, which says what test each controller runs.
 `autombist patterns out/test.yml` makes new patterns from it later, for the same
