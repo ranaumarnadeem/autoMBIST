@@ -43,6 +43,7 @@ OPTIONAL_TOP_KEYS = (
     "tie_pins",
     "reset",
     "fail_ports",
+    "first_fail",
     "data_backgrounds",
     "in_field",
 )
@@ -1197,9 +1198,11 @@ def load_config(config_path: Path) -> dict[str, Any]:
     if loaded.get("reset", "async") not in RESET_STYLES:
         raise ConfigError(f"reset must be one of: {', '.join(RESET_STYLES)}, got {loaded['reset']!r}")
 
-    # Optional, default False: the controller's fail stream as wrapper ports.
-    if not isinstance(loaded.get("fail_ports", False), bool):
-        raise ConfigError("fail_ports must be a boolean")
+    # Optional, default False: the controller's fail stream as wrapper ports, and a
+    # register that keeps its first entry.
+    for key in ("fail_ports", "first_fail"):
+        if not isinstance(loaded.get(key, False), bool):
+            raise ConfigError(f"{key} must be a boolean")
 
     _validate_backgrounds(loaded)
     _validate_in_field(loaded)

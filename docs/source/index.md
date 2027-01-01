@@ -42,6 +42,7 @@ chip select. autoMBIST is Apache-2.0 licensed; the source is at
 | Repair | Spare rows and columns, set from pins by a tester or worked out on the chip; column-muxed memories; diagnosis log, spare retry, saved repair | {doc}`redundancy` |
 | JTAG | TAP with plain JTAG or an IJTAG network; BSDL, STIL for a tester and SVF for a JTAG cable, and ICL and PDL for IJTAG, through [warptap](https://github.com/ranaumarnadeem/warptap) | {doc}`test-access` |
 | Tests from the chip's own CPU | An APB register block and its C header (`apb:`) | {doc}`apb-access` |
+| Where a memory failed | A register with the first failing memory, address and bits (`first_fail:`), read over JTAG, APB or pins | {doc}`configuring` |
 | Test at power-on | Every controller runs after reset, in groups, with a time limit (`power_on:`) | {doc}`power-on` |
 | Repair kept through a reset | The repair saved to and loaded from the chip's rewritable memory (`repair_store:`) | {doc}`repair-store` |
 | Test while the chip is in use | A test that keeps the memory's contents (`in_field:`), on one controller per design | {doc}`in-field` |

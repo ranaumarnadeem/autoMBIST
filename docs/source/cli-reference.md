@@ -24,6 +24,7 @@ The commands, by task. The main flow (see {doc}`spec-flow`):
 - [`generate`](#generate) `mbist.yml`: every controller in the spec, the MBIST top and `jtag.yml`.
 - [`add_jtag`](#add_jtag) `jtag.yml`: JTAG or IJTAG access and everything a tester needs.
 - [`patterns`](#patterns) `test.yml`: after tape-out, new tester patterns for the recorded chip.
+- [`first-fail`](#first-fail): where a memory failed, from what a JTAG player printed.
 - [`convert`](#convert): an old one-memory config as a spec.
 
 Simulation and grading:
@@ -440,6 +441,23 @@ controllers:
   mbist2: { test: default, schedule: 1 }
 ```
 
+## first-fail
+
+Say which memory failed, at which address and in which bits, from what a JTAG player printed
+when it played the SVF. For a controller with `first_fail: true`, where the player stops at
+the check of its register ({doc}`test-access`).
+
+```bash
+autombist first-fail SVF --line N --read VALUE
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--line N` | required | The line of the failed check, as the player gives it |
+| `--read VALUE` | required | The value it read there, in hex |
+
+It refuses a line that is not such a check, and a value too wide for it.
+
 ## ram-synth
 
 Build an SRAM macro with OpenRAM from a YAML config.
@@ -589,8 +607,8 @@ autombist doctor
 
 ## shell
 
-Start the Tcl shell. Fifteen commands are registered: `generate`, `simulate`,
-`run`, `add_jtag`, `patterns`, `test`, `harden`, `fix_lef_units`,
+Start the Tcl shell. Sixteen commands are registered: `generate`, `simulate`,
+`run`, `add_jtag`, `patterns`, `first_fail`, `test`, `harden`, `fix_lef_units`,
 `macro_signoff`, `grade_controller`, `ram_synth`, `yield_sim`, `yield_sweep`,
 `yield_multiplier` and `doctor`. They take the CLI
 commands' long options, written `-flag value`, with the same defaults. There are no

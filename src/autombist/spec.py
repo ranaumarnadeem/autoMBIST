@@ -59,7 +59,7 @@ _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
     "memory_has_fixed_geometry", "tie",
 )
-_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "data_backgrounds", "in_field",
+_CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "first_fail", "data_backgrounds", "in_field",
                     "clock")
 _PROGRAMMABLE_KEYS = ("fits", "max_elements", "max_ops", "pause_bits", "words_per_row")
 _TWO_PORT_TESTS = {"march-1r1w": "1r1w", "march-2rw": "2rw"}
@@ -90,6 +90,7 @@ class ControllerSpec:
     programmable: dict[str, Any] | None = None   # the sized block, or None
     repair: dict[str, Any] | None = None
     fail_ports: bool = False                     # each failing read on the wrapper's ports
+    first_fail: bool = False                     # a register that keeps the first of them
     data_backgrounds: Any = None                 # "auto" or a list of words, as written; None: solid words
     in_field: bool = False                       # a contents-preserving test beside the controller
     programs: tuple[tuple[str, str | None], ...] = ()  # programmable: (test, name or file to load), own test first
@@ -408,9 +409,10 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     if repair is not None:
         repair = dict(_mapping(repair, f"{where}.repair"))
         _check_keys(repair, tuple(sorted(_REDUNDANCY_KEYS)), f"{where}.repair")
-    fail_ports = block.get("fail_ports", False)
-    if not isinstance(fail_ports, bool):
-        raise SpecError(f"{where}.fail_ports must be true or false, got {fail_ports!r}")
+    fail_ports, first_fail = block.get("fail_ports", False), block.get("first_fail", False)
+    for key, value in (("fail_ports", fail_ports), ("first_fail", first_fail)):
+        if not isinstance(value, bool):
+            raise SpecError(f"{where}.{key} must be true or false, got {value!r}")
     backgrounds = block.get("data_backgrounds")
     if backgrounds is not None:
         if programmable is not None:
@@ -435,7 +437,7 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
                         + " + ".join(first.port_types))
     return ControllerSpec(
         name=name, memories=tuple(listed), test=test, programmable=programmable, repair=repair,
-        fail_ports=fail_ports, data_backgrounds=backgrounds, in_field=in_field,
+        fail_ports=fail_ports, first_fail=first_fail, data_backgrounds=backgrounds, in_field=in_field,
         programs=programs, clock=_clock_name(block.get("clock", MAIN_CLOCK), f"{where}.clock"),
     )
 
@@ -712,8 +714,9 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
         if test not in _TWO_PORT_TESTS:
             sized.setdefault("max_ops", 8)
         ctrl["programmable"] = sized
-    if config.get("fail_ports"):
-        ctrl["fail_ports"] = True
+    for key in ("fail_ports", "first_fail"):
+        if config.get(key):
+            ctrl[key] = True
     if config.get("in_field"):
         ctrl["in_field"] = True
     if config.get("data_backgrounds") is not None:
@@ -803,6 +806,8 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["reset"] = spec.reset
         if ctrl.fail_ports:
             config["fail_ports"] = True
+        if ctrl.first_fail:
+            config["first_fail"] = True
         if ctrl.in_field:
             config["in_field"] = True
         if ctrl.data_backgrounds is not None:

@@ -11,7 +11,9 @@ run side by side (``played``). What gives the checks teeth:
     after an earlier run passed, where the old result is still there to read;
   * a broken TDO line fails before any memory result is read;
   * a run that was interrupted, or a network left open, doesn't disturb the next one, and
-    without the scans that see to it, it does.
+    without the scans that see to it, it does;
+  * with ``first_fail: true`` a stuck memory fails on that register, and what OpenOCD prints
+    there is the address and the bit that are stuck.
 
 Needs OpenOCD, which the Nix dev shell has on Linux."""
 from __future__ import annotations
@@ -32,6 +34,7 @@ import yaml
 from typer.testing import CliRunner
 
 from autombist.cli import app
+from autombist.first_fail import explain
 from autombist.jtag_bist import parse_netlist_ports, stil_pins
 from autombist.testaccess import MIN_WARPTAP_PLAIN_JTAG, warptap_version_problem
 
@@ -62,14 +65,31 @@ def _build(tmp: Path) -> dict[str, Path]:
     """Two controllers on two clocks, the first with a program that `patterns` loads and the
     second in a later schedule group. Returns the output directory of each access."""
     small = {"addr_width": 4, "data_width": 8}
-    (tmp / "mbist.yml").write_text(yaml.safe_dump({
-        "name": TOP,
-        "clocks": {name: {"period_ns": us * 1000} for name, us in CLOCKS.items()},
+    return _chips(tmp, {
         "memories": {"ram0": {"model": str(HW / "sram_1rw.v"), "we_active_low": True, **small},
                      "rf0": {"model": str(HW / "sram_2rw_dut.v"), **small}},
         "controllers": {"cpu": {"memories": ["ram0"], "programmable": {"fits": ["march-ss"]}},
                         "io": {"memories": ["rf0"], "clock": "io_clk"}},
-    }, sort_keys=False))
+    }, "  cpu: {test: march-ss, background: 0x55}\n  io: {schedule: 1}\n")
+
+
+def _build_recording(tmp: Path) -> dict[str, Path]:
+    """Both controllers keep their first failure: cpu of a memory so wide that the check goes
+    over several lines, io of two memories tested under four data backgrounds. Played with
+    the file add_jtag itself writes."""
+    rf = {"model": str(HW / "sram_2rw_dut.v"), "addr_width": 4, "data_width": 8}
+    return _chips(tmp, {
+        "memories": {"ram0": {"model": str(HW / "sram_1rw.v"), "we_active_low": True, "addr_width": 4, "data_width": 96},
+                     "rf0": rf, "rf1": rf},
+        "controllers": {"cpu": {"memories": ["ram0"], "first_fail": True},
+                        "io": {"memories": ["rf0", "rf1"], "clock": "io_clk", "data_backgrounds": "auto", "first_fail": True}},
+    })
+
+
+def _chips(tmp: Path, design: dict, tests: str | None = None) -> dict[str, Path]:
+    tmp.mkdir(exist_ok=True)
+    (tmp / "mbist.yml").write_text(yaml.safe_dump({
+        "name": TOP, "clocks": {name: {"period_ns": us * 1000} for name, us in CLOCKS.items()}, **design}, sort_keys=False))
     _cli("generate", tmp / "mbist.yml", "--out", tmp / "out")
     made = {}
     for access, text in ACCESS.items():
@@ -77,9 +97,9 @@ def _build(tmp: Path) -> dict[str, Path]:
         shutil.copytree(tmp / "out", out)
         (out / "jtag.yml").write_text("build: build.json\n" + text)
         _cli("add_jtag", out / "jtag.yml")
-        (out / "test.yml").write_text("chip: jtag/chip.json\ncontrollers:\n"
-                                      "  cpu: {test: march-ss, background: 0x55}\n  io: {schedule: 1}\n")
-        _cli("patterns", out / "test.yml")
+        if tests is not None:
+            (out / "test.yml").write_text("chip: jtag/chip.json\ncontrollers:\n" + tests)
+            _cli("patterns", out / "test.yml")
     return made
 
 
@@ -93,6 +113,7 @@ class Played:
     passed: bool
     failed_at: str | None  # the comment above the scan that failed, or the command itself
     log: str
+    failures: tuple[str, ...] = ()  # what `autombist first-fail` makes of each failed first_fail check
 
 
 def _above(svf: str, line: int) -> str:
@@ -112,6 +133,7 @@ class Session:
     power_up: bool = True
     slow: int = 1
     tdo: str | None = None
+    go_on: bool = False  # past a failed check
 
 
 def _play(netlist: Path, models: list[Path], cases: dict[str, list[Session]], tmp: Path) -> dict[str, list[Played]]:
@@ -150,7 +172,7 @@ def _play(netlist: Path, models: list[Path], cases: dict[str, list[Session]], tm
                 for i, session in enumerate(case):
                     path = tmp / f"{name}{i}.svf"
                     path.write_text(session.svf)
-                    played[name].append(_openocd(path, port))
+                    played[name].append(_openocd(path, port, session.go_on))
             assert process.wait(30) == 0, log.read_text()
         finally:
             process.kill()
@@ -158,18 +180,21 @@ def _play(netlist: Path, models: list[Path], cases: dict[str, list[Session]], tm
     return played
 
 
-def _openocd(svf: Path, port: int) -> Played:
+def _openocd(svf: Path, port: int, go_on: bool) -> Played:
     result = subprocess.run([
         "openocd", "-c", "gdb_port disabled; telnet_port disabled; tcl_port disabled",
         "-c", f"adapter driver remote_bitbang; remote_bitbang host localhost; remote_bitbang port {port}; adapter speed 1000",
         "-c", f"jtag newtap {TOP} tap -irlen 4 -expected-id 0x1a5a5003",
-        "-c", f"init; if {{[catch {{svf -quiet {{{svf}}}}}]}} {{echo {{SVF FAILED}}}} else {{echo {{SVF PASSED}}}}; shutdown",
+        "-c", f"init; if {{[catch {{svf -quiet {'-ignore_error ' * go_on}{{{svf}}}}}]}} {{echo {{SVF FAILED}}}} else {{echo {{SVF PASSED}}}}; shutdown",
     ], capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr
     assert ("SVF PASSED" in log) != ("SVF FAILED" in log), log
-    failed = re.search(r"tdo check error at line (\d+)", log)
-    assert (failed is None) == ("SVF PASSED" in log), log
-    return Played(failed is None, _above(svf.read_text(), int(failed.group(1))) if failed else None, log)
+    text = svf.read_text()
+    failed = [(int(line), read, _above(text, int(line)))
+              for line, read in re.findall(r"tdo check error at line (\d+)\n.*READ = (\S+)", log)]
+    assert len(failed) == log.count("tdo check error") and (go_on or (not failed) == ("SVF PASSED" in log)), log
+    return Played(not failed, failed[0][2] if failed else None, log, tuple(
+        explain(text, line, read) for line, read, at in failed if "_first_fail = " in at))
 
 
 def _without_clearing(svf: str) -> str:
@@ -251,17 +276,27 @@ def played(tmp_path_factory) -> dict[str, dict[str, list[Played]]]:
     tmp = tmp_path_factory.mktemp("svf")
     stuck = tmp / "stuck.v"
     stuck.write_text(re.sub(r"\bsram_2rw_dut_stuck_bit\b", "sram_2rw_dut", (HW / "sram_2rw_dut_stuck_bit.v").read_text()))
+    stuck_one = tmp / "stuck_one.v"
+    stuck_one.write_text(re.sub(r"\bsram_1rw_stuck_bit\b", "sram_1rw", (HW / "sram_1rw_stuck_bit.v").read_text()))
     one, two = HW / "sram_1rw.v", HW / "sram_2rw_dut.v"
-    jobs = []
-    for access, out in _build(tmp).items():
-        netlist = out / "jtag" / f"{TOP}_test_access.v"
-        svf = (out / "patterns" / "test" / f"{TOP}_run_mbist.svf").read_text()
-        jobs += [(access, netlist, [one, two], cases) for cases in _cases(access, svf, out)]
-        jobs.append((access, netlist, [one, stuck], {"stuck": [Session(svf), Session(svf, power_up=False)]}))
+    running = []
     done: dict[str, dict[str, list[Played]]] = {access: {} for access in ACCESS}
-    with ThreadPoolExecutor(4) as pool:
-        running = [(access, pool.submit(_play, netlist, models, cases, tmp / "play" / str(i)))
-                   for i, (access, netlist, models, cases) in enumerate(jobs)]
+    with ThreadPoolExecutor(4) as pool:  # the first simulations run while the second design is built
+        def play(access: str, out: Path, models: list[Path], cases: dict[str, list[Session]]) -> None:
+            netlist = out / "jtag" / f"{TOP}_test_access.v"
+            running.append((access, pool.submit(_play, netlist, models, cases, tmp / "play" / str(len(running)))))
+
+        for access, out in _build(tmp).items():
+            svf = (out / "patterns" / "test" / f"{TOP}_run_mbist.svf").read_text()
+            for cases in _cases(access, svf, out):
+                play(access, out, [one, two], cases)
+            play(access, out, [one, stuck], {"stuck": [Session(svf), Session(svf, power_up=False)]})
+        for access, out in _build_recording(tmp / "recording").items():
+            svf = (out / "jtag" / f"{TOP}_run_mbist.svf").read_text()
+            play(access, out, [stuck_one, two], {"recording, cpu bad": [Session(svf), Session(svf, power_up=False)]})
+            if access != "extest":
+                play(access, out, [one, two], {"recording, good": [Session(svf)]})
+                play(access, out, [stuck_one, stuck], {"recording, both bad": [Session(svf, go_on=True)]})
         for access, result in running:
             done[access] |= result.result()
     return done
@@ -280,6 +315,23 @@ def test_openocd_runs_the_memory_test_again_and_again(played, access) -> None:
     assert _failed_at(cases, "good") == [None, None], cases["good"][-1].log
     # The control: a stuck bit in the second group's memory, still there when played again.
     assert _failed_at(cases, "stuck") == ["io_bist_fail = 0"] * 2, cases["stuck"][-1].log
+
+
+@pytest.mark.parametrize("access", list(ACCESS))
+def test_what_openocd_prints_is_where_the_memory_is_stuck(played, access) -> None:
+    bad = played[access]["recording, cpu bad"]
+    assert [p.failed_at for p in bad] == ["cpu_first_fail = 0"] * 2, bad[-1].log
+    assert [p.failures for p in bad] == [(f"cpu: ram0, address 5 (0x5), wrong bit 0 (0x{1:024X})",)] * 2
+
+
+@both
+def test_openocd_can_go_on_to_every_bad_controller(played, access) -> None:
+    (bad,) = played[access]["recording, both bad"]
+    assert bad.failures == (
+        f"cpu: ram0, address 5 (0x5), wrong bit 0 (0x{1:024X})",
+        "io: rf0 and rf1 failed. The first wrong read: rf0, address 5 (0x5), wrong bit 0 (0x01), data background 0",
+    ), bad.log
+    assert _failed_at(played[access], "recording, good") == [None]
 
 
 @both

@@ -55,7 +55,7 @@ covers installing without Nix and the tool versions needed.
 | Several memories | Any number of controllers in one MBIST top. One controller can test several memories in turn, and each controller can have its own clock |
 | Repair | Spare rows and columns, set from pins by a tester or worked out on the chip (self-repair) |
 | Programmable tests | Load another march test after tape-out, over JTAG or APB |
-| Access | JTAG TAP with plain JTAG or an IJTAG network, through [warptap](https://github.com/ranaumarnadeem/warptap); an APB register block with a C header for the chip's CPU |
+| Access | JTAG TAP with plain JTAG or an IJTAG network, through [warptap](https://github.com/ranaumarnadeem/warptap); an APB register block with a C header for the chip's CPU; a register that says where a memory failed |
 | In the field | Self-test at power-on, a stored repair that is reloaded after reset, and a test that keeps the memory's contents (one controller per design) |
 | Analysis | Fail bitmaps and diagnosis, repair yield, coverage per fault class for an FMEDA |
 | Algorithm research | Nine built-in march algorithms, your own in a text format, and a march-test synthesizer |

@@ -313,6 +313,7 @@ class Inserted:
     tap: dict[str, Any]
     tdr: Any = None  # warptap's TdrAccess, for plain JTAG
     registers: list[tuple[str, list[str]]] = field(default_factory=list)  # its registers, and whose ports each holds
+    first_fail: dict[str, Any] = field(default_factory=dict)  # each first_fail register's autombist.first_fail.parts
 
     def register_of(self) -> dict[str, str]:
         """Each instrument and the data register holding it, for plain JTAG."""
@@ -326,11 +327,13 @@ def insert(settings: JtagSettings) -> Inserted:
 
 
 def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
+    from autombist.first_fail import parts
     from autombist.testaccess import (
         DEFAULT_TCK_MAX_FREQ_HZ,
         controller_ports,
         describe_test_access_tap,
         insert_test_access_network,
+        jtag_ports,
         split_controller_ports,
         tap_facts,
         test_access_kwargs_from_config,
@@ -339,12 +342,14 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     tck_hz = (settings.tck_max_freq_mhz or DEFAULT_TCK_MAX_FREQ_HZ / 1e6) * 1e6
     branches, split = [], []
     owner: dict[str, str] = {}
+    first_fail: dict[str, Any] = {}
     for branch, ctrls in settings.branches:
         ports, controls, data = [], [], []
         for ctrl in ctrls:
             kwargs = test_access_kwargs_from_config(settings.snapshot(ctrl))
-            own = controller_ports(f"{ctrl}_", **kwargs)
+            own = jtag_ports(controller_ports(f"{ctrl}_", **kwargs))
             owner.update((p.name, ctrl) for p in own)
+            first_fail.update((p.name, parts(settings.controller(ctrl)["memories"], p.pins)) for p in own if p.pins)
             ports += own
             for kept, part in zip((controls, data), split_controller_ports(f"{ctrl}_", **kwargs)):
                 kept += part
@@ -354,6 +359,7 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
         registers = split_registers(split) if settings.registers == SPLIT else branches
         inserted = _insert_plain_jtag(settings, sources, registers, tck_hz)
         inserted.registers = [(name, list(dict.fromkeys(owner[p.name] for p in held))) for name, held in registers]
+        inserted.first_fail = first_fail
         return inserted
     verilog, graph, root = insert_test_access_network(
         sources, settings.top, branches, idcode_value=settings.idcode,
@@ -367,7 +373,7 @@ def _insert(settings: JtagSettings, sources: list[Path]) -> Inserted:
     tap = tap_facts(idcode_value=settings.idcode, description=description,
                     access_instruction=settings.access_instruction, has_idcode=settings.has_idcode)
     tap["access"] = "ijtag"
-    return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap)
+    return Inserted(settings, verilog, graph, root, description.icl, description.bsdl, tap, first_fail=first_fail)
 
 
 def split_registers(branches: list[tuple[str, list[Any], list[Any]]]) -> list[tuple[str, list[Any]]]:
@@ -444,9 +450,10 @@ def _runs_for(settings: JtagSettings, runs: list[TestRun]) -> list[list[Any]]:
         snapshot = settings.snapshot(run.controller)
         built_in = settings.controller(run.controller)["test"]
         clock = settings.controller(run.controller).get("clock", "clk")
+        first_fail = bool(snapshot.get("first_fail"))
         same = run.test in ("default", built_in) and run.background == 0 and not run.pause_cycles
         if same:
-            entry = ControllerRun(f"{run.controller}_", cycle_bound(bist_cycles(snapshot)), clock=clock)
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(bist_cycles(snapshot)), clock=clock, first_fail=first_fail)
         elif not snapshot.get("programmable_rtl"):
             raise JtagFlowError(
                 f"{run.controller} is not programmable: it runs only {built_in}. Make it programmable in "
@@ -458,7 +465,7 @@ def _runs_for(settings: JtagSettings, runs: list[TestRun]) -> list[list[Any]]:
                 load, cycles = program_load(snapshot, program, run.background, run.pause_cycles)
             except ProgramLoadError as exc:
                 raise JtagFlowError(f"{run.controller}: {exc}") from None
-            entry = ControllerRun(f"{run.controller}_", cycle_bound(cycles), load, clock)
+            entry = ControllerRun(f"{run.controller}_", cycle_bound(cycles), load, clock, first_fail)
         groups.setdefault(run.schedule, []).append(entry)
     return [groups[k] for k in sorted(groups)]
 
@@ -505,7 +512,7 @@ def _render(inserted: Inserted, out: Path, runs: list[TestRun], tool: str) -> An
     stil = StilTiming(tck_period_ns=1e9 / tck_hz, clk_period_ns=settings.clk_period_ns or DEFAULT_STIL_CLK_PERIOD_NS,
                       clocks=stil_clocks or ())
     idcode = inserted.tap["idcode"]
-    svf = SvfFacts(int(idcode, 16) if idcode else None, assumed_clocks(settings))
+    svf = SvfFacts(int(idcode, 16) if idcode else None, assumed_clocks(settings), inserted.first_fail)
     if inserted.tdr is not None:
         from autombist.testaccess import fresh_tdr_access
 

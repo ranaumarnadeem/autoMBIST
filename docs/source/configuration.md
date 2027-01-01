@@ -137,6 +137,7 @@ Guide: {doc}`configuring`, {doc}`multi-port-guide`.
 | `repair` | mapping | none | spare rows and columns and on-chip repair, see [repair](#repair) | {doc}`redundancy` |
 | `data_backgrounds` | `auto` or list | none (solid words) | the whole test runs once per word. `auto` derives the words from `data_width`; a list has at least one non-negative number, each within `data_width` bits and none twice. Refused with `programmable` | [Data backgrounds](configuring.md#data-backgrounds) |
 | `fail_ports` | boolean | `false` | adds each failing read's address and wrong bits to the wrapper's ports: `bist_fail_valid`, `bist_fail_addr`, `bist_fail_bitmask`, and `bist_fail_background` with several backgrounds. With several memories, `bist_fail_valid_<memory>` for each | [Failing reads](configuring.md#failing-reads-on-the-ports) |
+| `first_fail` | boolean | `false` | adds a register that keeps the first wrong read of a test, on `first_fail_valid`, `first_fail_addr`, `first_fail_bitmask`, and `first_fail_background` with several backgrounds. With several memories, `first_fail_valid_<memory>` for each. JTAG and APB read it | [The first failure](configuring.md#the-first-failure) |
 | `in_field` | boolean | `false` | adds a March SS test that keeps the memory's contents, on the `field_*` pins. One memory with one read/write port, and one such controller per design | {doc}`in-field` |
 | `clock` | string | `clk` | the clock the controller and its memories run on, a key of `clocks` | {doc}`spec-flow` |
 

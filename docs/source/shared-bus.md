@@ -66,11 +66,11 @@ address, data and write enable, and enables only the memory under test.
    if any memory failed.
 4. Drop `bist_start`.
 
-`bist_fail` does not say which memory failed. To find out, set `fail_ports:
-true` (`bist_fail_valid_<name>` is 1 in the cycle a read of that memory fails,
-see [Failing reads](configuring.md#failing-reads-on-the-ports)), use on-chip
-self-repair with the diagnosis log (per-memory `diag_*_<name>` outputs), or
-give each memory its own controller.
+`bist_fail` does not say which memory failed. To find out, set `first_fail: true`:
+`first_fail_valid_<name>` is then 1 for every memory that failed, and the register has the
+address and the bits of the first one ([The first failure](configuring.md#the-first-failure)).
+`fail_ports: true` shows every failing read in its own cycle instead, and on-chip
+self-repair has a diagnosis log per memory (`diag_*_<name>`).
 
 ## Repair
 
@@ -154,7 +154,5 @@ the per-memory instances. See {doc}`test-access` and {doc}`reports`.
 
 - All memories of one controller share one module, one geometry and one read
   latency.
-- `bist_fail` and `self_repair_fail` are combined over all memories; the
-  there is no pass or fail
-  result per memory. With `fail_ports: true`, `bist_fail_valid_<name>` shows each
-  failing read.
+- `bist_fail` and `self_repair_fail` are combined over all memories. With
+  `first_fail: true`, `first_fail_valid_<name>` says which memories failed.

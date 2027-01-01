@@ -129,8 +129,8 @@ Most of it is the cycle counter behind the limit.
 
 - It runs built-in tests only: no program is loaded at power-on.
 - `post_fail` says a controller failed, not which of its memories or which
-  address. Use the diagnosis log (`onchip_diagnosis`) or `fail_ports`
-  ({doc}`configuring`) for that.
+  address. With `first_fail: true` on the controller, a register says it, and the CPU or
+  your logic can read it after `post_done` ([The first failure](configuring.md#the-first-failure)).
 - A self-repair that found and fixed a fault reports a pass, the same as a
   memory with no fault.
 - It does not save or restore what the memories held. {doc}`in-field` does.

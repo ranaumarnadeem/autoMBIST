@@ -656,11 +656,86 @@
     assign background = {{ data_width }}'h{{ bg_hex|format(bg_words[0]) }};
 {% endif %}
 {%- endmacro %}
-{# fail_ports: the controller's fail stream on the wrapper's ports. Both bodies
-   place it just before u_algo_top, after mem_sel_q. The algo_fail_* nets are
-   the ones on-chip self-repair declares and reads; without it they are
-   declared here. #}
-{% macro fail_port_wiring() %}
+{# first_fail: a register for the first wrong read. It clears when the controller,
+   idle, sees its start, so a self-repair leaves what its last pass found. On a
+   shared bus the whole test clears it; a self-repair runs several passes per
+   memory there, and each clears only its own memory's part. #}
+{% macro first_fail_zero(indent) %}
+{% if has_bg_sequencer %}
+{{ indent }}first_fail_background <= '0;
+{% endif %}
+{{ indent }}first_fail_addr <= '0;
+{{ indent }}first_fail_bitmask <= '0;
+{%- endmacro %}
+{% macro first_fail_take(indent) %}
+{% if has_bg_sequencer %}
+{{ indent }}first_fail_background <= bg_q;
+{% endif %}
+{{ indent }}first_fail_addr <= algo_fail_addr;
+{{ indent }}first_fail_bitmask <= algo_fail_bitmask;
+{%- endmacro %}
+{% macro first_fail_register(start) %}
+{% if is_shared_bus %}
+    // The first wrong read, and which memories had one: bit k is mem_sel_q = k.
+    logic [{{ num_memories - 1 }}:0] first_fail_seen;
+    logic [{{ num_memories - 1 }}:0] first_fail_memory;
+    logic first_fail_clear;
+    assign first_fail_memory = {{ num_memories }}'d1 << mem_sel_q;
+{% for mem in memories %}
+    assign first_fail_valid_{{ mem.name }} = first_fail_seen[{{ loop.index0 }}];
+{% endfor %}
+{% if has_onchip_selfrepair %}
+    assign first_fail_clear = (shb_state_q == SHB_IDLE) && ((bist_start && test_mode) || self_repair_start);
+    // A self-repair tests a memory again after repairing it.
+    logic first_fail_again;
+    assign first_fail_again = algo_bist_start && !mbist_busy && !algo_bist_done;
+{% else %}
+    assign first_fail_clear = (shb_state_q == SHB_IDLE) && ({{ start }});
+{% endif %}
+    always_ff @(posedge clk{{ reset_edge }}) begin
+        if (!rst_n) begin
+            first_fail_seen <= '0;
+{{ first_fail_zero("            ") }}
+        end else if (first_fail_clear) begin
+            first_fail_seen <= '0;
+{{ first_fail_zero("            ") }}
+{% if has_onchip_selfrepair %}
+        end else if (first_fail_again) begin
+            first_fail_seen <= first_fail_seen & ~first_fail_memory;
+            if ((first_fail_seen & ~first_fail_memory) == '0) begin
+{{ first_fail_zero("                ") }}
+            end
+{% endif %}
+        end else if (algo_fail_valid) begin
+            first_fail_seen <= first_fail_seen | first_fail_memory;
+            if (first_fail_seen == '0) begin
+{{ first_fail_take("                ") }}
+            end
+        end
+    end
+{% else %}
+    // The first wrong read.
+    logic first_fail_clear;
+    assign first_fail_clear = ({{ start }}) && !mbist_busy && !bist_done;
+    always_ff @(posedge clk{{ reset_edge }}) begin
+        if (!rst_n) begin
+            first_fail_valid <= 1'b0;
+{{ first_fail_zero("            ") }}
+        end else if (first_fail_clear) begin
+            first_fail_valid <= 1'b0;
+{{ first_fail_zero("            ") }}
+        end else if (algo_fail_valid && !first_fail_valid) begin
+            first_fail_valid <= 1'b1;
+{{ first_fail_take("            ") }}
+        end
+    end
+{% endif %}
+{%- endmacro %}
+{# fail_ports and first_fail: what reads the controller's fail stream besides
+   on-chip self-repair. Both bodies place it just before u_algo_top, after
+   mem_sel_q. The algo_fail_* nets are the ones on-chip self-repair declares and
+   reads; without it they are declared here. #}
+{% macro fail_stream(start) %}
 {% if not has_onchip_selfrepair %}
     logic                  algo_fail_valid;
     logic [ADDR_WIDTH-1:0] algo_fail_addr;
@@ -668,6 +743,7 @@
 {% if not has_onchip_col_repair %}
     logic [DATA_WIDTH-1:0] algo_fail_bitmask;
 {% endif %}
+{% if fail_ports %}
 {% if is_shared_bus %}
 {% for mem in memories %}
     assign bist_fail_valid_{{ mem.name }} = algo_fail_valid && (mem_sel_q == {{ loop.index0 }});
@@ -680,6 +756,13 @@
 {% endif %}
     assign bist_fail_addr    = algo_fail_addr;
     assign bist_fail_bitmask = algo_fail_bitmask;
+{% endif %}
+{% if first_fail %}
+{% if fail_ports or not has_onchip_col_repair %}
+
+{% endif %}
+{{ first_fail_register(start) }}{# the macro ends with a block tag #}
+{% endif %}
 {%- endmacro %}
 {# The shared-bus sequencer: one controller run per memory, mem_sel_q = 0..N-1.
    Shared by the single- and multi-port bodies. #}
@@ -910,6 +993,25 @@ module {{ wrapper_module_name }} #(
   , output logic field_fail
   , output logic field_stopped
 {% endif %}
+{% if first_fail %}
+  // The first wrong read of the last test: its address and its wrong bits. Kept
+  // until the next test starts; all 0 when no read was wrong.
+{% if is_shared_bus %}
+  // Every memory has a valid of its own. The rest is of the first memory with
+  // one, in this order, which is the order they are tested in.
+{% for mem in memories %}
+  , output logic first_fail_valid_{{ mem.name }}
+{% endfor %}
+{% else %}
+  , output logic first_fail_valid
+{% endif %}
+  , output logic [ADDR_WIDTH-1:0] first_fail_addr
+  , output logic [DATA_WIDTH-1:0] first_fail_bitmask
+{% if has_bg_sequencer %}
+  // The data background of that read, counted from 0 in the order they run.
+  , output logic [{{ bg_bits - 1 }}:0] first_fail_background
+{% endif %}
+{% endif %}
 {% if fail_ports %}
   // Each failing read, live: at a rising clk edge with the fail_valid 1,
   // bist_fail_addr is its address and bist_fail_bitmask its wrong bits.
@@ -1115,8 +1217,8 @@ module {{ wrapper_module_name }} #(
 {{ background_logic("algo_bist_start", "algo_bist_done", "algo_bist_fail") if is_shared_bus else background_logic(start_signal, "bist_done", "bist_fail") }}{# the macro ends with a block tag #}
 
 {% endif %}
-{% if fail_ports %}
-{{ fail_port_wiring() }}
+{% if fail_ports or first_fail %}
+{{ fail_stream(start_signal) }}{# the macro ends with a block tag #}
 
 {% endif %}
     {{ algo_top_module }} #(
@@ -1159,11 +1261,11 @@ module {{ wrapper_module_name }} #(
         .bist_done(bist_done),
         .bist_fail(bist_fail),
 {% endif %}
-{% if has_onchip_selfrepair or fail_ports %}
+{% if has_onchip_selfrepair or fail_ports or first_fail %}
         .bist_fail_valid(algo_fail_valid),
         .bist_fail_addr(algo_fail_addr),
 {% endif %}
-{% if has_onchip_col_repair or fail_ports %}
+{% if has_onchip_col_repair or fail_ports or first_fail %}
         .bist_fail_bitmask(algo_fail_bitmask),
 {% endif %}
         .sram_clk0(mbist_sram_clk),
@@ -1822,8 +1924,8 @@ module {{ wrapper_module_name }} #(
 {{ background_logic("algo_bist_start", "algo_bist_done", "algo_bist_fail") if is_shared_bus else background_logic(start_signal, "bist_done", "bist_fail") }}{# the macro ends with a block tag #}
 
 {% endif %}
-{% if fail_ports %}
-{{ fail_port_wiring() }}
+{% if fail_ports or first_fail %}
+{{ fail_stream(start_signal) }}{# the macro ends with a block tag #}
 
 {% endif %}
     {{ algo_top_module }} #(
@@ -1866,11 +1968,11 @@ module {{ wrapper_module_name }} #(
         .bist_done(bist_done),
         .bist_fail(bist_fail),
 {% endif %}
-{% if has_onchip_selfrepair or fail_ports %}
+{% if has_onchip_selfrepair or fail_ports or first_fail %}
         .bist_fail_valid(algo_fail_valid),
         .bist_fail_addr(algo_fail_addr),
 {% endif %}
-{% if has_onchip_col_repair or fail_ports %}
+{% if has_onchip_col_repair or fail_ports or first_fail %}
         .bist_fail_bitmask(algo_fail_bitmask),
 {% endif %}
         {% for pname, pdata in normalized_ports.items() %}

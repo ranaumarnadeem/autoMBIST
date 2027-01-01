@@ -86,11 +86,16 @@ class TestAccessPort:
     it. ``name`` is the real port name on the wrapper module (verbatim, not
     normalized) -- what the generated Verilog actually calls it. ``width`` defaults to
     1 (every port this module wrapped before wide-port support) -- see
-    classify_test_access_ports for which ports are actually wide and why."""
+    classify_test_access_ports for which ports are actually wide and why.
+
+    JTAG reads the status ports with the same ``part_of`` as one, of that name
+    (:func:`jtag_ports`). ``pins`` are the (name, width) of the ports such a one holds."""
 
     name: str
     role: str  # "control" (WRITE) or "status" (READ) -- see classify_test_access_ports
     width: int = 1
+    part_of: str | None = None
+    pins: tuple[tuple[str, int], ...] = ()
 
 
 TestAccessPort.__test__ = False  # not a pytest test class -- the name just starts with "Test"
@@ -198,6 +203,8 @@ def classify_test_access_ports(
     data_width: int = 0,
     pause_bits: int = 0,
     field_pattern_bits: int = 0,
+    first_fail: bool = False,
+    background_bits: int = 0,
 ) -> list[TestAccessPort]:
     """The control/status ports a generated wrapper exposes, for this redundancy
     configuration -- mirrors wrapper_template.j2's own has_onchip_selfrepair /
@@ -296,6 +303,13 @@ def classify_test_access_ports(
             TestAccessPort("field_fail", "status"),
             TestAccessPort("field_stopped", "status"),
         ]
+    # The first wrong read (first_fail: in the config).
+    if first_fail:
+        pins = [*((f"first_fail_valid{s}", 1) for s in suffixes),
+                ("first_fail_addr", addr_width), ("first_fail_bitmask", data_width)]
+        if background_bits > 0:
+            pins.append(("first_fail_background", background_bits))
+        ports += [TestAccessPort(name, "status", width, part_of="first_fail") for name, width in pins]
     return ports
 
 
@@ -315,18 +329,25 @@ def build_instrument_specs(ports: list[TestAccessPort], *, capture_sync: bool = 
     domain and Capture-DR samples them on TCK, so without one a capture near a status
     change can go metastable. A capture then shows the status as it was two TCK edges
     earlier, which is right for statuses that settle (done, fail, a logged address) and
-    is why the PDL reads them only after the run loop."""
+    is why the PDL reads them only after the run loop.
+
+    A port :func:`jtag_ports` made of several is bound the other way round, last pin's last
+    bit first: an instrument's last bit leaves the chip first, so a scan then holds the value
+    as a number, with the first pin at the bottom. It gets no synchronizer. It is the
+    first-failure register, which stands still once the test is done and is read only then,
+    and two flops for each of its bits would be half of its cost."""
     _require_warptap()
     specs = []
     for p in ports:
         if p.width < 1:
             raise ValueError(f"port {p.name!r} has invalid width {p.width} (must be >= 1)")
         direction = InstrumentDirection.WRITE if p.role == "control" else InstrumentDirection.READ
-        sync = {"capture_sync": True} if capture_sync and direction is InstrumentDirection.READ else {}
+        sync = {"capture_sync": True} if capture_sync and direction is InstrumentDirection.READ and not p.pins else {}
+        bits = [SignalBinding(name, i) for name, width in p.pins for i in range(width)][::-1]
         try:
             spec = InstrumentSpec(
                 p.name, width=p.width, capture_value=0, direction=direction,
-                signal_bits=tuple(SignalBinding(p.name, i) for i in range(p.width)), **sync,
+                signal_bits=tuple(bits or (SignalBinding(p.name, i) for i in range(p.width))), **sync,
             )
         except TypeError as exc:
             if not sync or "capture_sync" not in str(exc):
@@ -419,7 +440,19 @@ def wrap_test_access(
 def controller_ports(prefix: str, **kwargs: Any) -> list[TestAccessPort]:
     """One controller's ports (classify_test_access_ports) as an MBIST top names
     them: ``<prefix><port>``, e.g. ``mbist1_bist_start``."""
-    return [TestAccessPort(f"{prefix}{p.name}", p.role, p.width) for p in classify_test_access_ports(**kwargs)]
+    return [TestAccessPort(f"{prefix}{p.name}", p.role, p.width, p.part_of and f"{prefix}{p.part_of}")
+            for p in classify_test_access_ports(**kwargs)]
+
+
+def jtag_ports(ports: Sequence[TestAccessPort]) -> list[TestAccessPort]:
+    """``ports`` as JTAG reads them: those with the same ``part_of`` as one port, in the
+    place of the first. A player that stops at the first failed check then shows all of it."""
+    joined: dict[str, list[TestAccessPort]] = {}
+    for p in ports:
+        joined.setdefault(p.part_of or p.name, []).append(p)
+    return [some[0] if some[0].part_of is None else
+            TestAccessPort(name, some[0].role, sum(p.width for p in some), pins=tuple((p.name, p.width) for p in some))
+            for name, some in joined.items()]
 
 
 #: The one-bit controls and results every run uses. With plain JTAG they get a short
@@ -434,9 +467,10 @@ _CONTROL_PORTS = frozenset({
 
 
 def split_controller_ports(prefix: str, **kwargs: Any) -> tuple[list[TestAccessPort], list[TestAccessPort]]:
-    """:func:`controller_ports` in two lists: the controls and results a run scans over and
-    over (:data:`_CONTROL_PORTS`), and the data it writes or reads once, if at all."""
-    ports = controller_ports(prefix, **kwargs)
+    """:func:`controller_ports`, as JTAG reads them, in two lists: the controls and results a
+    run scans over and over (:data:`_CONTROL_PORTS`), and the data it writes or reads once,
+    if at all."""
+    ports = jtag_ports(controller_ports(prefix, **kwargs))
     control = [p for p in ports if p.name[len(prefix):] in _CONTROL_PORTS]
     return control, [p for p in ports if p not in control]
 
@@ -904,6 +938,13 @@ def test_access_kwargs_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
         output["onchip_repair_output"] = True
     if config.get("in_field"):
         program["field_pattern_bits"] = _config_int(config, "field_pattern_bits", "", minimum=1)
+    if _config_bool(config, "first_fail", ""):
+        backgrounds = config.get("data_backgrounds") or [0]
+        if not isinstance(backgrounds, list):
+            raise ValueError(f"config data_backgrounds must be a list of words, got {backgrounds!r}")
+        output["first_fail"] = True
+        program["data_width"] = _config_int(config, "data_width", "", minimum=1)
+        program["background_bits"] = (len(backgrounds) - 1).bit_length()
     return {
         **columns,
         **program,

@@ -934,6 +934,28 @@ def patterns_cmd(
         typer.echo(f"  {'Clock:':<11}{_assumed_text(result.assumed)}")
 
 
+@app.command("first-fail")
+def first_fail_cmd(
+    svf: Path = typer.Argument(..., help="The SVF file that was played"),
+    line: int = typer.Option(..., "--line", help="The line of the failed check, as the player gives it"),
+    read: str = typer.Option(..., "--read", help="The value it read there, in hex"),
+) -> None:
+    """Say which memory failed, and where, from what a JTAG player printed.
+
+    For a controller with `first_fail: true`. OpenOCD stops at the check of its
+    register with `tdo check error at line <line>` and `READ = <value>`.
+
+    Examples:
+      autombist first-fail out/jtag/mbist_top_run_mbist.svf --line 55 --read 0x1067
+    """
+    from autombist.first_fail import explain
+
+    try:
+        typer.echo(explain(svf.read_text(encoding="utf-8"), line, read))
+    except (ValueError, OSError) as exc:
+        _fail(str(exc))
+
+
 def _load_failure_rates(path: Path) -> object:
     """A --failure-rates file: JSON by its .json suffix, YAML otherwise. Both
     refuse a fault class given twice, and the YAML reader takes `1e-9` as a

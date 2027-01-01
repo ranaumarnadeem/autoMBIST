@@ -269,6 +269,7 @@ class TclShell:
             "run": self._cmd_run,
             "add_jtag": self._cmd_add_jtag,
             "patterns": self._cmd_patterns,
+            "first_fail": self._cmd_first_fail,
             "test": self._cmd_test,
             "harden": self._cmd_harden,
             "fix_lef_units": self._cmd_fix_lef_units,
@@ -292,6 +293,7 @@ class TclShell:
         "run": "generate then simulate; returns the coverage (autombist run)",
         "add_jtag": "put the MBIST top behind JTAG (autombist add_jtag)",
         "patterns": "tester patterns for a recorded chip (autombist patterns)",
+        "first_fail": "where a memory failed, from what a JTAG player printed (autombist first-fail)",
         "test": "an algorithm or FSM fault campaign (autombist test)",
         "harden": "harden a design with LibreLane (autombist harden)",
         "fix_lef_units": "fix an OpenRAM LEF's units declaration (autombist fix-lef-units)",
@@ -435,6 +437,18 @@ class TclShell:
         self._puts(f"STIL: {result.files.stil}")
         self._puts(f"SVF: {result.files.svf}")
         return str(result.files.stil.parent)
+
+    def _cmd_first_fail(self, *args: str) -> str:
+        from .first_fail import explain
+
+        svf, args = _positional(args, "out/jtag/mbist_top_run_mbist.svf")
+        flags = _parse_flags(args)
+        line, read = _pop_required_int(flags, "-line"), _pop_required(flags, "-read")
+        _reject_unknown(flags)
+        try:
+            return explain(Path(svf).read_text(encoding="utf-8"), line, read)
+        except (ValueError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
 
     def _cmd_simulate(self, *args: str) -> Any:
         flags = _parse_flags(args)
