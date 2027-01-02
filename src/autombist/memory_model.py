@@ -28,7 +28,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .manifest import _geometry, _memory_connection_widths, _ports, _redundancy_flags, tie_pin_widths
+from .generator import write_mask
+from .manifest import _geometry, _memory_connection_widths, _ports, _redundancy_flags, extra_pin_widths
 
 
 class MemoryModelError(ValueError):
@@ -82,8 +83,9 @@ def render_memory_model(config: dict[str, Any], *, stuck_masks: tuple[str, str] 
             add(pdata["spare_wen"], f"input  wire [{spare_w - 1}:0] {pdata['spare_wen']}")
         if ptype in ("r", "rw"):
             add(pdata["dout"], f"output reg  [{data_w - 1}:0] {pdata['dout']}")
-    # Pins the wrapper ties (an OpenRAM write mask): declared, unused by the model.
-    for pin, width in tie_pin_widths(config).items():
+    # Pins the wrapper ties: declared, unused by the model. The write mask too, which
+    # _port_behavior reads.
+    for pin, width in extra_pin_widths(config).items():
         add(pin, f"input  wire [{width - 1}:0] {pin}")
 
     # A compiled multi-port macro (OpenRAM's among them) does not define a read of the
@@ -99,7 +101,7 @@ def render_memory_model(config: dict[str, Any], *, stuck_masks: tuple[str, str] 
     for i, pdata in enumerate(ports):
         body += _port_behavior(i, pdata, addr_w=addr_w, data_w=data_w, lanes=lanes,
                                latency=latency, we_active_low=we_active_low, collide=collide,
-                               masked=stuck_masks is not None, col_bits=col_bits)
+                               masked=stuck_masks is not None, col_bits=col_bits, wmask=write_mask(config))
     if collide:
         for i, pdata in enumerate(ports):
             if pdata["type"] in ("r", "rw"):
@@ -184,11 +186,19 @@ def _row_base(addr: str, addr_w: int, col_bits: int) -> str:
 
 
 def _store(addr: str, din: str, spare_wen: str | None, lanes: int, k: str,
-           spare_addr: str | None = None) -> list[str]:
+           spare_addr: str | None = None, mask: tuple[str, dict[str, Any]] | None = None) -> list[str]:
     """Statements writing ``din`` to ``mem[addr]``: the logical bits always, and a
     spare lane only under its ``spare_wen`` bit (a spare lane is never written as a
     side effect of a word store), into ``mem[spare_addr]`` when the spare cell is
-    shared by a physical row."""
+    shared by a physical row. With ``mask`` (the write mask's net, 1 to write, and
+    its shape) each group of bits only under its mask bit; never with spare lanes."""
+    if mask is not None:
+        net, shape = mask
+        group = f"{k}*{shape['size']} +: {shape['size']}"
+        return [
+            f"for ({k} = 0; {k} < {shape['width']}; {k} = {k} + 1)",
+            f"    if ({net}[{k}]) mem[{addr}][{group}] <= {din}[{group}];",
+        ]
     if lanes == 0 or spare_wen is None:
         return [f"mem[{addr}] <= {din};"]
     spare = spare_addr or addr
@@ -260,6 +270,7 @@ def _read_function(
 def _port_behavior(
     i: int, pdata: dict[str, Any], *, addr_w: int, data_w: int, lanes: int, latency: int,
     we_active_low: bool, collide: bool = False, masked: bool = False, col_bits: int = 0,
+    wmask: dict[str, Any] | None = None,
 ) -> list[str]:
     p = f"p{i}"
     ptype = pdata["type"]
@@ -283,7 +294,12 @@ def _port_behavior(
             out.append(f"    reg [{data_w - 1}:0] {p}_din_q;")
         if spare_q:
             out.append(f"    reg [{lanes - 1}:0] {p}_spare_q;")
-        if spare_wen:
+        if wmask:  # 1 to write, whatever the pin's own polarity
+            bits = f"[{wmask['width'] - 1}:0]"
+            out.append(f"    wire {bits} {p}_wmask = {'~' if wmask['active_low'] else ''}{pdata['wmask']};")
+            if latency == 0:
+                out.append(f"    reg {bits} {p}_wmask_q;")
+        if spare_wen or wmask:
             out.append(f"    integer {k};")
 
     out.append(f"    always @(posedge {clk}) begin")
@@ -292,6 +308,8 @@ def _port_behavior(
         out.append(f"        {p}_we_q   <= {we};")
         if latency == 0:
             out.append(f"        {p}_din_q  <= {din};")
+            if wmask:
+                out.append(f"        {p}_wmask_q <= {p}_wmask;")
     if spare_q:
         out.append(f"        {p}_spare_q <= {spare_wen}[{lanes - 1}:0];")
     if latency == 0:
@@ -301,12 +319,14 @@ def _port_behavior(
             out.append(f"        if (!{p}_csb_q && {write_q}) begin")
             out += [f"            {s}" for s in _store(
                 f"{p}_addr_q", f"{p}_din_q", f"{p}_spare_q" if spare_wen else None, lanes, k,
-                _row_base(f"{p}_addr_q", addr_w, col_bits) if col_bits else None)]
+                _row_base(f"{p}_addr_q", addr_w, col_bits) if col_bits else None,
+                (f"{p}_wmask_q", wmask) if wmask else None)]
             out.append("        end")
     elif has_we:
         out.append(f"        if (!{csb} && {write_live}) begin")
         out += [f"            {s}" for s in _store(addr, din, spare_wen, lanes, k,
-                                                    _row_base(addr, addr_w, col_bits) if col_bits else None)]
+                                                    _row_base(addr, addr_w, col_bits) if col_bits else None,
+                                                    (f"{p}_wmask", wmask) if wmask else None)]
         out.append("        end")
     if does_read:
         if collide:  # _read_function reads the row's shared spare cells itself

@@ -49,6 +49,7 @@ class PortShape:
     type: str
     signals: dict[str, str]
     we_active_low: bool | None = None  # None: the name doesn't say
+    wmask: str | None = None  # a writing port's write mask; the pin is in unplaced too, since it can also be tied
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ class MemoryShape:
     words: int | None = None       # OpenRAM's "Words:" header, when present
     word_size: int | None = None   # OpenRAM's "Word size:" header, when present
     ignored: tuple[str, ...] = field(default=())     # power pins
-    unplaced: tuple[str, ...] = field(default=())    # pins with no role (e.g. wmask0)
+    unplaced: tuple[str, ...] = field(default=())    # pins the test has no role for (e.g. wmask0)
     unplaced_widths: tuple[int, ...] = field(default=())  # their widths, in the same order
 
     @property
@@ -97,6 +98,7 @@ _RULES: tuple[tuple[str, re.Pattern[str], bool | None], ...] = (
     ("din", re.compile(r"^(din|di|d|wdata|data_in)$", re.I), None),
     ("dout", re.compile(r"^(dout|do|q|rdata|data_out)$", re.I), None),
 )
+_WMASK = re.compile(r"^wmask$", re.I)  # one bit per group of data bits, 1 to write it (OpenRAM, SRAM22)
 _INDEX = re.compile(r"^(.*?)(\d*)$")
 
 
@@ -148,6 +150,9 @@ def classify_ports(module: str, pins: list[Pin], header: str = "") -> MemoryShap
     if not groups:
         raise MacroReadError(f"{module}: no memory pins found (expected names like clk0, addr0, din0, dout0)")
 
+    # A port's write mask has the port's index, or none when the ports share one.
+    masks = {_INDEX.match(name).group(2): name  # type: ignore[union-attr]
+             for name in unplaced if _WMASK.match(_INDEX.match(name).group(1))}  # type: ignore[union-attr]
     ports: list[PortShape] = []
     for index in sorted(groups, key=lambda i: (len(i), i)):
         group = groups[index]
@@ -173,6 +178,7 @@ def classify_ports(module: str, pins: list[Pin], header: str = "") -> MemoryShap
             type=kind,
             signals={role: pin.name for role, pin in group.items()},
             we_active_low=polarity.get(index) if "we" in group else None,
+            wmask=masks.get(index, masks.get("")) if kind != "r" else None,
         ))
 
     def widths(role: str) -> set[int]:

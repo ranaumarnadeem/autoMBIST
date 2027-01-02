@@ -482,6 +482,8 @@ Requires `onchip_selfrepair: true`.
 ## Limits
 
 - Columns-only redundancy (`num_spare_rows: 0`) is not supported.
+- Spare columns don't follow a write mask, so they don't work together with
+  [byte writes](configuring.md#byte-writes). Tie the mask, or use spare rows only.
 - `--test` (fault injection) is not supported on a controller with a
   `repair:` block.
 - The repair is lost at a reset unless you store it, with `repair_store:`

@@ -489,8 +489,9 @@ Write a starter project: `mbist.yml`, `openram.yml`, a `Makefile` and a sample
 memory model `sram_1rw.v`. With `--memory`, write only `mbist.yml`
 for your own memories: one memory and one controller per model, the size and
 pins read from the model with yosys, and every value the model can't give
-(a write-enable polarity the pin name doesn't say, a pin with no MBIST role such
-as a write mask) written in and marked `CHECK`.
+(a write-enable polarity the pin name doesn't say, a pin with no MBIST role)
+written in and marked `CHECK`. For a write mask it writes a comment that names the
+pin the MBIST top gets, and the `tie:` line for a design that only writes whole words.
 
 ```bash
 autombist init [OPTIONS]

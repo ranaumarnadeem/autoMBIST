@@ -833,6 +833,8 @@ async def _functional_fail_scan(
     dut.func_we.value = 0
     dut.func_addr.value = 0
     dut.func_din.value = 0
+    if hasattr(dut, "func_wmask"):   # byte writes: this scan writes whole words
+        dut.func_wmask.value = (1 << len(dut.func_wmask)) - 1
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)

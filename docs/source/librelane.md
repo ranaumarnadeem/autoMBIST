@@ -24,8 +24,8 @@ responsibility ends.
    it ([LEF units](#lef-units)).
 3. Point the memory's `model:` in `mbist.yml` at the macro's Verilog model,
    with `read_latency: 0`, the read timing of an OpenRAM macro, and
-   `tie: { wmask0: all-ones }` (see {doc}`configuring`), and run
-   `autombist generate mbist.yml`
+   `tie: { wmask0: all-ones }` if your design only writes whole words (see
+   [Byte writes](configuring.md#byte-writes)), and run `autombist generate mbist.yml`
    ([The macro contract](#the-macro-contract)).
 4. Write a harden config ([The harden config](#the-harden-config)) and emit
    the LibreLane config. Inspect it, then run it:

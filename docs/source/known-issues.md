@@ -51,6 +51,8 @@ These combinations are refused by `generate` with a message naming them:
   `num_spare_cols > 0`).
 - Spare columns with `onchip_selfrepair` but without `onchip_col_repair`.
 - `onchip_analyzer: deferred` without `onchip_col_repair`.
+- Spare columns on a memory with [byte writes](configuring.md#byte-writes): a spare column doesn't
+  follow the write mask. Repair with spare rows, or tie the mask.
 - `num_spare_rows * words_per_row` greater than `2**addr_width`.
 - `--fault-type port-coupling` on a controller whose test is not `march-1r1w`.
 - `in_field` on more than one controller, on a controller with several memories,
@@ -69,6 +71,10 @@ Other limits of the generated RTL:
   pause. For a data-retention test, or for March B, March Y or March RAW1, make
   the controller programmable ({doc}`programmable`).
 - `march-ss` and `march-c-plus` exist for single-port memories only.
+- No test checks the bits of a write mask one by one. A mask bit that never lets a write through
+  is found. One that always does is not, because every test write uses all bits. This holds
+  for a tied mask too.
+- With `generate --test`, the fault-injection memory writes whole words, whatever the mask pin does.
 - The on-chip 2D analyzer is a single-pass heuristic, not BIRA's exhaustive
   search. It can declare a repairable fail map unrepairable; it never passes
   a chip that is not repaired, since the verify pass re-runs the BIST. The

@@ -94,12 +94,13 @@ behavioral model must accept those parameters.
 ## Pins
 
 The model's pins are found by name: `clk0`, `csb0`, `web0` or `we0`, `addr0`,
-`din0`, `dout0` and `spare_wen0`. A pin with no MBIST role, such as an
-OpenRAM macro's `wmask0`, must be tied in the spec:
+`din0`, `dout0` and `spare_wen0`. An OpenRAM macro's `wmask0` becomes a pin of the
+MBIST top, for [byte writes](#byte-writes). Any other pin must be tied in the spec,
+for example a test input that stays at 0:
 
 ```yaml
 memories:
-  ram0: { model: macros/sky130_sram_32b256w.v, tie: { wmask0: all-ones } }
+  ram0: { model: macros/my_sram.v, tie: { tm: all-zeros } }
 ```
 
 A tie is `all-ones`, `all-zeros`, a number, or a sized literal like `4'hF`.
@@ -117,6 +118,7 @@ flat form:
 | `we` | write enable | yes |
 | `csb` | chip select, active low | yes |
 | `spare_wen` | spare-column write enable | no (see {doc}`redundancy`) |
+| `wmask` | write mask, one bit per group of data bits | no (see [Byte writes](#byte-writes)) |
 
 ```yaml
 memories:
@@ -143,6 +145,61 @@ is refused. An unknown role, such as `csbb`, is refused with a suggestion.
 
 Two-port memories use a named form of `ports:` with a `type:` per port; see
 {doc}`multi-port-guide`.
+
+### Byte writes
+
+Many memories have a write mask: one input bit per group of data bits, so that a CPU can
+change one byte of a word. OpenRAM calls it `wmask0`, with one bit per 8 data bits.
+autoMBIST finds a pin of that name and gives the MBIST top a pin for it:
+
+```yaml
+memories:
+  ram0: { model: macros/sky130_sram_32b256w.v, read_latency: 0 }
+```
+
+```verilog
+input  logic ram0_we,
+input  logic [3:0] ram0_wmask,
+```
+
+Your logic drives `ram0_wmask` together with `ram0_we`: a 1 writes that byte, a 0 keeps it.
+It has no effect on a read. Every test, a self-repair and the in-field test write whole words,
+whatever is on the pin. In the hardware this is one multiplexer per mask bit.
+
+If your design only writes whole words, tie the pin instead. The MBIST top then has no
+pin for it:
+
+```yaml
+memories:
+  ram0: { model: macros/sky130_sram_32b256w.v, read_latency: 0, tie: { wmask0: all-ones } }
+```
+
+For a mask with another name, give the pins by hand. This one has a mask bit for each data bit
+and writes where it is 0:
+
+```yaml
+memories:
+  ram0:
+    module: my_sram
+    addr_width: 10
+    data_width: 32
+    we_active_low: true
+    write_size: 1
+    wmask_active_low: true
+    ports: { clk: CLK, addr: A, din: D, dout: Q, we: WEN, csb: CEN, wmask: BWEB }
+```
+
+`write_size` is the number of data bits one mask bit covers: 8 for bytes. With a model it is
+read from the model. Mask bit 0 covers the lowest data bits. On the MBIST top
+a 1 always writes, whatever `wmask_active_low` says.
+
+Limits:
+
+- The test doesn't check the mask bits one by one. A mask bit that never lets a write through
+  fails the test. One that always does passes, because every test write uses all bits.
+- Byte writes don't work together with spare columns ({doc}`redundancy`). Spare rows are fine.
+- On a memory with two writing ports, both masks are connected or both are tied.
+- A memory with no write enable of its own, only one enable per byte, is not supported.
 
 ## Read latency
 
@@ -308,6 +365,7 @@ memory and no repair:
 | `func_addr` | in | functional address, `addr_width` bits |
 | `func_din` | in | functional write data |
 | `func_we` | in | functional write request, active high whatever `we_active_low` is |
+| `func_wmask` | in | with a write mask: 1 to write that group of data bits, whatever the memory's own polarity ([Byte writes](#byte-writes)) |
 | `func_dout` | out | read data |
 
 On the MBIST top, the test pins are `<controller>_test_mode`,

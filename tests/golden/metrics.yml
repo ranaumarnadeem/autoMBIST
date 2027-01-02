@@ -46,6 +46,10 @@ march-c-rl2-fixed-geometry:
   bist_cycles: 481
   cells: 201
   flops: 17
+march-c-write-mask:
+  bist_cycles: 321
+  cells: 183
+  flops: 14
 march-raw:
   bist_cycles: 577
   cells: 193
@@ -62,6 +66,11 @@ mats-plus:
   bist_cycles: 193
   cells: 141
   flops: 15
+onchip-selfrepair-write-mask-low:
+  bist_cycles: 401
+  cells: 338
+  flops: 41
+  selfrepair_cycles: 807
 programmable-1r1w:
   bist_cycles: 281
   cells: 541
@@ -187,6 +196,10 @@ shared-bus-2rw-backgrounds-first-fail:
 shared-bus-2rw-tester-2d:
   bist_cycles: 490
   cells: 453
+  flops: 27
+shared-bus-2rw-write-mask:
+  bist_cycles: 490
+  cells: 277
   flops: 27
 shared-bus-fail-ports:
   bist_cycles: 1209

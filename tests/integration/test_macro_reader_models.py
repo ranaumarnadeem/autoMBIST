@@ -74,7 +74,8 @@ def test_init_memory_writes_a_spec_for_real_models_that_loads(tmp_path):
         "mbist_sram_1r1w_dut": ("march-1r1w", "sram_1r1w_dut"),
         "mbist_sram_1rw": ("march-c", "sram_1rw"),
     }
-    assert builds["mbist_sky130_sram_32b256w"].config["tie_pins"] == {"wmask0": "4'hF"}
+    config = builds["mbist_sky130_sram_32b256w"].config
+    assert config["write_size"] == 8 and config["ports"]["wmask"] == "wmask0" and "tie_pins" not in config
     again = CliRunner().invoke(app, ["init", "--out", str(tmp_path), "--memory", str(HW / "sram_1rw.v")])
     assert again.exit_code == 1 and "Refusing to overwrite" in again.output
 

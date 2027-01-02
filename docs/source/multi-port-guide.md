@@ -91,7 +91,8 @@ The wrapper has one functional port set, `func_csb`, `func_addr`,
 test mode it drives every port of the memory with the same address, and
 `func_dout` comes from the read port (`march-1r1w`) or port 0
 (`march-2rw`). The wrapper does not give mission mode independent access to
-the two ports.
+the two ports. With a [write mask](configuring.md#byte-writes), `func_wmask` goes to every port that
+writes, so both ports of an `rw` + `rw` memory need one.
 
 ## What the algorithms do
 

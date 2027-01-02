@@ -133,6 +133,9 @@ async def _trial(dut, addr_width, data_width, read_latency):
     dut.func_we.value = 0
     dut.func_addr.value = 0
     dut.func_din.value = 0
+    mask = _signal(dut, "func_wmask")
+    if mask is not None:  # byte writes: the scan writes whole words
+        mask.value = (1 << len(mask)) - 1
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)

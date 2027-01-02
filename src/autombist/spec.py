@@ -8,8 +8,8 @@ engine below is unchanged::
 
     name: mychip_mbist
     memories:
-      ram0: { model: macros/sram_32x256.v, tie: { wmask0: all-ones } }
-      ram1: { model: macros/sram_32x256.v, tie: { wmask0: all-ones } }
+      ram0: { model: macros/sram_32x256.v }
+      ram1: { model: macros/sram_32x256.v }
       fb0:  { model: macros/rf_2p_16x64.v }
     controllers:
       mbist1: { memories: [ram0, ram1], test: march-c,
@@ -40,7 +40,7 @@ from typing import Any
 import yaml
 
 from autombist.clocks import MAIN_CLOCK, RESET
-from autombist.macro_reader import MacroReadError, MemoryShape, read_model
+from autombist.macro_reader import MacroReadError, MemoryShape, PortShape, read_model
 from autombist.word_oriented import parse_backgrounds
 from autombist.yaml_io import describe_yaml_error, load_user_yaml
 
@@ -57,7 +57,7 @@ _CLOCK_KEYS = ("period_ns",)
 _NOT_A_CLOCK = (RESET, "tck", "tms", "tdi", "tdo", "trst_n")  # the MBIST top's and the TAP's other pins
 _MEMORY_KEYS = (
     "model", "module", "ports", "we_active_low", "read_latency", "addr_width", "data_width",
-    "memory_has_fixed_geometry", "tie",
+    "memory_has_fixed_geometry", "tie", "write_size", "wmask_active_low",
 )
 _CONTROLLER_KEYS = ("memories", "test", "programmable", "repair", "fail_ports", "first_fail", "data_backgrounds", "in_field",
                     "clock")
@@ -80,6 +80,8 @@ class MemorySpec:
     read_latency: int | None = None
     memory_has_fixed_geometry: bool | None = None
     tie: tuple[tuple[str, str], ...] = ()  # (pin, sized Verilog literal)
+    write_size: int | None = None          # data bits per bit of the write mask; None: no byte writes
+    wmask_active_low: bool = False         # the memory writes where its mask is 0
 
 
 @dataclass(frozen=True)
@@ -176,14 +178,19 @@ def _positive_int(value: Any, where: str, low: int = 1) -> int:
     return value
 
 
-def _ports_from_shape(shape: MemoryShape) -> tuple[dict[str, Any], tuple[str, ...]]:
+def _ports_from_shape(shape: MemoryShape, tied: dict[str, str]) -> tuple[dict[str, Any], tuple[str, ...]]:
     """A single read/write port in today's flat form (so existing configs and
-    their outputs match), else named ports ``p0``, ``p1``, ..."""
+    their outputs match), else named ports ``p0``, ``p1``, ... A write mask that
+    isn't tied is the port's ``wmask``."""
+    def signals(port: PortShape) -> dict[str, str]:
+        mask = {"wmask": port.wmask} if port.wmask and port.wmask not in tied else {}
+        return {**port.signals, **mask}
+
     if len(shape.ports) == 1 and shape.ports[0].type == "rw":
-        return dict(shape.ports[0].signals), ("rw",)
+        return signals(shape.ports[0]), ("rw",)
     named = {}
     for i, port in enumerate(shape.ports):
-        named[f"p{port.index or i}"] = {"type": port.type, **port.signals}
+        named[f"p{port.index or i}"] = {"type": port.type, **signals(port)}
     return named, tuple(p.type for p in shape.ports)
 
 
@@ -235,6 +242,53 @@ def _tie(value: Any, where: str, widths: dict[str, int]) -> tuple[tuple[str, str
     return tuple(out)
 
 
+def _mask_pins(ports: dict[str, Any]) -> dict[str, str]:
+    """The write-mask pin of each port that has one, by the port's name ("" in the flat form)."""
+    named = {"": ports} if "clk" in ports else ports
+    return {name: pins["wmask"] for name, pins in named.items() if "wmask" in pins}
+
+
+def _write_size(block: dict[str, Any], where: str, ports: dict[str, Any], data_width: int,
+                shape: MemoryShape | None, widths: dict[str, int], tied: dict[str, str]) -> int | None:
+    """The data bits one bit of the memory's write mask covers, or None when no port
+    has a ``wmask``: then every write is a whole word. Read from the model's mask when
+    there is one; a mask of N bits splits the word into N equal parts."""
+    masks = _mask_pins(ports)
+    if not masks:
+        for key in ("write_size", "wmask_active_low"):
+            if key in block:
+                raise SpecError(f"{where}.{key}: no write mask to apply it to; name its pin as wmask in ports, "
+                                f"{'drop the tie, ' if tied else ''}or remove {key}")
+        return None
+    for port, pins in ports.items() if "clk" not in ports else ():
+        if port in masks and pins.get("type") == "r":
+            raise SpecError(f"{where}.ports.{port}: a read-only port has no write mask; remove wmask")
+        if port not in masks and pins.get("type") != "r":
+            ties = ", ".join(f"{pin}: all-ones" for pin in dict.fromkeys(masks.values()))
+            raise SpecError(
+                f"{where}: {', '.join(masks.values())} masks one writing port and the other has no mask. Outside a test "
+                f"both write the same word, so it would be written whole. Tie both: tie: {{ {ties} }}"
+            )
+    size = block.get("write_size")
+    if size is not None:
+        _positive_int(size, f"{where}.write_size")
+    bits = {widths[pin] for pin in masks.values() if pin in widths}
+    if bits and shape is not None:
+        pin, word = next(iter(masks.values())), shape.logical_data_width
+        if len(bits) > 1 or word % min(bits):
+            raise SpecError(f"{where}: {pin} has {max(bits)} bits, which don't split the {word}-bit word evenly; "
+                            f"tie it: tie: {{ {pin}: all-ones }}")
+        from_model = word // bits.pop()
+        if size not in (None, from_model):
+            raise SpecError(f"{where}.write_size: one bit of the model's {pin} covers {from_model} data bits, not {size}")
+        size = from_model
+    if size is None:
+        raise SpecError(f"{where}: add write_size: the data bits one bit of wmask covers (8 for byte writes)")
+    if data_width % size:
+        raise SpecError(f"{where}.write_size: {size} doesn't divide the {data_width}-bit word")
+    return int(size)
+
+
 def _load_memory(name: str, block: Any, base: Path, read: Callable[..., MemoryShape]) -> MemorySpec:
     where = f"memories.{name}"
     block = _mapping(block, where)
@@ -250,12 +304,15 @@ def _load_memory(name: str, block: Any, base: Path, read: Callable[..., MemorySh
     elif "ports" not in block:
         raise SpecError(f"{where}: give a model: (its Verilog file), or its ports:, addr_width, data_width and we_active_low")
 
+    unplaced = shape.unplaced if shape else ()
+    widths = dict(zip(shape.unplaced, shape.unplaced_widths)) if shape else {}
+    tie = _tie(block.get("tie", {}), f"{where}.tie", widths)
     if "ports" in block:
         ports = _mapping(block["ports"], f"{where}.ports")
         types = _port_types(ports, f"{where}.ports")
     else:
         assert shape is not None
-        ports, types = _ports_from_shape(shape)
+        ports, types = _ports_from_shape(shape, dict(tie))
 
     def pick(key: str, from_model: Any) -> Any:
         if key in block:
@@ -277,15 +334,16 @@ def _load_memory(name: str, block: Any, base: Path, read: Callable[..., MemorySh
     if not isinstance(we_active_low, bool):
         raise SpecError(f"{where}.we_active_low must be true or false, got {we_active_low!r}")
 
-    unplaced = shape.unplaced if shape else ()
-    widths = dict(zip(shape.unplaced, shape.unplaced_widths)) if shape else {}
-    tie = _tie(block.get("tie", {}), f"{where}.tie", widths)
-    loose = [pin for pin in unplaced if pin not in dict(tie)]
+    write_size = _write_size(block, where, ports, data_width, shape, widths, dict(tie))
+    loose = [pin for pin in unplaced if pin not in dict(tie) and pin not in _mask_pins(ports).values()]
     if loose:
         raise SpecError(
             f"{where}: {', '.join(loose)} on {shape.module if shape else name} has no MBIST role; "
-            f"say what drives it, e.g. tie: {{ {loose[0]}: all-ones }}"
+            f"say what drives it, e.g. tie: {{ {loose[0]}: all-ones }}. A write mask can be a port's wmask instead, in ports"
         )
+    wmask_active_low = block.get("wmask_active_low", False)
+    if not isinstance(wmask_active_low, bool):
+        raise SpecError(f"{where}.wmask_active_low must be true or false, got {wmask_active_low!r}")
     read_latency = block.get("read_latency")
     if read_latency is not None:
         _positive_int(read_latency, f"{where}.read_latency", low=0)
@@ -301,6 +359,7 @@ def _load_memory(name: str, block: Any, base: Path, read: Callable[..., MemorySh
         name=name, module=_ident(module, f"{where}.module"), addr_width=addr_width, data_width=data_width,
         we_active_low=we_active_low, ports=ports, port_types=types, model=model_path,
         read_latency=read_latency, memory_has_fixed_geometry=fixed, tie=tie,
+        write_size=write_size, wmask_active_low=wmask_active_low,
     )
 
 
@@ -389,9 +448,9 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     if len(listed) > 1:
         for mem in listed[1:]:
             other = memories[mem]
-            if (other.module, other.addr_width, other.data_width, other.ports, other.tie) != (
-                first.module, first.addr_width, first.data_width, first.ports, first.tie
-            ):
+            if (other.module, other.addr_width, other.data_width, other.ports, other.tie, other.write_size,
+                    other.wmask_active_low) != (first.module, first.addr_width, first.data_width, first.ports, first.tie,
+                                                first.write_size, first.wmask_active_low):
                 raise SpecError(
                     f"{where}: one controller tests memories of one type; {listed[0]} is {first.module} "
                     f"and {mem} is {other.module} (or they differ in size or pins). Give {mem} its own controller"
@@ -409,6 +468,12 @@ def _load_controller(name: str, block: Any, memories: dict[str, MemorySpec], bas
     if repair is not None:
         repair = dict(_mapping(repair, f"{where}.repair"))
         _check_keys(repair, tuple(sorted(_REDUNDANCY_KEYS)), f"{where}.repair")
+        if first.write_size is not None and repair.get("num_spare_cols"):
+            ties = ", ".join(f"{pin}: all-ones" for pin in dict.fromkeys(_mask_pins(first.ports).values()))
+            raise SpecError(
+                f"{where}.repair: spare columns don't follow the write mask of {listed[0]}, so byte writes don't work "
+                f"with them. Repair with spare rows only, or write whole words: in memories, tie: {{ {ties} }}"
+            )
     fail_ports, first_fail = block.get("fail_ports", False), block.get("first_fail", False)
     for key, value in (("fail_ports", fail_ports), ("first_fail", first_fail)):
         if not isinstance(value, bool):
@@ -650,6 +715,18 @@ def memory_name_from_file(path: Path, taken: set[str]) -> str:
     return name
 
 
+def _byte_write_pins(shape: MemoryShape) -> list[str]:
+    """The model's write-mask pins when the spec can use them as they are: one on
+    every writing port, all of one width that splits the word evenly."""
+    pins = [p.wmask for p in shape.ports if p.type != "r"]
+    if not pins or None in pins:
+        return []
+    bits = {shape.unplaced_widths[shape.unplaced.index(pin)] for pin in pins if pin}
+    if len(bits) != 1 or shape.logical_data_width % min(bits):
+        return []
+    return list(dict.fromkeys(pin for pin in pins if pin))
+
+
 def starter_spec_text(entries: list[tuple[str, str, MemoryShape]], *, name: str = "mbist_top",
                       file: str = "mbist.yml") -> str:
     """The commented spec ``init`` writes: one memory and one controller per
@@ -669,8 +746,17 @@ def starter_spec_text(entries: list[tuple[str, str, MemoryShape]], *, name: str 
             lines.append("    read_latency: 0    # CHECK: OpenRAM macros give the data in the cycle of the read\n")
         else:
             lines.append("    read_latency: 1    # CHECK: clock cycles from a read to its data (0 if the same cycle)\n")
-        if shape.unplaced:
-            ties = ", ".join(f"{pin}: all-ones" for pin in shape.unplaced)
+        masks = _byte_write_pins(shape)
+        if masks:
+            size = shape.logical_data_width // shape.unplaced_widths[shape.unplaced.index(masks[0])]
+            ties = ", ".join(f"{pin}: all-ones" for pin in masks)
+            lines.append(f"    # {' and '.join(masks)}, one bit per {size} data bits: {mem}_wmask on the MBIST top, 1 to write them.\n")
+            lines.append(f"    # For whole words only, without that pin: tie: {{ {ties} }}\n")
+            if not shape.words:
+                lines.append(f"    # wmask_active_low: true    # CHECK: add it if the memory writes where {masks[0]} is 0\n")
+        rest = [pin for pin in shape.unplaced if pin not in masks]
+        if rest:
+            ties = ", ".join(f"{pin}: all-ones" for pin in rest)
             lines.append(f"    tie: {{ {ties} }}    # CHECK: no MBIST role. all-ones suits a write mask\n")
     lines.append("\ncontrollers:\n")
     for mem, _, shape in entries:
@@ -692,7 +778,8 @@ def convert_config(config: dict[str, Any], algo: str | None = None, *, name: str
     from autombist.generator import _DERIVED_REDUNDANCY_KEYS
 
     memory: dict[str, Any] = {"module": config["memory_name"]}
-    for key in ("addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry"):
+    for key in ("addr_width", "data_width", "we_active_low", "read_latency", "memory_has_fixed_geometry",
+                "write_size", "wmask_active_low"):
         if key in config:
             memory[key] = config[key]
     memory["ports"] = config["ports"]
@@ -802,6 +889,10 @@ def controller_builds(spec: Spec) -> list[ControllerBuild]:
             config["programmable"] = dict(ctrl.programmable)
         if mem.tie:
             config["tie_pins"] = {pin: level for pin, level in mem.tie}
+        if mem.write_size is not None:
+            config["write_size"] = mem.write_size
+            if mem.wmask_active_low:
+                config["wmask_active_low"] = True
         if spec.reset != "async":
             config["reset"] = spec.reset
         if ctrl.fail_ports:

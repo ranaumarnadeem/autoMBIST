@@ -23,8 +23,18 @@ An entry that needs a change on your side says so at its top, whatever its numbe
   several memories on the controller, it also says which of them failed. Read it over JTAG,
   over APB or from pins, also after the power-on self-test. It is off by default, and
   without it every generated file stays the same.
+- Byte writes: a memory's write mask, `wmask0` on an OpenRAM macro, becomes a pin of the MBIST
+  top, so your logic can write one byte of a word. Every test still writes whole words.
+  Leave out the `tie:` for the mask to get the pin; before, `generate` refused that. With the
+  `tie:` nothing changes. `wmask` in `ports:`, `write_size` and `wmask_active_low` describe a mask
+  under another name. Not together with spare columns.
 - `autombist first-fail`, and `first_fail` in the Tcl shell: turns the line and the value
   OpenOCD prints at a failed check of that register into the memory, the address and the bits.
+
+### Changed
+
+- `init --memory` no longer ties a write mask. It writes a comment that names the new pin and
+  shows the `tie:` line for a design that only writes whole words.
 
 ## [0.9.5] - 2026-12-31
 

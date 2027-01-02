@@ -90,7 +90,7 @@ YAML
 | `name` | `mem_subsystem` | The MBIST top's module name |
 | `model` | the OpenRAM model | autoMBIST reads it with Yosys: the module, the pins (`clk0`, `csb0`, `web0`, `addr0`, `din0`, `dout0`, `spare_wen0`), the logical size from the header, and the write enable's polarity from `web0` |
 | `read_latency` | `0` | OpenRAM macros present `dout` in the same cycle and let it decay soon after (see {doc}`configuring`) |
-| `tie` | `wmask0: all-ones` | The 32-bit macros' byte write mask has no MBIST role; every write writes all bytes. `sky130_sram_8b1024w` has no mask |
+| `tie` | `wmask0: all-ones` | The 32-bit macros have a byte write mask. This example writes whole words; without the tie the top gets a pin for the mask ([Byte writes](configuring.md#byte-writes)). `sky130_sram_8b1024w` has no mask |
 | `num_spare_rows` | 1 | The macro's spare row |
 | `words_per_row` | 4 or 16 | The macro's column-mux factor, so a spare replaces a whole physical row |
 | `onchip_selfrepair` | `true` | Generate the analyzer and self-repair sequencer |
